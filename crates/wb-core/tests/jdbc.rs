@@ -113,6 +113,22 @@ fn postgresqls_driver() {
     assert!(a.schema.is_empty() && a.columns[0].primary_key && !a.columns[2].nullable, "{a:?}");
     assert!(!k.tables.iter().any(|t| t.name == "pg_class"));
 
+    // Another schema: its tables are named with it, until it is chosen.
+    assert_eq!(k.schema, "public");
+    ok(&c, "DROP SCHEMA IF EXISTS wb_s CASCADE");
+    ok(&c, "CREATE SCHEMA wb_s");
+    ok(&c, "CREATE TABLE wb_s.wb_c (id int)");
+    let find = |name: &str| c.catalog().tables.iter().find(|t| t.name == name).map(|t| t.schema.clone());
+    until("the new table", || find("wb_c").as_deref() == Some("wb_s"));
+    assert!(c.catalog().schemas.contains(&"wb_s".to_string()));
+    c.choose_schema("wb_s");
+    until("the schema", || c.catalog().schema == "wb_s");
+    assert_eq!((find("wb_c").as_deref(), find("wb_a").as_deref()), (Some(""), Some("public")));
+    ok(&c, "SELECT * FROM wb_c");
+    c.choose_schema("public");
+    until("the first schema", || c.catalog().schema == "public");
+    ok(&c, "DROP SCHEMA wb_s CASCADE");
+
     // Transactions are the user's.
     ok(&c, "BEGIN");
     assert_eq!(c.status().txn, Txn::Open);

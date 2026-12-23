@@ -379,6 +379,7 @@ mod tests {
                 references: "customers".into(),
                 referenced_columns: vec!["id".into()],
             }],
+            ..Catalog::default()
         }
     }
 

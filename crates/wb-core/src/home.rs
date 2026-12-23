@@ -1,0 +1,382 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the workbench remembers, in a nucleus of its own: the saved
+//! connections and the log. Passwords are not in it but in the system's
+//! keychain ([`Vault`]). Calls may use the disk: not for the UI's thread.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Mutex;
+
+use nucleus_client::Value;
+use serde::{Deserialize, Serialize};
+
+use crate::driver::Failure;
+use crate::nucleus::Nucleus;
+use crate::store::lock;
+
+/// Log entries kept.
+const LOG: i64 = 5_000;
+
+/// Where passwords are kept, by the connection's id.
+pub trait Vault: Send + Sync {
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    fn set(&self, key: &str, secret: &str) -> Result<(), String>;
+    fn remove(&self, key: &str) -> Result<(), String>;
+}
+
+/// The system's keychain.
+pub struct Keychain;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl Vault for Keychain {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        match entry(key)?.get_password() {
+            Ok(p) => Ok(Some(p)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
+        entry(key)?.set_password(secret).map_err(|e| e.to_string())
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        match entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn entry(key: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("nucleus workbench", key).map_err(|e| e.to_string())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl Vault for Keychain {
+    fn get(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("passwords cannot be kept on this device yet".into())
+    }
+    fn remove(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Passwords in memory only: for tests.
+#[derive(Default)]
+pub struct Forgetful(Mutex<HashMap<String, String>>);
+
+impl Vault for Forgetful {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(lock(&self.0).get(key).cloned())
+    }
+    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
+        lock(&self.0).insert(key.into(), secret.into());
+        Ok(())
+    }
+    fn remove(&self, key: &str) -> Result<(), String> {
+        lock(&self.0).remove(key);
+        Ok(())
+    }
+}
+
+/// A connection the user keeps.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Saved {
+    /// Empty for a new one.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub favourite: bool,
+    /// What [`crate::driver::Target`] reads, without the password.
+    pub target: serde_json::Value,
+    #[serde(default)]
+    pub last_used: Option<String>,
+}
+
+/// Something that happened, as the log shows it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Entry {
+    #[serde(default)]
+    pub at: String,
+    pub connection: String,
+    /// `done`, `failed`, `cancelled`; `connected`, `lost`, `closed`.
+    pub outcome: String,
+    #[serde(default)]
+    pub sql: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub rows: i64,
+    #[serde(default)]
+    pub ms: i64,
+}
+
+pub struct Home {
+    db: Mutex<Nucleus>,
+    vault: Box<dyn Vault>,
+}
+
+fn why(e: nucleus_client::Error) -> String {
+    e.to_string()
+}
+
+impl Home {
+    pub fn open(data: &Path, vault: Box<dyn Vault>) -> Result<Self, String> {
+        let path = data.join("home");
+        crate::library::private_dir(data)
+            .and_then(|()| crate::library::private_dir(&path))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut db = Nucleus::local(&path.to_string_lossy(), "cache=8MB").map_err(|e| e.message)?;
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS connections (id text PRIMARY KEY, name text NOT NULL, \
+             favourite boolean NOT NULL, target text NOT NULL, last_used timestamptz)",
+            "CREATE TABLE IF NOT EXISTS log (seq bigint PRIMARY KEY, at timestamptz NOT NULL, \
+             connection text NOT NULL, outcome text NOT NULL, sql text NOT NULL, message text NOT NULL, \
+             row_count bigint NOT NULL, ms bigint NOT NULL)",
+        ] {
+            db.client().execute(sql, &[]).map_err(why)?;
+        }
+        Ok(Self { db: Mutex::new(db), vault })
+    }
+
+    /// Favourites first, then by name.
+    pub fn connections(&self) -> Result<Vec<Saved>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows(
+                "SELECT id, name, favourite, target, last_used::text FROM connections \
+                 ORDER BY favourite DESC, lower(name), id",
+                &[],
+            )
+            .map_err(why)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Saved {
+                id: r[0].to_string(),
+                name: r[1].to_string(),
+                favourite: r[2] == Value::Bool(true),
+                target: serde_json::from_str(&r[3].to_string()).unwrap_or_default(),
+                last_used: (!r[4].is_null()).then(|| r[4].to_string()),
+            })
+            .collect())
+    }
+
+    /// Keeps `c`, new or changed; `password`: `None` leaves the one kept.
+    /// Answers its id, and why the password could not be kept, if so.
+    pub fn save(&self, mut c: Saved, password: Option<&str>) -> Result<(String, Option<String>), String> {
+        if c.name.trim().is_empty() {
+            return Err("give the connection a name".into());
+        }
+        let target = c.target.as_object_mut().ok_or("a connection's target is an object")?;
+        target.remove("password");
+        if let Some(url) = target.get("url").and_then(|u| u.as_str()) {
+            let low = url.to_lowercase();
+            if ["password=", "pwd="].iter().any(|p| low.contains(p)) {
+                return Err(
+                    "take the password out of the address: its own field keeps it in the keychain".into()
+                );
+            }
+        }
+        // Refused now rather than when it is used.
+        serde_json::from_value::<crate::driver::Target>(c.target.clone()).map_err(|e| e.to_string())?;
+        if c.id.is_empty() {
+            let r = lock(&self.db).client().rows("SELECT gen_random_uuid()::text", &[]).map_err(why)?;
+            c.id = r[0][0].to_string();
+        }
+        lock(&self.db)
+            .client()
+            .execute(
+                "INSERT INTO connections (id, name, favourite, target) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, favourite = excluded.favourite, \
+                 target = excluded.target",
+                &[
+                    Value::Text(c.id.clone()),
+                    Value::Text(c.name.trim().into()),
+                    Value::Bool(c.favourite),
+                    Value::Text(c.target.to_string()),
+                ],
+            )
+            .map_err(why)?;
+        let kept = match password {
+            None => Ok(()),
+            Some("") => self.vault.remove(&c.id),
+            Some(p) => self.vault.set(&c.id, p),
+        };
+        Ok((c.id, kept.err()))
+    }
+
+    pub fn favourite(&self, id: &str, yes: bool) -> Result<(), String> {
+        lock(&self.db)
+            .client()
+            .execute(
+                "UPDATE connections SET favourite = $2 WHERE id = $1",
+                &[Value::Text(id.into()), Value::Bool(yes)],
+            )
+            .map(|_| ())
+            .map_err(why)
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        lock(&self.db)
+            .client()
+            .execute("DELETE FROM connections WHERE id = $1", &[Value::Text(id.into())])
+            .map_err(why)?;
+        self.vault.remove(id)
+    }
+
+    /// What to connect to for a saved connection, its password with it.
+    pub fn target(&self, id: &str) -> Result<crate::driver::Target, Failure> {
+        let all = self.connections().map_err(Failure::lost)?;
+        let c = all
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| Failure::lost("this connection is not saved any more"))?;
+        let mut t = c.target;
+        let password = self
+            .vault
+            .get(id)
+            .map_err(|e| Failure::lost(format!("the keychain did not give the password: {e}")))?;
+        if let (Some(p), Some(t)) = (password, t.as_object_mut()) {
+            t.insert("password".into(), p.into());
+        }
+        let _ = lock(&self.db)
+            .client()
+            .execute("UPDATE connections SET last_used = now() WHERE id = $1", &[Value::Text(id.into())]);
+        serde_json::from_value(t).map_err(|e| Failure::lost(e.to_string()))
+    }
+
+    /// Writes an entry; secrets in its statement are left out.
+    pub fn log(&self, e: &Entry) -> Result<(), String> {
+        let mut db = lock(&self.db);
+        let text = |s: &str| Value::Text(s.into());
+        db.client()
+            .execute(
+                "INSERT INTO log SELECT coalesce(max(seq), 0) + 1, now(), $1, $2, $3, $4, $5, $6 FROM log",
+                &[
+                    text(&e.connection),
+                    text(&e.outcome),
+                    text(&crate::sql::redacted(&e.sql)),
+                    text(&e.message),
+                    Value::Int(e.rows),
+                    Value::Int(e.ms),
+                ],
+            )
+            .map_err(why)?;
+        db.client()
+            .execute("DELETE FROM log WHERE seq <= (SELECT max(seq) FROM log) - $1", &[Value::Int(LOG)])
+            .map(|_| ())
+            .map_err(why)
+    }
+
+    /// The newest entries first; `search` in their statement, connection
+    /// or message, whatever its case.
+    pub fn entries(&self, search: &str, most: i64) -> Result<Vec<Entry>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows(
+                "SELECT at::text, connection, outcome, sql, message, row_count, ms FROM log \
+                 WHERE $1 = '' OR strpos(lower(sql || ' ' || connection || ' ' || message), $1) > 0 \
+                 ORDER BY seq DESC LIMIT $2",
+                &[Value::Text(search.to_lowercase()), Value::Int(most)],
+            )
+            .map_err(why)?;
+        let number = |v: &Value| if let Value::Int(n) = v { *n } else { 0 };
+        Ok(rows
+            .into_iter()
+            .map(|r| Entry {
+                at: r[0].to_string(),
+                connection: r[1].to_string(),
+                outcome: r[2].to_string(),
+                sql: r[3].to_string(),
+                message: r[4].to_string(),
+                rows: number(&r[5]),
+                ms: number(&r[6]),
+            })
+            .collect())
+    }
+
+    pub fn clear_log(&self) -> Result<(), String> {
+        lock(&self.db).client().execute("DELETE FROM log", &[]).map(|_| ()).map_err(why)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn connections_and_log_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("wb-home-{}", std::process::id()));
+        let new = |name: &str, favourite| Saved {
+            name: name.into(),
+            favourite,
+            target: json!({"driver": "nucleus", "host": "h", "port": 1, "user": "u", "password": "no"}),
+            ..Saved::default()
+        };
+        let h = Home::open(&dir, Box::new(Forgetful::default())).unwrap();
+        let (a, warning) = h.save(new("árvíz", false), Some("secret")).unwrap();
+        assert!(warning.is_none());
+        let (b, _) = h.save(new("zebra", true), None).unwrap();
+        let all = h.connections().unwrap();
+        assert_eq!(all.iter().map(|c| &*c.name).collect::<Vec<_>>(), ["zebra", "árvíz"]);
+        assert!(!serde_json::to_string(&all).unwrap().contains("no\""), "no password is stored");
+        assert!(
+            matches!(h.target(&a).unwrap(), crate::driver::Target::Nucleus { password: Some(p), .. } if p == "secret")
+        );
+        assert!(h.save(new(" ", false), None).is_err());
+        let mut url = new("url", false);
+        url.target = json!({"driver": "jdbc", "id": "x", "url": "jdbc:x://h/d?user=a&Password=b"});
+        assert!(h.save(url, None).unwrap_err().contains("password out"));
+        h.favourite(&a, true).unwrap();
+        h.remove(&b).unwrap();
+        for i in 0..3 {
+            let sql = format!("SELECT {i}");
+            h.log(&Entry {
+                connection: "árvíz".into(),
+                outcome: "done".into(),
+                sql,
+                ms: i,
+                ..Entry::default()
+            })
+            .unwrap();
+        }
+        h.log(&Entry { sql: "ALTER ROLE r PASSWORD 'x'".into(), ..Entry::default() }).unwrap();
+        drop(h);
+
+        let h = Home::open(&dir, Box::new(Forgetful::default())).unwrap();
+        let all = h.connections().unwrap();
+        assert_eq!((all.len(), &*all[0].name, all[0].favourite), (1, "árvíz", true));
+        assert!(all[0].last_used.is_some());
+        let log = h.entries("", 10).unwrap();
+        assert_eq!(log.len(), 4);
+        assert_eq!(log[0].sql, "ALTER ROLE r PASSWORD '***'");
+        assert_eq!(h.entries("select 1", 10).unwrap().len(), 1);
+        assert_eq!(h.entries("ÁRVÍZ", 10).unwrap().len(), 3);
+        h.clear_log().unwrap();
+        assert!(h.entries("", 10).unwrap().is_empty());
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The system's own keychain: run by hand (`-- --ignored`), as a
+    /// machine for tests may have none, or ask.
+    #[test]
+    #[ignore = "uses this computer's keychain"]
+    fn the_systems_keychain() {
+        let key = format!("test-{}", std::process::id());
+        assert_eq!(Keychain.get(&key).unwrap(), None);
+        Keychain.set(&key, "titok é").unwrap();
+        assert_eq!(Keychain.get(&key).unwrap().as_deref(), Some("titok é"));
+        Keychain.remove(&key).unwrap();
+        assert_eq!(Keychain.get(&key).unwrap(), None);
+        Keychain.remove(&key).unwrap();
+    }
+}

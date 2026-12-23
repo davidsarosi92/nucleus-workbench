@@ -178,6 +178,9 @@ class _DataGridState extends State<DataGrid> {
                   read: widget.read,
                   selected: _selected,
                   colors: theme.colorScheme,
+                  onWiden: (w) {
+                    if (mounted) setState(() => _widths = w);
+                  },
                 ),
               ),
             ),
@@ -201,6 +204,7 @@ class _GridBody extends LeafRenderObjectWidget {
     required this.read,
     required this.selected,
     required this.colors,
+    required this.onWiden,
   });
 
   final ViewportOffset vertical;
@@ -213,6 +217,9 @@ class _GridBody extends LeafRenderObjectWidget {
   final WindowReader read;
   final (int, int)? selected;
   final ColorScheme colors;
+
+  /// The widths the contents need.
+  final void Function(List<double>) onWiden;
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderGrid(this);
@@ -240,6 +247,9 @@ class _RenderGrid extends RenderBox {
   List<ui.Paragraph> _heads = [];
   bool _again = false;
 
+  /// Whether the widths fit the first rows.
+  bool _measured = false;
+
   double get _headHeight => _w.rowHeight + 4;
   double get _gutter => math.max(44, '${_w.rows}'.length * 8.0 + 16);
 
@@ -252,7 +262,13 @@ class _RenderGrid extends RenderBox {
       w.vertical.addListener(markNeedsPaint);
       w.horizontal.addListener(markNeedsPaint);
     }
-    if (!identical(old.columns, w.columns) || old.colors != w.colors || w.rows < old.rows) _clear();
+    if (!identical(old.columns, w.columns)) _measured = false;
+    if (!identical(old.columns, w.columns) ||
+        !identical(old.widths, w.widths) ||
+        old.colors != w.colors ||
+        w.rows < old.rows) {
+      _clear();
+    }
     if (old.rows != w.rows || !identical(old.widths, w.widths) || old.rowHeight != w.rowHeight) {
       markNeedsLayout();
     }
@@ -342,6 +358,34 @@ class _RenderGrid extends RenderBox {
     return b.build()..layout(ui.ParagraphConstraints(width: math.max(0, width - 16)));
   }
 
+  /// Asks for wider columns: all by the first rows, those of numbers
+  /// whenever one does not fit, as a number cut short reads as another.
+  void _measure(RowWindow w) {
+    List<double>? wider;
+    for (var c = 0; c < w.columns; c++) {
+      final numeric = _w.columns[c].numeric;
+      if (_measured && !numeric) continue;
+      var longest = _measured ? '' : _w.columns[c].name;
+      for (var r = 0; r < w.rows; r++) {
+        if (w.isMissing(r, c) || w.isNull(r, c)) continue;
+        final t = w.text(r, c);
+        if (t.length > longest.length) longest = t;
+      }
+      // Digits are equally wide; for texts the longest is close enough.
+      if (longest.length * 6 < _w.widths[c] - 24) continue;
+      final p = _text(longest, double.maxFinite, _w.colors.onSurface, strong: !_measured);
+      final needed = math.min(p.maxIntrinsicWidth + 20, numeric ? 900.0 : 420.0);
+      p.dispose();
+      if (needed > _w.widths[c]) (wider ??= [..._w.widths])[c] = needed;
+    }
+    if (w.rows > 0) _measured = true;
+    if (wider case final widths?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (attached) _w.onWiden(widths);
+      });
+    }
+  }
+
   /// Reads the rows of [from, to) not held yet.
   void _fetch(int from, int to) {
     while (from < to && _rows.containsKey(from)) {
@@ -353,6 +397,7 @@ class _RenderGrid extends RenderBox {
     if (from == to) return;
     final w = _w.read(from, to - from);
     if (w == null) return;
+    _measure(w);
     for (var r = 0; r < w.rows; r++) {
       if (_rows.containsKey(from + r)) continue;
       if (w.isMissing(r, 0)) {

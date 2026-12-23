@@ -101,11 +101,24 @@ class CompletionItem {
 }
 
 abstract final class Core {
-  static int connect(Map<String, Object?> target, {required String temp, required int memory}) =>
-      _ask({'op': 'connect', 'target': target, 'temp': temp, 'memory': memory}) as int;
+  /// Another folder than the user's own, passwords kept in memory: for tests.
+  static void init({required String data}) => _ask({'op': 'init', 'data': data, 'forgetful': true});
+
+  /// [target] or the [saved] connection's id.
+  static int connect({Map<String, Object?>? target, String? saved, required String temp, required int memory}) =>
+      _ask({'op': 'connect', 'target': target, 'saved': saved, 'temp': temp, 'memory': memory}) as int;
   static Map<String, dynamic> connection(int conn) => _ask({'op': 'conn', 'conn': conn}) as Map<String, dynamic>;
   static Map<String, dynamic> catalog(int conn) => _ask({'op': 'catalog', 'conn': conn}) as Map<String, dynamic>;
   static void refresh(int conn) => _ask({'op': 'refresh', 'conn': conn});
+  static void chooseSchema(int conn, String name) => _ask({'op': 'schema', 'conn': conn, 'name': name});
+
+  /// Hands an entry to the log; its statement as the log keeps it, without
+  /// secrets.
+  static String log(Map<String, Object?> entry) => _ask({'op': 'log', 'entry': entry}) as String;
+
+  /// A call that may use the disk, on an isolate of its own.
+  static Future<dynamic> slow(Map<String, Object?> request) => Isolate.run(() => _ask(request));
+
   static void disconnect(int conn) => _ask({'op': 'disconnect', 'conn': conn});
   static int run(int conn, String sql, {int limit = 0}) =>
       _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit}) as int;

@@ -17,7 +17,7 @@ fn limits() -> Limits {
 
 fn local() -> Conn {
     let t = Target::Local { path: ":memory:".into() };
-    Conn::open(Box::new(move || wb_core::connect(&t)), limits())
+    Conn::open(Box::new(move || wb_core::connect(&t, &std::env::temp_dir())), limits())
 }
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {

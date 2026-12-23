@@ -19,7 +19,8 @@ String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'
 /// What the workbench does now and, when it seems stuck, where and since
 /// when, with the ways out.
 class StatusBar extends StatelessWidget {
-  const StatusBar(this.w, {super.key});
+  const StatusBar(this.app, this.w, {super.key});
+  final AppState app;
   final Workspace w;
 
   /// The state in words.
@@ -107,7 +108,8 @@ class StatusBar extends StatelessWidget {
                     if (w.running && w.status?['cancelling'] != true)
                       TextButton(onPressed: w.stop, child: const Text('Stop')),
                     // The way out when stopping does not help.
-                    if (stalled) TextButton(onPressed: w.disconnect, child: const Text('Disconnect')),
+                    if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),
+                    if (stalled) TextButton(onPressed: () => app.close(w), child: const Text('Disconnect')),
                   ],
                 ),
               ),

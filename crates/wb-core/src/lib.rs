@@ -7,6 +7,7 @@
 pub mod complete;
 pub mod driver;
 pub mod format;
+pub mod home;
 pub mod jdbc;
 pub mod library;
 pub mod nucleus;
@@ -19,15 +20,14 @@ use driver::{Failure, Session, Target};
 /// The embedded engine's settings: small, it runs beside the UI.
 const LOCAL: &str = "cache=32MB";
 
-/// Opens a session of `target`.
-pub fn connect(target: &Target) -> Result<Box<dyn Session>, Failure> {
+/// Opens a session of `target`; `data` is the folder the added drivers are in.
+pub fn connect(target: &Target, data: &std::path::Path) -> Result<Box<dyn Session>, Failure> {
     Ok(match target {
         Target::Nucleus { host, port, user, password, database, tls } => {
             Box::new(nucleus::Nucleus::connect(host, *port, user, password.clone(), database, *tls)?)
         }
         Target::Jdbc { id, url, user, password } => {
-            let data = library::data_dir().map_err(Failure::lost)?;
-            let library = library::Library::open(&data).map_err(Failure::lost)?;
+            let library = library::Library::open(data).map_err(Failure::lost)?;
             Box::new(jdbc::Jdbc::connect(&library, id, url, user, password)?)
         }
         Target::Local { path } => Box::new(nucleus::Nucleus::local(path, LOCAL)?),

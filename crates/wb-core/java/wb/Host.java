@@ -119,6 +119,7 @@ public final class Host {
                 }
                 case 'Q' -> work.add(new Object[] {'Q', in.readLong(), text()});
                 case 'T' -> work.add(new Object[] {'T'});
+                case 'S' -> work.add(new Object[] {'S', text()});
                 case 'F', 'X' -> steps.add((char) op);
                 case 'K' -> {
                     long n = in.readLong();
@@ -147,6 +148,12 @@ public final class Host {
                 try {
                     switch ((char) w[0]) {
                         case 'C' -> connect((String[]) w[1], (String) w[2], (String) w[3], (Properties) w[4]);
+                        case 'S' -> {
+                            // MySQL's databases are what others call schemas.
+                            if (schemas().isEmpty()) connection.setCatalog((String) w[1]);
+                            else connection.setSchema((String) w[1]);
+                            done("", 0);
+                        }
                         case 'Q' -> run((long) w[1], (String) w[2]);
                         default -> catalog();
                     }
@@ -377,6 +384,14 @@ public final class Host {
 
     // -------------------------------------------------------------- catalog
 
+    private List<String> schemas() throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (ResultSet r = connection.getMetaData().getSchemas()) {
+            while (r.next()) out.add(r.getString("TABLE_SCHEM"));
+        }
+        return out;
+    }
+
     private void catalog() throws Exception {
         DatabaseMetaData m = connection.getMetaData();
         String here = connection.getCatalog(), home = null;
@@ -385,6 +400,14 @@ public final class Host {
         } catch (SQLException | AbstractMethodError e) {
             // an old driver
         }
+        List<String> schemas = schemas();
+        boolean databases = schemas.isEmpty();
+        if (databases) {
+            try (ResultSet r = m.getCatalogs()) {
+                while (r.next()) schemas.add(r.getString(1));
+            }
+        }
+        schemas.removeIf(s -> s == null || s.startsWith("pg_") || s.equalsIgnoreCase("information_schema"));
         Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
         Set<String> kinds = Set.of("TABLE", "BASE TABLE", "VIEW", "PARTITIONED TABLE", "MATERIALIZED VIEW", "FOREIGN TABLE");
         try (ResultSet r = m.getTables(here, null, "%", null)) {
@@ -408,6 +431,10 @@ public final class Host {
         Frame f = new Frame();
         Frame keys = new Frame();
         int foreign = 0, asked = 0;
+        String current = databases ? here : home;
+        f.text(current);
+        f.number(schemas.size());
+        for (String s : schemas) f.text(s);
         f.number(tables.size());
         for (var t : tables.entrySet()) {
             String schema = t.getKey().get(0), name = t.getKey().get(1);

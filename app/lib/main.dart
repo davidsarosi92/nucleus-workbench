@@ -6,31 +6,33 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'connections.dart';
 import 'core.dart';
 import 'editor.dart';
 import 'grid.dart';
+import 'log_panel.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'tables.dart';
 
 void main() => runApp(const WorkbenchApp());
 
 class WorkbenchApp extends StatelessWidget {
   const WorkbenchApp({super.key});
 
+  static ThemeData theme(Brightness b) => ThemeData(
+    colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6FDE), brightness: b),
+    visualDensity: VisualDensity.compact,
+  );
+
   @override
-  Widget build(BuildContext context) {
-    ThemeData theme(Brightness b) => ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6FDE), brightness: b),
-      visualDensity: VisualDensity.compact,
-    );
-    return MaterialApp(
-      title: 'nucleus workbench',
-      debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
-      home: const Home(),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'nucleus workbench',
+    debugShowCheckedModeBanner: false,
+    theme: theme(Brightness.light),
+    darkTheme: theme(Brightness.dark),
+    home: const Home(),
+  );
 }
 
 class Home extends StatefulWidget {
@@ -41,56 +43,281 @@ class Home extends StatefulWidget {
 }
 
 class HomeState extends State<Home> {
-  final workspace = Workspace();
-  final sql = SqlController();
-  int _tab = 1;
-  double _split = 0.4;
+  final app = AppState();
 
   @override
   void initState() {
     super.initState();
+    app.load();
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
     final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
     if (url != null && url.scheme == 'nucleus' && url.host.isNotEmpty) {
       final [user, ...rest] = url.userInfo.split(':').map(Uri.decodeComponent).toList();
-      workspace.connect('$user@${url.host}:${url.port}', {
-        'driver': 'nucleus',
-        'host': url.host,
-        'port': url.hasPort ? url.port : 20035,
-        'user': user,
-        'password': rest.join(':'),
-        'database': url.pathSegments.firstOrNull ?? 'nucleus',
-      });
+      app.connect(
+        '$user@${url.host}:${url.port}',
+        target: {
+          'driver': 'nucleus',
+          'host': url.host,
+          'port': url.hasPort ? url.port : 20035,
+          'user': user,
+          'password': rest.join(':'),
+          'database': url.pathSegments.firstOrNull ?? 'nucleus',
+        },
+      );
     }
   }
 
   @override
   void dispose() {
-    workspace.dispose();
-    sql.dispose();
+    app.dispose();
     super.dispose();
   }
 
-  /// Shows a phone's tab: tables, query or result.
-  void show(int tab) => setState(() => _tab = tab);
+  /// The open connections, on a phone: a tab strip needs more room.
+  void _choose() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final w in app.open)
+            ListTile(
+              leading: LinkDot(w),
+              title: Text(w.title),
+              selected: w == app.active,
+              trailing: IconButton(
+                tooltip: 'Close',
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  Navigator.pop(context);
+                  app.close(w);
+                },
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                app.show(w);
+              },
+            ),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Connections'),
+            onTap: () {
+              Navigator.pop(context);
+              app.show(null);
+            },
+          ),
+        ],
+      ),
+    ),
+  );
 
-  /// Runs the selection, else the statement at the caret.
-  void run() {
-    final s = sql.selection;
-    var text = '';
-    if (s.isValid && !s.isCollapsed) {
-      text = s.textInside(sql.text);
-    } else if (Core.statementAt(sql.text, s.isValid ? s.extentOffset : sql.text.length) case final at?) {
-      text = sql.text.substring(at.start, at.end);
-    }
-    workspace.execute(text);
-    if (workspace.running) setState(() => _tab = 2);
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: app,
+    builder: (context, _) {
+      final touch = MediaQuery.sizeOf(context).width < 700;
+      final active = app.active;
+      return Scaffold(
+        appBar: touch
+            ? AppBar(
+                toolbarHeight: 52,
+                titleSpacing: 8,
+                title: app.open.isEmpty
+                    ? const Padding(padding: EdgeInsets.only(left: 8), child: Text('Connections'))
+                    : TextButton(
+                        onPressed: _choose,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                active?.title ?? 'Connections',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 16),
+                              ),
+                            ),
+                            const Icon(Icons.arrow_drop_down),
+                          ],
+                        ),
+                      ),
+                actions: [if (active != null) RunButton(active), const SizedBox(width: 8)],
+              )
+            : null,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              if (!touch) _Tabs(app),
+              Expanded(
+                // All kept, so each is found as it was left.
+                child: IndexedStack(
+                  index: active == null ? 0 : app.open.indexOf(active) + 1,
+                  children: [
+                    ConnectionsPage(app),
+                    for (final w in app.open) WorkspaceView(app, w, key: ObjectKey(w)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class LinkDot extends StatelessWidget {
+  const LinkDot(this.w, {super.key});
+  final Workspace w;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: w,
+    builder: (context, _) => Icon(
+      Icons.circle,
+      size: 9,
+      color: switch (w.linkState) {
+        'ready' => const Color(0xFF2DA44E),
+        'busy' || 'connecting' => const Color(0xFFD29922),
+        _ => Theme.of(context).colorScheme.error,
+      },
+    ),
+  );
+}
+
+class RunButton extends StatelessWidget {
+  const RunButton(this.w, {super.key});
+  final Workspace w;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: w,
+    builder: (context, _) => FilledButton.icon(
+      onPressed: w.running ? null : w.executeEditor,
+      icon: const Icon(Icons.play_arrow, size: 18),
+      label: const Text('Run'),
+    ),
+  );
+}
+
+class _Tabs extends StatelessWidget {
+  const _Tabs(this.app);
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    Widget tab({required bool on, required VoidCallback onTap, required List<Widget> children}) => InkWell(
+      onTap: onTap,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: on ? c.surface : null,
+          border: Border(bottom: BorderSide(width: 2, color: on ? c.primary : Colors.transparent)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      ),
+    );
+    return Material(
+      color: c.surfaceContainer,
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Tooltip(
+                    message: 'Connections',
+                    child: tab(
+                      on: app.active == null,
+                      onTap: () => app.show(null),
+                      children: const [Icon(Icons.dns_outlined, size: 17)],
+                    ),
+                  ),
+                  for (final w in app.open)
+                    tab(
+                      on: w == app.active,
+                      onTap: () => app.show(w),
+                      children: [
+                        LinkDot(w),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: Text(w.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                        ),
+                        const SizedBox(width: 4),
+                        InkResponse(
+                          radius: 12,
+                          onTap: () => app.close(w),
+                          child: const Tooltip(
+                            message: 'Close',
+                            child: Padding(padding: EdgeInsets.all(3), child: Icon(Icons.close, size: 14)),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (app.active case final w?) ...[RunButton(w), const SizedBox(width: 8)],
+        ],
+      ),
+    );
+  }
+}
+
+/// One connection: its tables, editor, result and log.
+class WorkspaceView extends StatefulWidget {
+  const WorkspaceView(this.app, this.w, {super.key});
+  final AppState app;
+  final Workspace w;
+
+  @override
+  State<WorkspaceView> createState() => WorkspaceViewState();
+}
+
+class WorkspaceViewState extends State<WorkspaceView> {
+  int _tab = 1;
+  bool _log = false;
+  double _split = 0.4;
+  late int? _run = w.run;
+
+  Workspace get w => widget.w;
+
+  /// Shows a phone's part (tables, query, result, log), or a desktop's log.
+  void show(int tab) => setState(() {
+    _tab = tab;
+    if (tab > 1) _log = tab == 3;
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    w.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    w.removeListener(_changed);
+    super.dispose();
+  }
+
+  /// A new statement: its result is what the user waits for.
+  void _changed() {
+    if (w.run == _run) return;
+    _run = w.run;
+    show(2);
   }
 
   Future<void> _open(int row, int column) async {
-    final run = workspace.run;
+    final run = w.run;
     if (run == null) return;
     final value = Core.value(run, row, column);
+    final head = '${w.columns[column].name} · ${w.columns[column].type}';
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -105,12 +332,7 @@ class HomeState extends State<Home> {
             children: [
               Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      '${workspace.columns[column].name} · ${workspace.columns[column].type}',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
+                  Expanded(child: Text(head, style: Theme.of(context).textTheme.titleMedium)),
                   if (s.data != null)
                     TextButton.icon(
                       icon: const Icon(Icons.copy, size: 16),
@@ -132,43 +354,31 @@ class HomeState extends State<Home> {
     );
   }
 
-  Widget _tables(bool touch) => workspace.tables.isEmpty
-      ? const Center(child: Text('No tables yet'))
-      : ListView.builder(
-          itemCount: workspace.tables.length,
-          itemBuilder: (_, i) {
-            final t = workspace.tables[i];
-            return ExpansionTile(
-              dense: !touch,
-              leading: const Icon(Icons.table_chart_outlined, size: 18),
-              title: Text(t.name),
-              trailing: IconButton(
-                tooltip: 'Show rows',
-                icon: const Icon(Icons.play_arrow, size: 18),
-                onPressed: () {
-                  final plain = RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(t.name);
-                  final name = plain ? t.name : '"${t.name.replaceAll('"', '""')}"';
-                  workspace.execute('SELECT * FROM $name');
-                  setState(() => _tab = 2);
-                },
-              ),
-              children: [
-                for (final c in t.columns)
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.only(left: 40, right: 16),
-                    leading: Icon(c.key ? Icons.key : Icons.remove, size: 14),
-                    title: Text(c.name),
-                    trailing: Text(c.type, style: Theme.of(context).textTheme.bodySmall),
-                  ),
-              ],
-            );
-          },
+  Widget _tables(bool touch) => TablesPanel(w, touch: touch, onShow: (t) => w.execute('SELECT * FROM ${t.sql}'));
+
+  Widget _editor(bool touch) => SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch);
+
+  Widget _logView(bool touch) => ListenableBuilder(
+    listenable: widget.app,
+    builder: (_, _) => LogPanel(
+      widget.app,
+      touch: touch,
+      onUse: (sql) {
+        final old = w.sql.text.trimRight();
+        final text = old.isEmpty ? sql : '$old${old.endsWith(';') ? '' : ';'}\n\n$sql';
+        w.sql.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
         );
+        if (touch) show(1);
+      },
+    ),
+  );
 
   Widget _result(bool touch) {
     final c = Theme.of(context).colorScheme;
-    if (workspace.error case final e?) {
+    final failure = w.error ?? (w.linkState == 'lost' && !w.running ? w.link!['error'] as Map<String, dynamic>? : null);
+    if (failure case final e?) {
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -178,177 +388,96 @@ class HomeState extends State<Home> {
         ],
       );
     }
-    final run = workspace.run;
-    if (run == null || workspace.columns.isEmpty) {
-      return Center(child: Text(workspace.running ? 'Waiting for rows' : 'Results appear here'));
+    final run = w.run;
+    if (run == null || w.columns.isEmpty) {
+      final text = w.running
+          ? 'Waiting for rows'
+          : run == null
+          ? 'Results appear here'
+          : StatusBar.describe(w);
+      return Center(
+        child: Text(text, style: TextStyle(color: c.outline)),
+      );
     }
-    final all = [for (var i = 0; i < workspace.columns.length; i++) i];
+    final all = [for (var i = 0; i < w.columns.length; i++) i];
     return DataGrid(
-      columns: workspace.columns,
-      rows: workspace.rows,
+      columns: w.columns,
+      rows: w.rows,
       touch: touch,
       read: (first, n) => Core.window(run, first, n, all),
       onOpen: _open,
     );
   }
 
-  Widget _editor(bool touch) => SqlEditor(controller: sql, conn: workspace.conn, onRun: run, touch: touch);
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: workspace,
-    builder: (context, _) {
-      final touch = MediaQuery.sizeOf(context).width < 700;
-      if (workspace.conn == null) return ConnectPage(onConnect: workspace.connect);
-      return Scaffold(
-        appBar: AppBar(
-          toolbarHeight: touch ? 52 : 42,
-          title: Text(workspace.title, style: const TextStyle(fontSize: 15)),
-          actions: [
-            FilledButton.icon(
-              onPressed: workspace.running ? null : run,
-              icon: const Icon(Icons.play_arrow, size: 18),
-              label: const Text('Run'),
-            ),
-            IconButton(
-              tooltip: 'Disconnect',
-              onPressed: workspace.disconnect,
-              icon: const Icon(Icons.logout, size: 18),
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            Expanded(child: touch ? _phone() : _desktop()),
-            StatusBar(workspace),
-          ],
-        ),
-        bottomNavigationBar: touch
-            ? NavigationBar(
-                height: 60,
-                selectedIndex: _tab,
-                onDestinationSelected: (i) => setState(() => _tab = i),
-                destinations: const [
-                  NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'Tables'),
-                  NavigationDestination(icon: Icon(Icons.edit_note), label: 'Query'),
-                  NavigationDestination(icon: Icon(Icons.grid_on), label: 'Result'),
-                ],
-              )
-            : null,
-      );
-    },
-  );
-
-  Widget _phone() => IndexedStack(index: _tab, children: [_tables(true), _editor(true), _result(true)]);
-
-  Widget _desktop() => Row(
-    children: [
-      SizedBox(width: 250, child: _tables(false)),
-      const VerticalDivider(width: 1),
-      Expanded(
-        child: LayoutBuilder(
-          builder: (context, box) => Column(
-            children: [
-              SizedBox(height: box.maxHeight * _split, child: _editor(false)),
-              MouseRegion(
-                cursor: SystemMouseCursors.resizeRow,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (d) =>
-                      setState(() => _split = (_split + d.delta.dy / box.maxHeight).clamp(0.15, 0.85)),
-                  child: const SizedBox(height: 7, child: Center(child: Divider(height: 1))),
-                ),
-              ),
-              Expanded(child: _result(false)),
-            ],
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-class ConnectPage extends StatefulWidget {
-  const ConnectPage({super.key, required this.onConnect});
-  final void Function(String title, Map<String, Object?> target) onConnect;
-
-  @override
-  State<ConnectPage> createState() => _ConnectPageState();
-}
-
-class _ConnectPageState extends State<ConnectPage> {
-  final _host = TextEditingController(text: '127.0.0.1');
-  final _port = TextEditingController(text: '20035');
-  final _user = TextEditingController(text: 'nucleus');
-  final _password = TextEditingController();
-  final _database = TextEditingController(text: 'nucleus');
-
-  @override
-  void dispose() {
-    for (final c in [_host, _port, _user, _password, _database]) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  void _connect() {
-    final port = int.tryParse(_port.text);
-    if (port == null || port < 1 || port > 65535) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('The port is a number up to 65535.')));
-      return;
-    }
-    widget.onConnect('${_user.text}@${_host.text}', {
-      'driver': 'nucleus',
-      'host': _host.text.trim(),
-      'port': port,
-      'user': _user.text,
-      'password': _password.text,
-      'database': _database.text,
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    Widget field(TextEditingController c, String label, {bool secret = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: c,
-        obscureText: secret,
-        autocorrect: false,
-        enableSuggestions: false,
-        onSubmitted: (_) => _connect(),
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+    final touch = MediaQuery.sizeOf(context).width < 700;
+    return ListenableBuilder(
+      listenable: w,
+      builder: (context, _) => Column(
+        children: [
+          Expanded(child: touch ? _phone() : _desktop()),
+          StatusBar(widget.app, w),
+          if (touch)
+            NavigationBar(
+              height: 60,
+              selectedIndex: _tab,
+              onDestinationSelected: show,
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'Tables'),
+                NavigationDestination(icon: Icon(Icons.edit_note), label: 'Query'),
+                NavigationDestination(icon: Icon(Icons.grid_on), label: 'Result'),
+                NavigationDestination(icon: Icon(Icons.history), label: 'Log'),
+              ],
+            ),
+        ],
       ),
     );
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Connect to nucleus', style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 20),
-                  field(_host, 'Host'),
-                  field(_port, 'Port'),
-                  field(_user, 'User'),
-                  field(_password, 'Password', secret: true),
-                  field(_database, 'Database or branch'),
-                  FilledButton(onPressed: _connect, child: const Text('Connect')),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () => widget.onConnect('Scratch database', {'driver': 'local', 'path': ':memory:'}),
-                    child: const Text('Open a scratch database in memory'),
+  }
+
+  Widget _phone() => IndexedStack(index: _tab, children: [_tables(true), _editor(true), _result(true), _logView(true)]);
+
+  Widget _desktop() {
+    final c = Theme.of(context).colorScheme;
+    Widget part(String name, bool log) => InkWell(
+      onTap: () => setState(() => _log = log),
+      child: Container(
+        height: 28,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(width: 2, color: _log == log ? c.primary : Colors.transparent)),
+        ),
+        child: Text(name, style: TextStyle(fontSize: 12.5, color: _log == log ? c.primary : c.onSurfaceVariant)),
+      ),
+    );
+    return Row(
+      children: [
+        SizedBox(width: 250, child: _tables(false)),
+        const VerticalDivider(width: 1),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                SizedBox(height: box.maxHeight * _split, child: _editor(false)),
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeRow,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (d) =>
+                        setState(() => _split = (_split + d.delta.dy / box.maxHeight).clamp(0.15, 0.8)),
+                    child: const SizedBox(height: 7, child: Center(child: Divider(height: 1))),
                   ),
-                ],
-              ),
+                ),
+                Row(children: [part('Result', false), part('Log', true)]),
+                Expanded(
+                  child: IndexedStack(index: _log ? 1 : 0, children: [_result(false), _logView(false)]),
+                ),
+              ],
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

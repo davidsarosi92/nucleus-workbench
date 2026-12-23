@@ -7,34 +7,232 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'core.dart';
+import 'editor.dart';
 
 /// Memory a result may take before its rows go to a file.
 final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 << 20;
 
+/// Vendors' drivers run in Java, which phones have not.
+final bool hasDrivers = !(Platform.isAndroid || Platform.isIOS);
+
 class DbTable {
   DbTable(Map<String, dynamic> j)
-    : name = j['name'] as String,
+    : schema = j['schema'] as String,
+      name = j['name'] as String,
       columns = [
         for (final c in j['columns'] as List)
           (name: (c as Map)['name'] as String, type: c['type_name'] as String, key: c['primary_key'] as bool),
       ];
+
+  /// Empty for the schema names are looked up in.
+  final String schema;
   final String name;
   final List<({String name, String type, bool key})> columns;
+
+  static String _quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
+  String get sql => schema.isEmpty ? _quoted(name) : '${_quoted(schema)}.${_quoted(name)}';
 }
 
-/// One connection and its latest statement, as the UI shows them. The core
-/// is asked for news while there may be some: ten times a second at work,
-/// once a second at rest.
+/// A connection the user keeps.
+class SavedConnection {
+  SavedConnection(Map<String, dynamic> j)
+    : id = j['id'] as String,
+      name = j['name'] as String,
+      favourite = j['favourite'] as bool,
+      target = (j['target'] as Map).cast<String, Object?>();
+  final String id;
+  final String name;
+  final bool favourite;
+  final Map<String, Object?> target;
+
+  String get address => switch (target['driver']) {
+    'jdbc' => (target['url'] as String).split(RegExp('[?;]')).first,
+    'local' => target['path'] as String,
+    _ => '${target['user']}@${target['host']}:${target['port']}',
+  };
+}
+
+class LogEntry {
+  LogEntry({
+    required this.at,
+    required this.connection,
+    required this.outcome,
+    this.sql = '',
+    this.message = '',
+    this.rows = 0,
+    this.ms = 0,
+  });
+  LogEntry.of(Map<String, dynamic> j)
+    : at = DateTime.tryParse(j['at'] as String)?.toLocal() ?? DateTime(0),
+      connection = j['connection'] as String,
+      outcome = j['outcome'] as String,
+      sql = j['sql'] as String,
+      message = j['message'] as String,
+      rows = j['rows'] as int,
+      ms = j['ms'] as int;
+  final DateTime at;
+  final String connection;
+  final String outcome;
+  final String sql;
+  final String message;
+  final int rows;
+  final int ms;
+
+  bool matches(String search) => '$sql $connection $message'.toLowerCase().contains(search.toLowerCase());
+}
+
+/// Everything open: the connections at work, those saved, the log.
+class AppState extends ChangeNotifier {
+  final List<Workspace> open = [];
+
+  /// The one shown; null: the list of connections.
+  Workspace? active;
+  List<SavedConnection> saved = [];
+
+  /// Why nothing can be remembered, if so.
+  String? trouble;
+
+  /// Newest first: what the store had, then what happened since.
+  List<LogEntry> log = [];
+  bool _disposed = false;
+
+  Future<void> load() async {
+    try {
+      final c = await Core.slow({'op': 'saved'}) as List;
+      final l = await Core.slow({'op': 'entries', 'search': '', 'most': 1000}) as List;
+      if (_disposed) return;
+      saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
+      log = [...log, for (final j in l) LogEntry.of(j as Map<String, dynamic>)];
+      trouble = null;
+    } on CoreError catch (e) {
+      trouble = e.message;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _reload() async {
+    final c = await Core.slow({'op': 'saved'}) as List;
+    if (_disposed) return;
+    saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
+    notifyListeners();
+  }
+
+  /// Keeps a connection; its id, and why its password could not be kept.
+  Future<({String id, String? warning})> save({
+    String id = '',
+    required String name,
+    required bool favourite,
+    required Map<String, Object?> target,
+    String? password,
+  }) async {
+    final a = await Core.slow({
+      'op': 'save',
+      'connection': {'id': id, 'name': name, 'favourite': favourite, 'target': target},
+      'password': password,
+    }) as Map<String, dynamic>;
+    await _reload();
+    return (id: a['id'] as String, warning: a['warning'] as String?);
+  }
+
+  Future<void> favourite(SavedConnection c, bool yes) async {
+    await Core.slow({'op': 'favourite', 'id': c.id, 'yes': yes});
+    await _reload();
+  }
+
+  Future<void> forget(SavedConnection c) async {
+    await Core.slow({'op': 'unsave', 'id': c.id});
+    await _reload();
+  }
+
+  Future<void> clearLog() async {
+    await Core.slow({'op': 'clear_log'});
+    log = [];
+    if (!_disposed) notifyListeners();
+  }
+
+  void record(LogEntry e) {
+    final sql = Core.log({
+      'connection': e.connection,
+      'outcome': e.outcome,
+      'sql': e.sql,
+      'message': e.message,
+      'rows': e.rows,
+      'ms': e.ms,
+    });
+    log = [
+      LogEntry(
+        at: e.at,
+        connection: e.connection,
+        outcome: e.outcome,
+        sql: sql,
+        message: e.message,
+        rows: e.rows,
+        ms: e.ms,
+      ),
+      ...log.take(1999),
+    ];
+    notifyListeners();
+  }
+
+  Workspace connect(String title, {Map<String, Object?>? target, String? saved}) {
+    final w = Workspace(this, title, target: target, saved: saved);
+    open.add(w);
+    active = w;
+    notifyListeners();
+    return w;
+  }
+
+  void show(Workspace? w) {
+    active = w;
+    notifyListeners();
+  }
+
+  void close(Workspace w) {
+    final i = open.indexOf(w);
+    if (i < 0) return;
+    open.removeAt(i);
+    if (active == w) active = open.isEmpty ? null : open[i.clamp(0, open.length - 1)];
+    notifyListeners();
+    // After the frame that stops showing it.
+    scheduleMicrotask(w.dispose);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    for (final w in open) {
+      w.dispose();
+    }
+    super.dispose();
+  }
+}
+
+/// One connection, its editor and its latest statement, as the UI shows
+/// them. The core is asked for news while there may be some: ten times a
+/// second at work, once a second at rest.
 class Workspace extends ChangeNotifier {
-  int? conn;
-  String title = '';
+  Workspace(this._app, this.title, {Map<String, Object?>? target, String? saved})
+    : conn = Core.connect(target: target, saved: saved, temp: Directory.systemTemp.path, memory: resultMemory) {
+    poll();
+  }
+
+  final AppState _app;
+  final String title;
+  final int conn;
+  final sql = SqlController();
   Map<String, dynamic>? link;
   List<DbTable> tables = [];
+  List<String> schemas = [];
+  String schema = '';
   int? run;
   Map<String, dynamic>? status;
   List<ResultColumn> columns = [];
   Timer? _timer;
   int _catalog = 0;
+  String _linked = '';
+  String _sql = '';
+  bool _logged = true;
+  bool _disposed = false;
 
   int get rows => ((status?['usage'] as Map?)?['rows'] as int?) ?? 0;
   String get linkState => (link?['link'] as String?) ?? 'none';
@@ -43,31 +241,22 @@ class Workspace extends ChangeNotifier {
   bool get stalled => link?['stalled'] == true || status?['stalled'] == true;
   Map<String, dynamic>? get error => status?['error'] as Map<String, dynamic>?;
 
-  void connect(String title, Map<String, Object?> target) {
-    disconnect();
-    this.title = title;
-    conn = Core.connect(target, temp: Directory.systemTemp.path, memory: resultMemory);
-    poll();
-  }
-
-  void disconnect() {
-    if (run case final r?) Core.forget(r);
-    if (conn case final c?) Core.disconnect(c);
-    _timer?.cancel();
-    conn = run = link = status = null;
-    tables = [];
-    columns = [];
-    _catalog = 0;
-    notifyListeners();
-  }
-
   void execute(String sql) {
-    final c = conn;
-    if (c == null || running || sql.trim().isEmpty) return;
+    if (running || sql.trim().isEmpty) return;
     if (run case final r?) Core.forget(r);
     columns = [];
-    run = Core.run(c, sql);
+    _sql = sql;
+    _logged = false;
+    run = Core.run(conn, sql);
     poll();
+  }
+
+  /// Runs the selection, else the statement at the caret.
+  void executeEditor() {
+    final s = sql.selection;
+    if (s.isValid && !s.isCollapsed) return execute(s.textInside(sql.text));
+    final at = Core.statementAt(sql.text, s.isValid ? s.extentOffset : sql.text.length);
+    if (at != null) execute(sql.text.substring(at.start, at.end));
   }
 
   void stop() {
@@ -75,11 +264,21 @@ class Workspace extends ChangeNotifier {
     poll();
   }
 
+  void reconnect() {
+    Core.refresh(conn);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 50), poll);
+  }
+
+  void chooseSchema(String name) {
+    Core.chooseSchema(conn, name);
+    poll();
+  }
+
   void poll() {
     _timer?.cancel();
-    final c = conn;
-    if (c == null) return;
-    link = Core.connection(c);
+    if (_disposed) return;
+    link = Core.connection(conn);
     if (run case final r?) {
       status = Core.status(r);
       if (columns.isEmpty && status!['columns'] is List) {
@@ -89,18 +288,56 @@ class Workspace extends ChangeNotifier {
     final version = link!['catalog_version'] as int;
     if (version != _catalog) {
       _catalog = version;
-      tables = [for (final t in Core.catalog(c)['tables'] as List) DbTable(t as Map<String, dynamic>)];
+      final c = Core.catalog(conn);
+      tables = [for (final t in c['tables'] as List) DbTable(t as Map<String, dynamic>)];
+      schemas = (c['schemas'] as List).cast<String>();
+      schema = c['schema'] as String;
     }
+    _record();
     notifyListeners();
     final busy = running || linkState == 'connecting' || linkState == 'busy';
     _timer = Timer(Duration(milliseconds: busy ? 100 : 1000), poll);
   }
 
+  void _record() {
+    final now = DateTime.now();
+    final state = linkState == 'busy' ? 'ready' : linkState;
+    if (state != _linked && state != 'connecting') {
+      _linked = state;
+      final e = (link!['error'] as Map?)?['message'] as String?;
+      _app.record(
+        LogEntry(
+          at: now,
+          connection: title,
+          outcome: state == 'ready' ? 'connected' : 'lost',
+          message: state == 'ready' ? link!['server'] as String : e ?? '',
+        ),
+      );
+    }
+    if (!_logged && !running) {
+      _logged = true;
+      _app.record(
+        LogEntry(
+          at: now,
+          connection: title,
+          outcome: phase,
+          sql: _sql,
+          message: error?['message'] as String? ?? '',
+          rows: status!['count'] as int,
+          ms: status!['elapsed_ms'] as int,
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _timer?.cancel();
     if (run case final r?) Core.forget(r);
-    if (conn case final c?) Core.disconnect(c);
+    Core.disconnect(conn);
+    sql.dispose();
     super.dispose();
   }
 }

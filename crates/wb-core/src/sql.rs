@@ -150,6 +150,31 @@ pub fn first_word(sql: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The statement as a log may keep it: texts that follow a word for a
+/// secret are left out.
+pub fn redacted(sql: &str) -> String {
+    let all = tokens(sql);
+    let secret = |t: &Token| {
+        let w = sql[t.span.clone()].to_ascii_uppercase();
+        matches!(t.kind, Kind::Word | Kind::Quoted)
+            && ["PASSWORD", "SECRET", "IDENTIFIED", "TOKEN", "API_KEY", "PRIVATE_KEY"]
+                .iter()
+                .any(|s| w.contains(s))
+    };
+    let mut out = String::with_capacity(sql.len());
+    let (mut at, mut hide) = (0, false);
+    for t in &all {
+        hide = (hide || secret(t)) && &sql[t.span.clone()] != ";";
+        if hide && t.kind == Kind::Text {
+            out.push_str(&sql[at..t.span.start]);
+            out.push_str("'***'");
+            at = t.span.end;
+        }
+    }
+    out.push_str(&sql[at..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +192,15 @@ mod tests {
         assert_eq!(split("SELECT 'it''s; ok'; é"), ["SELECT 'it''s; ok'", "é"]);
         assert_eq!(split("SELECT 'open; "), ["SELECT 'open; "]);
         assert!(split(" -- nothing\n").is_empty());
+    }
+
+    #[test]
+    fn secrets_are_not_logged() {
+        assert_eq!(
+            redacted("SELECT 'a'; ALTER ROLE x PASSWORD 'p;w'; SELECT 'b'"),
+            "SELECT 'a'; ALTER ROLE x PASSWORD '***'; SELECT 'b'"
+        );
+        assert_eq!(redacted("CREATE SECRET k VALUE $$abc$$"), "CREATE SECRET k VALUE '***'");
     }
 
     #[test]

@@ -1,0 +1,410 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// The connections kept, and the form that makes one.
+library;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core.dart';
+import 'model.dart';
+
+class ConnectionsPage extends StatelessWidget {
+  const ConnectionsPage(this.app, {super.key});
+  final AppState app;
+
+  void _open(SavedConnection c) => app.connect(c.name, saved: c.id);
+
+  Future<void> _remove(BuildContext context, SavedConnection c) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove “${c.name}”?'),
+        content: const Text('Its password is removed from the keychain too. The database is not touched.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (yes == true) await app.forget(c);
+  }
+
+  Widget _tile(BuildContext context, SavedConnection c) => ListTile(
+    onTap: () => _open(c),
+    leading: Icon(c.target['driver'] == 'jdbc' ? Icons.extension_outlined : Icons.storage_outlined),
+    title: Text(c.name),
+    subtitle: Text(c.address, maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: c.favourite ? 'Take out of favourites' : 'Add to favourites',
+          icon: Icon(c.favourite ? Icons.star : Icons.star_border, color: c.favourite ? Colors.amber.shade700 : null),
+          onPressed: () => app.favourite(c, !c.favourite),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More',
+          onSelected: (v) => v == 'edit' ? showConnectionForm(context, app, edit: c) : _remove(context, c),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit')),
+            PopupMenuItem(value: 'remove', child: Text('Remove')),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    Widget head(String s) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Text(s, style: t.textTheme.titleSmall?.copyWith(color: t.colorScheme.outline)),
+    );
+    final favourites = app.saved.where((c) => c.favourite).toList();
+    final others = app.saved.where((c) => !c.favourite).toList();
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => showConnectionForm(context, app),
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('New connection'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:'}),
+                    child: const Text('Scratch database'),
+                  ),
+                ],
+              ),
+            ),
+            if (app.trouble case final why?)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Saved connections and the log are not available: $why',
+                  style: TextStyle(color: t.colorScheme.error),
+                ),
+              ),
+            if (favourites.isNotEmpty) head('Favourites'),
+            for (final c in favourites) _tile(context, c),
+            if (others.isNotEmpty) head(favourites.isEmpty ? 'Connections' : 'Others'),
+            for (final c in others) _tile(context, c),
+            if (app.saved.isEmpty && app.trouble == null)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Connections you save appear here. A scratch database lives in memory until it is closed.'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> showConnectionForm(BuildContext context, AppState app, {SavedConnection? edit}) => showDialog(
+  context: context,
+  builder: (_) => Dialog(
+    insetPadding: const EdgeInsets.all(16),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460),
+      child: ConnectionForm(app, edit: edit),
+    ),
+  ),
+);
+
+class ConnectionForm extends StatefulWidget {
+  const ConnectionForm(this.app, {super.key, this.edit});
+  final AppState app;
+  final SavedConnection? edit;
+
+  @override
+  State<ConnectionForm> createState() => _ConnectionFormState();
+}
+
+class _ConnectionFormState extends State<ConnectionForm> {
+  late final Map<String, Object?> _t = widget.edit?.target ?? const {};
+  late final _name = TextEditingController(text: widget.edit?.name);
+  late final _host = TextEditingController(text: '${_t['host'] ?? '127.0.0.1'}');
+  late final _port = TextEditingController(text: '${_t['port'] ?? 20035}');
+  late final _database = TextEditingController(text: '${_t['database'] ?? 'nucleus'}');
+  late final _user = TextEditingController(text: '${_t['user'] ?? 'nucleus'}');
+  late final _url = TextEditingController(text: '${_t['url'] ?? ''}');
+  final _password = TextEditingController();
+  late bool _jdbc = _t['driver'] == 'jdbc';
+  late bool _favourite = widget.edit?.favourite ?? false;
+  late String? _driver = _t['id'] as String?;
+  List<Map<String, dynamic>> _drivers = [];
+  List<Map<String, dynamic>> _profiles = [];
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (hasDrivers) _loadDrivers();
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_name, _host, _port, _database, _user, _url, _password]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadDrivers() async {
+    try {
+      final a = await Core.slow({'op': 'drivers'}) as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        _drivers = (a['installed'] as List).cast();
+        _profiles = (a['profiles'] as List).cast();
+        if (!_drivers.any((d) => d['id'] == _driver)) _driver = _drivers.firstOrNull?['id'] as String?;
+      });
+    } on CoreError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  Future<void> _addDriver() async {
+    final files = await openFiles(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'JDBC driver', extensions: ['jar']),
+      ],
+    );
+    if (files.isEmpty || !mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add this driver?'),
+        content: Text(
+          '${files.map((f) => f.name).join('\n')}\n\n'
+          'A driver is a program: it runs with your rights on this computer. '
+          'Add only one from the database’s maker or another source you trust.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await _guard(() async {
+      final d = await Core.slow({
+        'op': 'driver_add',
+        'files': [for (final f in files) f.path],
+      }) as Map<String, dynamic>;
+      _driver = d['id'] as String;
+      await _loadDrivers();
+    });
+  }
+
+  Future<void> _guard(Future<void> Function() f) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await f();
+    } on CoreError catch (e) {
+      _error = e.message;
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  /// What to connect to, or null when something is missing.
+  Map<String, Object?>? _target() {
+    if (_jdbc) {
+      if (_driver == null || !_url.text.trim().startsWith('jdbc:')) {
+        setState(
+          () => _error = _driver == null ? 'Add the database’s driver first.' : 'The address starts with “jdbc:”.',
+        );
+        return null;
+      }
+      return {'driver': 'jdbc', 'id': _driver, 'url': _url.text.trim(), 'user': _user.text};
+    }
+    final port = int.tryParse(_port.text.trim());
+    if (_host.text.trim().isEmpty || port == null || port < 1 || port > 65535) {
+      setState(() => _error = 'A host and a port from 1 to 65535 are needed.');
+      return null;
+    }
+    return {
+      'driver': 'nucleus',
+      'host': _host.text.trim(),
+      'port': port,
+      'user': _user.text,
+      'database': _database.text.trim(),
+    };
+  }
+
+  String _title(Map<String, Object?> t) =>
+      _name.text.trim().isNotEmpty ? _name.text.trim() : (_jdbc ? '${t['url']}' : '${t['user']}@${t['host']}');
+
+  void _connect() {
+    final t = _target();
+    if (t == null) return;
+    Navigator.pop(context);
+    widget.app.connect(_title(t), target: {...t, 'password': _password.text});
+  }
+
+  Future<void> _save({required bool connect}) async {
+    final t = _target();
+    if (t == null) return;
+    await _guard(() async {
+      final name = _title(t);
+      // Left empty when editing: the password kept stays.
+      final password = widget.edit != null && _password.text.isEmpty ? null : _password.text;
+      final (:id, :warning) = await widget.app.save(
+        id: widget.edit?.id ?? '',
+        name: name,
+        favourite: _favourite,
+        target: t,
+        password: password,
+      );
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.pop(context);
+      if (warning != null) {
+        messenger?.showSnackBar(SnackBar(content: Text('Saved, but the password could not be kept: $warning')));
+      }
+      if (!connect) return;
+      if (warning == null) {
+        widget.app.connect(name, saved: id);
+      } else {
+        widget.app.connect(name, target: {...t, 'password': _password.text});
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    Widget field(TextEditingController e, String label, {bool secret = false, String? hint}) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: e,
+        obscureText: secret,
+        autocorrect: false,
+        enableSuggestions: false,
+        decoration: InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder()),
+      ),
+    );
+    final chosen = _drivers.where((d) => d['id'] == _driver).firstOrNull;
+    final word = '${chosen?['class'] ?? ''}'.toLowerCase();
+    final example = _profiles.where((p) => word.contains((p['url'] as String).split(':')[1])).firstOrNull;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            widget.edit == null ? 'New connection' : 'Edit connection',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 16),
+          if (hasDrivers) ...[
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('nucleus')),
+                ButtonSegment(value: true, label: Text('Other database')),
+              ],
+              selected: {_jdbc},
+              onSelectionChanged: (s) => setState(() {
+                _jdbc = s.first;
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 16),
+          ],
+          field(_name, 'Name'),
+          if (_jdbc) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _drivers.isEmpty
+                      ? Text(
+                          'No driver yet: add the .jar the database’s maker gives.',
+                          style: TextStyle(color: c.outline),
+                        )
+                      : DropdownButtonFormField<String>(
+                          key: ValueKey(_driver),
+                          initialValue: _driver,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Driver', border: OutlineInputBorder()),
+                          items: [
+                            for (final d in _drivers)
+                              DropdownMenuItem(
+                                value: d['id'] as String,
+                                child: Text('${d['name']} ${d['version']}', overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() => _driver = v),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(onPressed: _busy ? null : _addDriver, child: const Text('Add driver…')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            field(_url, 'Address', hint: example?['example'] as String? ?? 'jdbc:…'),
+          ] else ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 3, child: field(_host, 'Host')),
+                const SizedBox(width: 8),
+                Expanded(child: field(_port, 'Port')),
+              ],
+            ),
+            field(_database, 'Database or branch'),
+          ],
+          field(_user, 'User'),
+          field(_password, 'Password', secret: true, hint: widget.edit == null ? null : 'Unchanged when empty'),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Favourite'),
+            value: _favourite,
+            onChanged: (v) => setState(() => _favourite = v ?? false),
+          ),
+          if (_error case final e?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(e, style: TextStyle(color: c.error)),
+            ),
+          if (_busy) const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+              if (widget.edit == null)
+                OutlinedButton(onPressed: _busy ? null : _connect, child: const Text('Connect once'))
+              else
+                OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: const Text('Save')),
+              FilledButton(onPressed: _busy ? null : () => _save(connect: true), child: const Text('Save and connect')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

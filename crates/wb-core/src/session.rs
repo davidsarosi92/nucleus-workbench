@@ -239,6 +239,7 @@ pub struct ConnStatus {
 enum Order {
     Run(Arc<Run>),
     Catalog,
+    Schema(String),
 }
 
 /// Where results may put what memory does not hold, and how much it may.
@@ -273,7 +274,7 @@ impl Conn {
             canceller: None,
             breaker: None,
         }));
-        let worker = Worker { opener, limits, state: Arc::clone(&state), session: None };
+        let worker = Worker { opener, limits, state: Arc::clone(&state), session: None, schema: None };
         std::thread::Builder::new()
             .name("wb-conn".into())
             .spawn(move || worker.serve(inbox))
@@ -292,6 +293,10 @@ impl Conn {
 
     pub fn refresh(&self) {
         let _ = self.orders.send(Order::Catalog);
+    }
+
+    pub fn choose_schema(&self, name: &str) {
+        let _ = self.orders.send(Order::Schema(name.into()));
     }
 
     pub fn catalog(&self) -> Arc<Catalog> {
@@ -387,6 +392,8 @@ struct Worker {
     limits: Limits,
     state: Arc<Mutex<ConnState>>,
     session: Option<Box<dyn Session>>,
+    /// The schema chosen: a new session gets it too.
+    schema: Option<String>,
 }
 
 /// Runs a driver's code: a bug in it is an error, not the app's end.
@@ -416,7 +423,13 @@ impl Worker {
             }
             match order {
                 Order::Catalog if self.session.is_some() => self.read_catalog(),
-                Order::Catalog => {}
+                // Asked for with no connection: a wish to have one again.
+                Order::Catalog => {
+                    if self.connect().is_ok() {
+                        self.read_catalog();
+                    }
+                }
+                Order::Schema(name) => self.choose_schema(name),
                 Order::Run(r) => self.execute(&r),
             }
         }
@@ -437,7 +450,15 @@ impl Worker {
             s.doing = "connecting";
             s.error = None;
         });
-        match guarded(|| (self.opener)()) {
+        let schema = self.schema.clone();
+        let open = || {
+            let mut s = (self.opener)()?;
+            if let Some(name) = &schema {
+                s.choose_schema(name)?;
+            }
+            Ok(s)
+        };
+        match guarded(open) {
             Ok(session) => {
                 self.set(|s| {
                     s.link = Link::Ready;
@@ -468,6 +489,31 @@ impl Worker {
             s.canceller = None;
             s.breaker = None;
         });
+    }
+
+    fn choose_schema(&mut self, name: String) {
+        if self.session.is_none() {
+            self.schema = Some(name); // for the next one
+            return;
+        }
+        self.set(|s| {
+            s.link = Link::Busy;
+            s.doing = "changing the schema";
+        });
+        let session = self.session.as_mut().expect("connected");
+        match guarded(|| session.choose_schema(&name)) {
+            Ok(()) => {
+                self.schema = Some(name);
+                self.set(|s| s.error = None);
+                self.read_catalog();
+            }
+            Err(e) if e.lost => self.lose(e),
+            Err(e) => self.set(|s| {
+                s.link = Link::Ready;
+                s.doing = "";
+                s.error = Some(e);
+            }),
+        }
     }
 
     fn read_catalog(&mut self) {

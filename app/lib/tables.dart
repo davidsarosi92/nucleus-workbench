@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:material_ui/material_ui.dart';
+
+import 'model.dart';
+
+/// The schema to work in, its tables, and their columns.
+class TablesPanel extends StatefulWidget {
+  const TablesPanel(this.w, {super.key, required this.touch, required this.onShow});
+  final Workspace w;
+  final bool touch;
+  final void Function(DbTable) onShow;
+
+  @override
+  State<TablesPanel> createState() => _TablesPanelState();
+}
+
+class _TablesPanelState extends State<TablesPanel> {
+  final _filter = TextEditingController();
+  final _expanded = <String>{};
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.w, touch = widget.touch;
+    final c = Theme.of(context).colorScheme;
+    final words = _filter.text.toLowerCase();
+    // One line each: a table, or a column of one opened.
+    final lines = <(DbTable, int)>[];
+    for (final t in w.tables) {
+      // Where schemas can be chosen, the chosen one's.
+      if (w.schemas.isNotEmpty && t.schema.isNotEmpty) continue;
+      if (words.isNotEmpty && !t.name.toLowerCase().contains(words)) continue;
+      lines.add((t, -1));
+      if (_expanded.contains(t.sql)) {
+        for (var i = 0; i < t.columns.length; i++) {
+          lines.add((t, i));
+        }
+      }
+    }
+    final size = touch ? 15.0 : 13.0;
+    return Column(
+      children: [
+        if (w.schemas.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: DropdownButtonFormField<String>(
+              key: ValueKey(w.schema),
+              initialValue: w.schemas.contains(w.schema) ? w.schema : null,
+              isExpanded: true,
+              isDense: true,
+              decoration: const InputDecoration(labelText: 'Schema', isDense: true, border: OutlineInputBorder()),
+              style: TextStyle(fontSize: size, color: c.onSurface),
+              items: [
+                for (final s in w.schemas)
+                  DropdownMenuItem(
+                    value: s,
+                    child: Text(s, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: w.running ? null : (s) => s == null ? null : w.chooseSchema(s),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TextField(
+            controller: _filter,
+            onChanged: (_) => setState(() {}),
+            style: TextStyle(fontSize: size),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Filter tables',
+              prefixIcon: const Icon(Icons.search, size: 16),
+              prefixIconConstraints: const BoxConstraints(minWidth: 32),
+              suffixIcon: IconButton(
+                tooltip: 'Read the schema again',
+                icon: const Icon(Icons.refresh, size: 16),
+                onPressed: w.running ? null : w.reconnect,
+              ),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        Expanded(
+          child: lines.isEmpty
+              ? Center(
+                  child: Text(
+                    words.isEmpty ? 'No tables yet' : 'No table by this name',
+                    style: TextStyle(color: c.outline, fontSize: size),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: lines.length,
+                  itemExtent: touch ? 48 : 26,
+                  itemBuilder: (_, i) {
+                    final (t, column) = lines[i];
+                    if (column >= 0) {
+                      final col = t.columns[column];
+                      return Padding(
+                        padding: const EdgeInsets.only(left: 36, right: 12),
+                        child: Row(
+                          children: [
+                            SizedBox(width: 20, child: col.key ? Icon(Icons.key, size: 12, color: c.outline) : null),
+                            Expanded(
+                              child: Text(
+                                col.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: size),
+                              ),
+                            ),
+                            Text(
+                              col.type,
+                              style: TextStyle(fontSize: size - 2, color: c.outline),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    final open = _expanded.contains(t.sql);
+                    return InkWell(
+                      onTap: () => setState(() => open ? _expanded.remove(t.sql) : _expanded.add(t.sql)),
+                      onDoubleTap: touch ? null : () => widget.onShow(t),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8, right: 4),
+                        child: Row(
+                          children: [
+                            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: c.outline),
+                            const SizedBox(width: 4),
+                            Icon(Icons.table_chart_outlined, size: touch ? 18 : 14, color: c.primary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                t.name,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: size),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Show rows',
+                              padding: EdgeInsets.zero,
+                              constraints: BoxConstraints.tightFor(width: touch ? 48 : 26, height: touch ? 48 : 26),
+                              icon: Icon(Icons.play_arrow, size: touch ? 20 : 15),
+                              onPressed: () => widget.onShow(t),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}

@@ -3,7 +3,7 @@
 
 //! The core's C interface. Requests and answers are JSON, windows of rows
 //! are binary ([`wb_core::store::ResultSet::window`]). Everything returns
-//! at once but `value` and the drivers' library, which may use the disk and
+//! at once but `value`, the drivers' library and what is remembered, which use the disk and
 //! are called off the UI's thread. Text positions are UTF-16 units, as Dart's.
 
 use std::collections::HashMap;
@@ -13,8 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::{Value, json};
-use wb_core::driver::Target;
-use wb_core::session::{Conn, Limits, Run};
+use wb_core::driver::{Failure, Session, Target};
+use wb_core::home::{Entry, Forgetful, Home, Keychain, Vault};
+use wb_core::library::Library;
+use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::{complete, sql};
 
 #[derive(Default)]
@@ -48,8 +50,57 @@ fn to_utf16(s: &str, byte: usize) -> usize {
     s[..byte].encode_utf16().count()
 }
 
-fn library() -> Result<wb_core::library::Library, String> {
-    wb_core::library::Library::open(&wb_core::library::data_dir()?)
+/// The app's own folder, and whether passwords are kept in memory only: set
+/// by `init`, for tests.
+static DATA: Mutex<Option<(PathBuf, bool)>> = Mutex::new(None);
+
+fn data() -> Result<(PathBuf, bool), String> {
+    match &*DATA.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(d) => Ok(d.clone()),
+        None => Ok((wb_core::library::data_dir()?, false)),
+    }
+}
+
+fn library() -> Result<Library, String> {
+    Library::open(&data()?.0)
+}
+
+/// What the workbench remembers; opened when first asked for, and again
+/// after a failure (another window may have had it).
+fn home() -> Result<Arc<Home>, String> {
+    static H: Mutex<Option<Arc<Home>>> = Mutex::new(None);
+    let mut h = H.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = &*h {
+        return Ok(Arc::clone(h));
+    }
+    let (data, forgetful) = data()?;
+    let vault: Box<dyn Vault> = if forgetful { Box::new(Forgetful::default()) } else { Box::new(Keychain) };
+    let new = Arc::new(Home::open(&data, vault)?);
+    *h = Some(Arc::clone(&new));
+    Ok(new)
+}
+
+/// Hands an entry to the log's own thread.
+fn log(e: Entry) {
+    static T: OnceLock<std::sync::mpsc::Sender<Entry>> = OnceLock::new();
+    let _ = T
+        .get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for e in rx {
+                    if let Err(why) = home().and_then(|h| h.log(&e)) {
+                        eprintln!("the log: {why}");
+                    }
+                }
+            });
+            tx
+        })
+        .send(e);
+}
+
+/// Opens a session with the drivers of [`library`].
+fn open(target: &Target) -> Result<Box<dyn Session>, Failure> {
+    wb_core::connect(target, &data().map_err(Failure::lost)?.0)
 }
 
 fn answer(q: &Value) -> Result<Value, String> {
@@ -66,10 +117,18 @@ fn answer(q: &Value) -> Result<Value, String> {
     let json = |v: &dyn erased::Json| v.json();
     Ok(match text("op")? {
         "connect" => {
-            let target: Target = serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
+            let opener: Opener = if let Some(id) = q["saved"].as_str() {
+                // On the connection's thread: the keychain may ask the user.
+                let id = id.to_string();
+                Box::new(move || open(&home().map_err(Failure::lost)?.target(&id)?))
+            } else {
+                let target: Target =
+                    serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
+                Box::new(move || open(&target))
+            };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
             let id = next();
-            let c = Conn::open(Box::new(move || wb_core::connect(&target)), limits);
+            let c = Conn::open(opener, limits);
             app().conns.insert(id, Arc::new(c));
             json!(id)
         }
@@ -78,6 +137,21 @@ fn answer(q: &Value) -> Result<Value, String> {
         "refresh" => {
             conn()?.refresh();
             Value::Null
+        }
+        "schema" => {
+            conn()?.choose_schema(text("name")?);
+            Value::Null
+        }
+        "init" => {
+            let d = (PathBuf::from(text("data")?), q["forgetful"].as_bool() == Some(true));
+            *DATA.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
+            Value::Null
+        }
+        "log" => {
+            let e: Entry = serde_json::from_value(q["entry"].clone()).map_err(|e| e.to_string())?;
+            let shown = sql::redacted(&e.sql);
+            log(e);
+            json!(shown)
         }
         "disconnect" => {
             let id = number("conn")?;
@@ -118,6 +192,26 @@ fn answer(q: &Value) -> Result<Value, String> {
             let set = r.result().ok_or("no result")?;
             let v = set.value(number("row")?, number("column")? as usize);
             json!(v.map_err(|e| e.to_string())?)
+        }
+        // Off the UI's thread, as what follows.
+        "saved" => json(&home()?.connections()?),
+        "save" => {
+            let c = serde_json::from_value(q["connection"].clone()).map_err(|e| e.to_string())?;
+            let (id, warning) = home()?.save(c, q["password"].as_str())?;
+            json!({ "id": id, "warning": warning })
+        }
+        "favourite" => {
+            home()?.favourite(text("id")?, q["yes"].as_bool() == Some(true))?;
+            Value::Null
+        }
+        "unsave" => {
+            home()?.remove(text("id")?)?;
+            Value::Null
+        }
+        "entries" => json(&home()?.entries(text("search")?, number("most")? as i64)?),
+        "clear_log" => {
+            home()?.clear_log()?;
+            Value::Null
         }
         // The drivers' library: these read files, and are called off the UI's thread.
         "drivers" => json!({

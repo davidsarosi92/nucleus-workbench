@@ -26,7 +26,7 @@ fn main() {
     let rows: u64 = std::env::args().nth(1).map_or(10_000_000, |a| a.parse().unwrap());
     let t = Target::Local { path: ":memory:".into() };
     let limits = Limits { spill: std::env::temp_dir(), memory: 64 << 20 };
-    let c = Conn::open(Box::new(move || wb_core::connect(&t)), limits);
+    let c = Conn::open(Box::new(move || wb_core::connect(&t, &std::env::temp_dir())), limits);
     let sql = format!(
         "SELECT i AS id, 'Customer ' || i::text AS name, i % 97 AS region, i * 1.5::float8 AS total, \
          TIMESTAMP '2024-01-01' + i * INTERVAL '1 second' AS placed, i % 3 = 0 AS paid \

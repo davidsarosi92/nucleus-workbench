@@ -11,12 +11,20 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/connections.dart';
+import 'package:workbench/core.dart';
 import 'package:workbench/main.dart';
+
+import 'support.dart';
 
 const shots = String.fromEnvironment('SHOTS');
 
 /// A nucleus server on this machine with the demo tables: pictures of it too.
 const server = int.fromEnvironment('SERVER');
+
+/// A PostgreSQL's address and its driver's jar: the same through JDBC.
+const jdbc = String.fromEnvironment('JDBC');
+const jar = String.fromEnvironment('JAR');
 
 const join = '''
 SELECT o.id, c.name, c.city, o.placed, o.paid,
@@ -30,6 +38,7 @@ ORDER BY total DESC''';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  useOwnFolder();
   for (final (name, width, height) in [('desktop', 1200.0, 760.0), ('phone', 390.0, 800.0)]) {
     testWidgets(name, (t) async {
       final key = GlobalKey();
@@ -48,7 +57,7 @@ void main() {
                 data: MediaQueryData(size: Size(width, height)),
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
-                  theme: ThemeData(colorSchemeSeed: const Color(0xFF2F6FDE), visualDensity: VisualDensity.compact),
+                  theme: WorkbenchApp.theme(Brightness.light),
                   home: const Home(),
                 ),
               ),
@@ -64,57 +73,69 @@ void main() {
         File('$shots/$name-$part.png').writeAsBytesSync(png!.buffer.asUint8List());
       }
 
-      await shot('connect');
-      final home = t.state<HomeState>(find.byType(Home));
-      final w = home.workspace;
-      w.connect('Scratch database', {'driver': 'local', 'path': ':memory:'});
-      Future<void> run(String sql) async {
-        home.sql.value = TextEditingValue(
-          text: sql,
-          selection: TextSelection.collapsed(offset: sql.length),
-        );
-        home.run();
-        for (var i = 0; w.running && i < 1000; i++) {
-          await t.pump(const Duration(milliseconds: 20));
-        }
-        expect(w.phase, 'done', reason: '${w.error}');
+      for (final (n, favourite, target) in <(String, bool, Map<String, Object?>)>[
+        ('Webshop (éles)', true, {'driver': 'nucleus', 'host': 'db.example.com', 'port': 20035, 'user': 'reader'}),
+        ('Webshop (teszt)', false, {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 20035, 'user': 'nucleus'}),
+      ]) {
+        if (!t.app.saved.any((c) => c.name == n)) await t.app.save(name: n, favourite: favourite, target: target);
       }
-
-      await run('CREATE TABLE customers (id int PRIMARY KEY, name text, joined date)');
-      await run('CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers(id), total numeric)');
-      await run(
+      await shot('connections');
+      final app = t.app;
+      if (server != 0) {
+        app.connect(
+          'Webshop',
+          target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': server, 'user': 'nucleus', 'password': 'nucleus'},
+        );
+        await t.until('the tables', () => t.workspace.tables.isNotEmpty);
+        await t.run(join);
+        await shot('server');
+      }
+      if (jdbc.isNotEmpty) {
+        final d = await Core.slow({
+          'op': 'driver_add',
+          'files': [jar],
+        }) as Map<String, dynamic>;
+        app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+        await t.until('the schemas', () => t.workspace.schemas.isNotEmpty);
+        t.workspace.chooseSchema('sales');
+        await t.until('the schema', () => t.workspace.schema == 'sales');
+        expect(t.workspace.tables.where((x) => x.schema.isEmpty).map((x) => x.name), contains('invoices'));
+        await t.run('SELECT * FROM invoices');
+        t.part.show(name == 'phone' ? 0 : 2);
+        await shot('jdbc');
+        showConnectionForm(t.element(find.byType(WorkspaceView)), app);
+        await t.pump(const Duration(milliseconds: 500));
+        await t.tap(find.text('Other database'));
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('form');
+        Navigator.pop(t.element(find.byType(ConnectionForm)));
+        await t.pump(const Duration(milliseconds: 500));
+      }
+      final w = app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:'});
+      await t.pump();
+      await t.run('CREATE TABLE customers (id int PRIMARY KEY, name text, joined date)');
+      await t.run('CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers(id), total numeric)');
+      await t.run(
         "SELECT i AS id, CASE WHEN i % 7 = 0 THEN NULL ELSE 'Customer ' || i::text END AS name, i * 1.25 AS total, "
         "TIMESTAMP '2024-01-01' + i * INTERVAL '1 hour' AS placed, i % 3 = 0 AS paid FROM generate_series(1, 200000) AS g(i)",
       );
       await shot('result');
-      home.show(1); // below the window's edge on a small screen: not tapped
+      t.part.show(1); // set, not tapped: the window may be smaller than the picture
       await t.pump();
-      await t.enterText(find.byType(TextField), 'SELECT c.name, o.total\nFROM customers c\nJOIN ');
+      await t.enterText(
+        find.byWidgetPredicate((x) => x is TextField && x.controller == w.sql),
+        'SELECT c.name, o.total\nFROM customers c\nJOIN ',
+      );
       await shot('editor');
-      if (server != 0) {
-        w.connect('nucleus@127.0.0.1:$server', {
-          'driver': 'nucleus',
-          'host': '127.0.0.1',
-          'port': server,
-          'user': 'nucleus',
-          'password': 'nucleus',
-        });
-        for (var i = 0; w.tables.isEmpty && i < 500; i++) {
-          await t.pump(const Duration(milliseconds: 20));
-        }
-        await run(join);
-        if (name == 'desktop') await t.tap(find.text('orders'));
-        await shot('server');
-        home.show(0);
-        await shot('server-tables');
-        home.sql.text = 'SELECT nme FROM customers';
-        home.run();
-        for (var i = 0; w.running && i < 500; i++) {
-          await t.pump(const Duration(milliseconds: 20));
-        }
-        await shot('server-error');
+      await t.run('SELECT nme FROM customers', phase: 'failed');
+      await shot('error');
+      t.part.show(0);
+      await shot('tables');
+      t.part.show(3);
+      await shot('log');
+      for (final w in [...app.open]) {
+        app.close(w);
       }
-      w.disconnect();
       await t.pump();
     });
   }

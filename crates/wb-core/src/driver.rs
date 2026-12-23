@@ -86,6 +86,10 @@ pub trait Session: Send {
     /// Runs one statement.
     fn run(&mut self, sql: &str, sink: &mut dyn Sink) -> Result<Done, Failure>;
     fn catalog(&mut self) -> Result<Catalog, Failure>;
+    /// Looks names up in `schema` from now on.
+    fn choose_schema(&mut self, _schema: &str) -> Result<(), Failure> {
+        Err(Failure::new("this database has no schemas to choose from"))
+    }
     fn txn(&self) -> Txn;
     fn caps(&self) -> Caps;
     fn server(&self) -> String;
@@ -148,6 +152,10 @@ impl std::fmt::Debug for Target {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Catalog {
+    /// Those to choose from; empty where there is nothing to choose.
+    pub schemas: Vec<String>,
+    /// The one names are looked up in.
+    pub schema: String,
     pub tables: Vec<Table>,
     pub foreign_keys: Vec<ForeignKey>,
 }

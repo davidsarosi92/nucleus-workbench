@@ -272,7 +272,10 @@ impl Session for Jdbc {
         self.send(b"T")?;
         let (_, body) = self.expect(b'T')?;
         let mut b = Body(&body);
-        let mut c = Catalog::default();
+        let mut c = Catalog { schema: b.text()?, ..Catalog::default() };
+        for _ in 0..b.number()? {
+            c.schemas.push(b.text()?);
+        }
         for _ in 0..b.number()? {
             let mut t = Table { schema: b.text()?, name: b.text()?, columns: Vec::new() };
             for _ in 0..b.number()? {
@@ -303,6 +306,13 @@ impl Session for Jdbc {
             }
         }
         Ok(c)
+    }
+
+    fn choose_schema(&mut self, schema: &str) -> Result<(), Failure> {
+        let mut b = vec![b'S'];
+        put(&mut b, schema);
+        self.send(&b)?;
+        self.expect(b'D').map(|_| ())
     }
 
     fn txn(&self) -> Txn {

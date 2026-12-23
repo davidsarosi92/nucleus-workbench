@@ -50,7 +50,7 @@ pub fn data_dir() -> Result<PathBuf, String> {
 }
 
 /// Makes a folder only this user may enter.
-fn private_dir(p: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(p: &Path) -> io::Result<()> {
     std::fs::create_dir_all(p)?;
     #[cfg(unix)]
     std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
