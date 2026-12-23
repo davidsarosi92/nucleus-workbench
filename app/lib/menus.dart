@@ -14,6 +14,7 @@ import 'export.dart';
 import 'main.dart';
 import 'migrate.dart';
 import 'model.dart';
+import 'settings.dart';
 import 'tour.dart';
 
 typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});

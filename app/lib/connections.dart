@@ -9,9 +9,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
-import 'export.dart';
 import 'marks.dart';
 import 'model.dart';
+import 'settings.dart';
 import 'tour.dart';
 
 class ConnectionsPage extends StatelessWidget {
@@ -135,6 +135,38 @@ class ConnectionsPage extends StatelessWidget {
   }
 }
 
+/// Asks for a driver's files and adds them; its id, or null.
+Future<String?> addDriver(BuildContext context) async {
+  final files = await openFiles(
+    acceptedTypeGroups: const [
+      XTypeGroup(label: 'JDBC driver', extensions: ['jar']),
+    ],
+  );
+  if (files.isEmpty || !context.mounted) return null;
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('Add this driver?'),
+      content: Text(
+        '${files.map((f) => f.name).join('\n')}\n\n'
+        'A driver is a program: it runs with your rights on this computer. '
+        'Add only one from the database’s maker or another source you trust.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
+      ],
+    ),
+  );
+  if (yes != true) return null;
+  final d = await Core.slow({
+    'op': 'driver_add',
+    'files': [for (final f in files) f.path],
+  }) as Map<String, dynamic>;
+  return d['id'] as String;
+}
+
 Future<void> showConnectionForm(BuildContext context, AppState app, {SavedConnection? edit}) => showDialog(
   context: context,
   builder: (_) => Dialog(
@@ -204,38 +236,12 @@ class _ConnectionFormState extends State<ConnectionForm> {
     }
   }
 
-  Future<void> _addDriver() async {
-    final files = await openFiles(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'JDBC driver', extensions: ['jar']),
-      ],
-    );
-    if (files.isEmpty || !mounted) return;
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add this driver?'),
-        content: Text(
-          '${files.map((f) => f.name).join('\n')}\n\n'
-          'A driver is a program: it runs with your rights on this computer. '
-          'Add only one from the database’s maker or another source you trust.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
-        ],
-      ),
-    );
-    if (yes != true || !mounted) return;
-    await _guard(() async {
-      final d = await Core.slow({
-        'op': 'driver_add',
-        'files': [for (final f in files) f.path],
-      }) as Map<String, dynamic>;
-      _driver = d['id'] as String;
-      await _loadDrivers();
-    });
-  }
+  Future<void> _addDriver() => _guard(() async {
+    final id = await addDriver(context);
+    if (id == null) return;
+    _driver = id;
+    await _loadDrivers();
+  });
 
   Future<void> _guard(Future<void> Function() f) async {
     setState(() {
@@ -283,8 +289,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
     };
   }
 
-  String _title(Map<String, Object?> t) =>
-      _name.text.trim().isNotEmpty ? _name.text.trim() : (_jdbc ? '${t['url']}' : '${t['user']}@${t['host']}');
+  String _title(Map<String, Object?> t) => _name.text.trim().isNotEmpty ? _name.text.trim() : widget.app.nameOf(t);
 
   void _connect() {
     final t = _target();

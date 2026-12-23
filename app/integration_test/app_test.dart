@@ -217,6 +217,13 @@ void main() {
     await t.pumpAndSettle();
     expect(app.saved.length, 2);
 
+    // By its name where it has one, else by its address.
+    final target = {'driver': 'nucleus', 'host': 'h', 'port': 1, 'user': 'u', 'database': 'd'};
+    expect(app.nameOf(target), 'u@h:1');
+    await app.save(name: 'Named', favourite: false, target: target);
+    expect(app.nameOf({...target, 'password': 'p'}), 'Named');
+    expect(app.nameOf({...target, 'database': 'other'}), 'u@h:1');
+
     // A server that is not there: said, and tried again when asked.
     final gone = app.connect('gone', target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'});
     await t.until('the failure', () => gone.linkState == 'lost');

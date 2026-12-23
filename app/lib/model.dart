@@ -51,7 +51,9 @@ class SavedConnection {
   final bool favourite;
   final Map<String, Object?> target;
 
-  String get address => switch (target['driver']) {
+  String get address => addressOf(target);
+
+  static String addressOf(Map<String, Object?> target) => switch (target['driver']) {
     'jdbc' => (target['url'] as String).split(RegExp('[?;]')).first,
     'local' => target['path'] as String,
     _ => '${target['user']}@${target['host']}:${target['port']}',
@@ -254,6 +256,14 @@ class AppState extends ChangeNotifier {
   Workspace another(Workspace w, {String? branch}) {
     final b = branch ?? w._openedBranch;
     return connect(w._name, target: w._target, saved: w._saved, branch: b);
+  }
+
+  /// What to call a connection that was given no name: as the saved one to
+  /// the same place is called, else its address.
+  String nameOf(Map<String, Object?> target) {
+    final address = SavedConnection.addressOf(target);
+    return saved.where((c) => c.address == address && c.target['database'] == target['database']).firstOrNull?.name ??
+        address;
   }
 
   Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch}) {

@@ -17,6 +17,7 @@ import 'menus.dart';
 import 'migrate.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
 import 'tour.dart';
@@ -58,23 +59,24 @@ class HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    app.load();
+    _start();
+  }
+
+  Future<void> _start() async {
+    await app.load();
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
     final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
-    if (url != null && url.scheme == 'nucleus' && url.host.isNotEmpty) {
-      final [user, ...rest] = url.userInfo.split(':').map(Uri.decodeComponent).toList();
-      app.connect(
-        '$user@${url.host}:${url.port}',
-        target: {
-          'driver': 'nucleus',
-          'host': url.host,
-          'port': url.hasPort ? url.port : 20035,
-          'user': user,
-          'password': rest.join(':'),
-          'database': url.pathSegments.firstOrNull ?? 'nucleus',
-        },
-      );
-    }
+    if (!mounted || url == null || url.scheme != 'nucleus' || url.host.isEmpty) return;
+    final [user, ...rest] = url.userInfo.split(':').map(Uri.decodeComponent).toList();
+    final target = {
+      'driver': 'nucleus',
+      'host': url.host,
+      'port': url.hasPort ? url.port : 20035,
+      'user': user,
+      'password': rest.join(':'),
+      'database': url.pathSegments.firstOrNull ?? 'nucleus',
+    };
+    app.connect(app.nameOf(target), target: target);
   }
 
   @override
@@ -288,60 +290,65 @@ class MoreMenu extends StatelessWidget {
 
 /// What can be done with the statement; under the tabs, as it is the page's.
 class _Toolbar extends StatelessWidget {
-  const _Toolbar(this.app, this.w);
+  const _Toolbar(this.app, this.w, {this.narrow = false});
   final AppState app;
   final Workspace w;
+
+  /// Run and the menu are in the bar above.
+  final bool narrow;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // In a narrow window the last of them are reached by scrolling.
         Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                RunButton(w),
-                const SizedBox(width: 4),
-                if (w.canExplain)
-                  TextButton(
-                    onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: false),
-                    child: const Text('Explain'),
+          // In as many lines as the window's width needs.
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!narrow) RunButton(w),
+              if (w.canExplain)
+                TextButton(
+                  onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: false),
+                  child: const Text('Explain'),
+                ),
+              if (w.canMeasure)
+                TextButton(
+                  onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: true),
+                  child: const Text('Run and measure'),
+                ),
+              if (w.canCheck)
+                Tooltip(
+                  message: 'What would make the query better',
+                  child: TextButton(
+                    onPressed: w.running ? null : () => MoreMenu.tell(context, w.examine()),
+                    child: const Text('Examine'),
                   ),
-                if (w.canMeasure)
-                  TextButton(
-                    onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: true),
-                    child: const Text('Run and measure'),
+                ),
+              if (w.canLive)
+                Tooltip(
+                  message: 'Runs the query and keeps its result up to date',
+                  child: TextButton.icon(
+                    onPressed: w.running ? null : () => MoreMenu.tell(context, w.follow()),
+                    icon: const Icon(Icons.sensors, size: 16),
+                    label: const Text('Live'),
                   ),
-                if (w.canCheck)
-                  Tooltip(
-                    message: 'What would make the query better',
-                    child: TextButton(
-                      onPressed: w.running ? null : () => MoreMenu.tell(context, w.examine()),
-                      child: const Text('Examine'),
-                    ),
-                  ),
-                if (w.canLive)
-                  Tooltip(
-                    message: 'Runs the query and keeps its result up to date',
-                    child: TextButton.icon(
-                      onPressed: w.running ? null : () => MoreMenu.tell(context, w.follow()),
-                      icon: const Icon(Icons.sensors, size: 16),
-                      label: const Text('Live'),
-                    ),
-                  ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
-        IconButton(
-          tooltip: 'Another page on this connection: runs on its own',
-          icon: const Icon(Icons.add_to_photos_outlined, size: 18),
-          onPressed: () => app.another(w),
-        ),
-        MoreMenu(app, w),
+        if (!narrow) ...[
+          IconButton(
+            tooltip: 'Another page on this connection: runs on its own',
+            icon: const Icon(Icons.add_to_photos_outlined, size: 18),
+            onPressed: () => app.another(w),
+          ),
+          MoreMenu(app, w),
+        ],
       ],
     ),
   );
@@ -438,7 +445,10 @@ class _Tabs extends StatelessWidget {
                         const SizedBox(width: 6),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text(w.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                          child: Tooltip(
+                            message: w.target == null ? w.title : '${w.title}\n${SavedConnection.addressOf(w.target!)}',
+                            child: Text(w.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                          ),
                         ),
                         const SizedBox(width: 4),
                         InkResponse(
@@ -555,6 +565,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
 
   Widget _editor(bool touch) => Column(
     children: [
+      if (touch && MediaQuery.sizeOf(context).height >= 500) _Toolbar(widget.app, w, narrow: true),
       if (touch && w.tour != null) TourCard(w),
       Expanded(
         child: SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch),
@@ -723,43 +734,49 @@ class WorkspaceViewState extends State<WorkspaceView> {
         SizedBox(width: 250, child: _tables(false)),
         const VerticalDivider(width: 1),
         Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => Column(
-              children: [
-                _Toolbar(widget.app, w),
-                if (w.tour != null) TourCard(w),
-                SizedBox(height: (box.maxHeight - 90 - (w.tour == null ? 0 : 190)) * _split, child: _editor(false)),
-                MouseRegion(
-                  cursor: SystemMouseCursors.resizeRow,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onVerticalDragUpdate: (d) =>
-                        setState(() => _split = (_split + d.delta.dy / box.maxHeight).clamp(0.15, 0.8)),
-                    child: const SizedBox(height: 7, child: Center(child: Divider(height: 1))),
+          child: Column(
+            children: [
+              _Toolbar(widget.app, w),
+              if (w.tour != null) TourCard(w),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => Column(
+                    children: [
+                      SizedBox(height: (box.maxHeight - 40).clamp(0, double.infinity) * _split, child: _editor(false)),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.resizeRow,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onVerticalDragUpdate: (d) =>
+                              setState(() => _split = (_split + d.delta.dy / box.maxHeight).clamp(0.15, 0.8)),
+                          child: const SizedBox(height: 7, child: Center(child: Divider(height: 1))),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          part('Result', false),
+                          part('Log', true),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: !_log && w.hasResult
+                                  ? SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: _ResultButtons(widget.app, w),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Expanded(
+                        child: IndexedStack(index: _log ? 1 : 0, children: [_result(false), _logView(false)]),
+                      ),
+                    ],
                   ),
                 ),
-                Row(
-                  children: [
-                    part('Result', false),
-                    part('Log', true),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: !_log && w.hasResult
-                            ? SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: _ResultButtons(widget.app, w),
-                              )
-                            : null,
-                      ),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: IndexedStack(index: _log ? 1 : 0, children: [_result(false), _logView(false)]),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ],

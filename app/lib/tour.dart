@@ -80,7 +80,7 @@ class TourCard extends StatelessWidget {
               ],
             ),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 96),
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height < 500 ? 40 : 96),
               child: SingleChildScrollView(child: Text(tour.step.text, style: const TextStyle(fontSize: 13))),
             ),
             const SizedBox(height: 4),

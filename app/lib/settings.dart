@@ -1,0 +1,266 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// The settings: a tree of categories, and what is in the one chosen.
+library;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'connections.dart';
+import 'core.dart';
+import 'export.dart';
+import 'model.dart';
+
+/// A category: with others under it, or with settings of its own. A new one
+/// is a line in [settings].
+class Category {
+  const Category(this.name, this.icon, {this.under = const [], this.page});
+  final String name;
+  final IconData icon;
+  final List<Category> under;
+  final Widget Function(AppState app)? page;
+}
+
+final settings = [
+  Category('Appearance', Icons.palette_outlined, page: _Appearance.new),
+  Category(
+    'Results',
+    Icons.grid_on,
+    under: [Category('Quick export', Icons.file_download_outlined, page: _QuickExport.new)],
+  ),
+  if (hasDrivers)
+    Category(
+      'Databases',
+      Icons.storage_outlined,
+      under: [Category('Drivers', Icons.extension_outlined, page: _Drivers.new)],
+    ),
+];
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage(this.app, {super.key});
+  final AppState app;
+
+  static Future<void> show(BuildContext context, AppState app) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(app)));
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  /// Null: the first; in a narrow window, the tree itself.
+  Category? _chosen;
+  final _closed = <Category>{};
+
+  static Category _first(List<Category> all) => all.first.page != null ? all.first : _first(all.first.under);
+
+  List<Widget> _tree(List<Category> all, Category? chosen, int depth) => [
+    for (final c in all) ...[
+      ListTile(
+        dense: true,
+        selected: c == chosen,
+        selectedTileColor: Theme.of(context).colorScheme.secondaryContainer,
+        contentPadding: EdgeInsets.only(left: 12 + depth * 20, right: 8),
+        horizontalTitleGap: 10,
+        leading: Icon(c.icon, size: 18),
+        title: Text(c.name, style: const TextStyle(fontSize: 14)),
+        trailing: c.under.isEmpty
+            ? null
+            : Icon(_closed.contains(c) ? Icons.chevron_right : Icons.expand_more, size: 18),
+        onTap: () => setState(() {
+          if (c.page != null) {
+            _chosen = c;
+          } else if (!_closed.remove(c)) {
+            _closed.add(c);
+          }
+        }),
+      ),
+      if (!_closed.contains(c)) ..._tree(c.under, chosen, depth + 1),
+    ],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 700;
+    final chosen = _chosen ?? (narrow ? null : _first(settings));
+    final tree = ListView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: [
+        Material(
+          type: MaterialType.transparency,
+          child: Column(children: _tree(settings, chosen, 0)),
+        ),
+      ],
+    );
+    Widget page(Category c) => ListenableBuilder(
+      listenable: widget.app,
+      builder: (context, _) => Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 600),
+          child: ListView(
+            key: ValueKey(c.name),
+            padding: const EdgeInsets.all(24),
+            children: [
+              if (!narrow) ...[Text(c.name, style: Theme.of(context).textTheme.titleLarge), const SizedBox(height: 16)],
+              c.page!(widget.app),
+            ],
+          ),
+        ),
+      ),
+    );
+    return PopScope(
+      canPop: !narrow || _chosen == null,
+      onPopInvokedWithResult: (gone, _) => gone ? null : setState(() => _chosen = null),
+      child: Scaffold(
+        appBar: AppBar(title: Text(narrow && chosen != null ? chosen.name : 'Settings')),
+        body: narrow
+            ? (chosen == null ? tree : page(chosen))
+            : Row(
+                children: [
+                  SizedBox(width: 230, child: tree),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: page(chosen!)),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class _Appearance extends StatelessWidget {
+  const _Appearance(this.app);
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) => RadioGroup<ThemeMode>(
+    groupValue: themeMode.value,
+    onChanged: (m) => app.setTheme(m!),
+    child: Column(
+      children: [
+        for (final (mode, name) in const [
+          (ThemeMode.system, 'As the system'),
+          (ThemeMode.light, 'Light'),
+          (ThemeMode.dark, 'Dark'),
+        ])
+          RadioListTile(contentPadding: EdgeInsets.zero, value: mode, title: Text(name)),
+      ],
+    ),
+  );
+}
+
+class _QuickExport extends StatelessWidget {
+  const _QuickExport(this.app);
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('What the export buttons do at once; the Export… window starts from here too.'),
+      ExportForm(app.export, app.setExport),
+      if (hasFiles)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Folder'),
+          subtitle: Text(app.export.folder),
+          trailing: TextButton(
+            onPressed: () async {
+              final d = await getDirectoryPath(initialDirectory: app.export.folder);
+              if (d != null) await app.setExport(app.export.having('folder', d));
+            },
+            child: const Text('Choose…'),
+          ),
+        ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: () => app.setExport(const ExportOptions({})),
+          child: const Text('Back to the defaults'),
+        ),
+      ),
+    ],
+  );
+}
+
+/// The makers' drivers added so far.
+class _Drivers extends StatefulWidget {
+  const _Drivers(this.app);
+  final AppState app;
+
+  @override
+  State<_Drivers> createState() => _DriversState();
+}
+
+class _DriversState extends State<_Drivers> {
+  List<Map<String, dynamic>>? _all;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _do(() async {});
+  }
+
+  /// Does [f], then reads the drivers anew.
+  Future<void> _do(Future<void> Function() f) async {
+    String? error;
+    try {
+      await f();
+    } on CoreError catch (e) {
+      error = e.message;
+    }
+    try {
+      final a = await Core.slow({'op': 'drivers'}) as Map<String, dynamic>;
+      _all = (a['installed'] as List).cast();
+    } on CoreError catch (e) {
+      error ??= e.message;
+    }
+    if (mounted) setState(() => _error = error);
+  }
+
+  Future<void> _remove(Map<String, dynamic> d) async {
+    final used = [
+      for (final c in widget.app.saved)
+        if (c.target['id'] == d['id']) c.name,
+    ];
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text('Remove ${d['name']} ${d['version']}?'),
+        content: Text(
+          used.isEmpty
+              ? 'No saved connection uses it.'
+              : 'These connections will not open without it: ${used.join(', ')}.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (yes == true) await _do(() => Core.slow({'op': 'driver_remove', 'id': d['id']}));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text('Databases other than nucleus are reached through their makers’ JDBC drivers (.jar files).'),
+      const SizedBox(height: 8),
+      for (final d in _all ?? const <Map<String, dynamic>>[])
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('${d['name']} ${d['version']}'),
+          subtitle: Text('${d['class']}'),
+          trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline), onPressed: () => _remove(d)),
+        ),
+      if (_all?.isEmpty ?? false) const Padding(padding: EdgeInsets.all(8), child: Text('None yet.')),
+      if (_error case final e?) Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      const SizedBox(height: 8),
+      OutlinedButton(onPressed: () => _do(() => addDriver(context)), child: const Text('Add driver…')),
+    ],
+  );
+}

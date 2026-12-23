@@ -17,6 +17,7 @@ import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
 import 'support.dart';
@@ -199,6 +200,16 @@ void main() {
       await t.until('the step', () => !t.workspace.running);
       t.part.show(name == 'phone' ? 1 : 2);
       await shot('tour');
+      SettingsPage.show(t.element(find.byType(Home)), app);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('settings');
+      await t.tap(find.text('Quick export'));
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('settings-export');
+      Navigator.of(t.element(find.byType(SettingsPage))).popUntil((r) => r.isFirst);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
       final w = app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:looks'});
       await t.pump();
       await t.run('CREATE TABLE customers (id int PRIMARY KEY, name text, joined date)');

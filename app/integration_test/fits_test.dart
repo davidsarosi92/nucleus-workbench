@@ -13,6 +13,7 @@ import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/past.dart';
+import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
 import 'support.dart';
@@ -158,6 +159,9 @@ void main() {
       },
     );
     await dialog('settings', (c) => SettingsPage.show(c, app));
+    for (final name in ['Quick export', 'Drivers']) {
+      await dialog('settings, $name', (c) => SettingsPage.show(c, app), then: () => t.tap(find.text(name)));
+    }
     // Lost, connecting: the status bar with its ways out.
     app.connect('gone', target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'});
     await t.until('the failure', () => t.workspace.linkState == 'lost');
