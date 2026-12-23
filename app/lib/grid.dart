@@ -25,6 +25,9 @@ class DataGrid extends StatefulWidget {
     required this.rows,
     required this.read,
     required this.onOpen,
+    this.order,
+    this.revision = 0,
+    this.onSort,
     this.touch = false,
   });
 
@@ -34,6 +37,15 @@ class DataGrid extends StatefulWidget {
 
   /// A cell's whole value is wanted.
   final void Function(int row, int column) onOpen;
+
+  /// The column the rows are ordered by, and whether downwards.
+  final (int, bool)? order;
+
+  /// Another number: the rows are others, though as many.
+  final int revision;
+
+  /// A column's head was tapped.
+  final void Function(int column)? onSort;
 
   /// Taller rows, and the first column stays in view.
   final bool touch;
@@ -65,6 +77,9 @@ class _DataGridState extends State<DataGrid> {
       _selected = null;
       if (_vertical.hasClients) _vertical.jumpTo(0);
       if (_horizontal.hasClients) _horizontal.jumpTo(0);
+    } else if (old.revision != widget.revision) {
+      _selected = null;
+      if (_vertical.hasClients) _vertical.jumpTo(0);
     }
   }
 
@@ -130,6 +145,7 @@ class _DataGridState extends State<DataGrid> {
 
   void _tap(PointerUpEvent? _, Offset at, _RenderGrid grid) {
     _focus.requestFocus();
+    if (grid.headAt(at) case final column?) return widget.onSort?.call(column);
     final cell = grid.cellAt(at);
     final now = Duration(microseconds: DateTime.now().microsecondsSinceEpoch);
     if (cell != null && cell == _tapped && now - _tappedAt < kDoubleTapTimeout) {
@@ -177,6 +193,8 @@ class _DataGridState extends State<DataGrid> {
                   frozen: widget.touch ? 1 : 0,
                   read: widget.read,
                   selected: _selected,
+                  order: widget.order,
+                  revision: widget.revision,
                   colors: theme.colorScheme,
                   onWiden: (w) {
                     if (mounted) setState(() => _widths = w);
@@ -203,6 +221,8 @@ class _GridBody extends LeafRenderObjectWidget {
     required this.frozen,
     required this.read,
     required this.selected,
+    required this.order,
+    required this.revision,
     required this.colors,
     required this.onWiden,
   });
@@ -216,6 +236,8 @@ class _GridBody extends LeafRenderObjectWidget {
   final int frozen;
   final WindowReader read;
   final (int, int)? selected;
+  final (int, bool)? order;
+  final int revision;
   final ColorScheme colors;
 
   /// The widths the contents need.
@@ -266,6 +288,8 @@ class _RenderGrid extends RenderBox {
     if (!identical(old.columns, w.columns) ||
         !identical(old.widths, w.widths) ||
         old.colors != w.colors ||
+        old.revision != w.revision ||
+        old.order != w.order ||
         w.rows < old.rows) {
       _clear();
     }
@@ -329,6 +353,15 @@ class _RenderGrid extends RenderBox {
       x += _w.widths[i];
     }
     return column < _w.frozen ? x : x - _w.horizontal.pixels;
+  }
+
+  int? headAt(Offset p) {
+    if (p.dy >= _headHeight || p.dx < _gutter) return null;
+    for (var i = 0; i < _w.columns.length; i++) {
+      final x = _left(i);
+      if (p.dx >= x && p.dx < x + _w.widths[i]) return i;
+    }
+    return null;
   }
 
   (int, int)? cellAt(Offset p) {
@@ -481,7 +514,16 @@ class _RenderGrid extends RenderBox {
       if (_heads.length != _w.columns.length) {
         _heads = [
           for (final (i, col) in _w.columns.indexed)
-            _text(col.name, _w.widths[i], c.onSurface, right: col.numeric, strong: true),
+            _text(
+              switch (_w.order) {
+                (final at, final down) when at == i => '${down ? '▼' : '▲'} ${col.name}',
+                _ => col.name,
+              },
+              _w.widths[i],
+              c.onSurface,
+              right: col.numeric,
+              strong: true,
+            ),
         ];
       }
       for (var i = from; i < to; i++) {

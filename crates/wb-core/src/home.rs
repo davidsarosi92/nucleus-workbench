@@ -140,6 +140,7 @@ impl Home {
             "CREATE TABLE IF NOT EXISTS log (seq bigint PRIMARY KEY, at timestamptz NOT NULL, \
              connection text NOT NULL, outcome text NOT NULL, sql text NOT NULL, message text NOT NULL, \
              row_count bigint NOT NULL, ms bigint NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS settings (name text PRIMARY KEY, value text NOT NULL)",
         ] {
             db.client().execute(sql, &[]).map_err(why)?;
         }
@@ -300,6 +301,27 @@ impl Home {
                 ms: number(&r[6]),
             })
             .collect())
+    }
+
+    /// A setting's value, as the UI wrote it.
+    pub fn setting(&self, name: &str) -> Result<Option<serde_json::Value>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows("SELECT value FROM settings WHERE name = $1", &[Value::Text(name.into())])
+            .map_err(why)?;
+        Ok(rows.first().and_then(|r| serde_json::from_str(&r[0].to_string()).ok()))
+    }
+
+    pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<(), String> {
+        lock(&self.db)
+            .client()
+            .execute(
+                "INSERT INTO settings (name, value) VALUES ($1, $2) \
+                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                &[Value::Text(name.into()), Value::Text(value.to_string())],
+            )
+            .map(|_| ())
+            .map_err(why)
     }
 
     pub fn clear_log(&self) -> Result<(), String> {

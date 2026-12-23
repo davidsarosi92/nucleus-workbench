@@ -52,6 +52,49 @@ class SavedConnection {
   };
 }
 
+/// The core's export options, and the folder quick exports go to.
+class ExportOptions {
+  const ExportOptions(this.values);
+  final Map<String, Object?> values;
+
+  static const _defaults = <String, Object?>{
+    'kind': 'csv',
+    'header': true,
+    'encoding': 'utf-8',
+    'crlf': false,
+    'separator': ',',
+    'quote': '"',
+    'quote_all': false,
+    'null': '',
+    'decimal_comma': false,
+    'json_lines': false,
+    'folder': null,
+  };
+
+  T get<T>(String name) => (values[name] ?? _defaults[name]) as T;
+  ExportOptions having(String name, Object? value) => ExportOptions({...values, name: value});
+
+  /// What the core takes: all but the folder.
+  Map<String, Object?> get core => {..._defaults, ...values}..remove('folder');
+
+  String get kind => get('kind');
+  String get folder {
+    if (get<String?>('folder') case final f?) return f;
+    final home = Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'] ?? '.';
+    final downloads = '$home${Platform.pathSeparator}Downloads';
+    return Directory(downloads).existsSync() ? downloads : home;
+  }
+}
+
+/// Work on a result beside its connection: sorting it, exporting it.
+class Job {
+  Job(this.what);
+  static int _next = 1;
+  final int id = _next++;
+  final String what;
+  bool stopping = false;
+}
+
 class LogEntry {
   LogEntry({
     required this.at,
@@ -89,6 +132,9 @@ class AppState extends ChangeNotifier {
   Workspace? active;
   List<SavedConnection> saved = [];
 
+  /// How results are exported unless said otherwise.
+  ExportOptions export = const ExportOptions({});
+
   /// Why nothing can be remembered, if so.
   String? trouble;
 
@@ -100,7 +146,9 @@ class AppState extends ChangeNotifier {
     try {
       final c = await Core.slow({'op': 'saved'}) as List;
       final l = await Core.slow({'op': 'entries', 'search': '', 'most': 1000}) as List;
+      final e = await Core.slow({'op': 'setting', 'name': 'export'});
       if (_disposed) return;
+      if (e is Map) export = ExportOptions(e.cast());
       saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
       log = [...log, for (final j in l) LogEntry.of(j as Map<String, dynamic>)];
       trouble = null;
@@ -142,6 +190,12 @@ class AppState extends ChangeNotifier {
   Future<void> forget(SavedConnection c) async {
     await Core.slow({'op': 'unsave', 'id': c.id});
     await _reload();
+  }
+
+  Future<void> setExport(ExportOptions o) async {
+    export = o;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'export', 'value': o.values});
   }
 
   Future<void> clearLog() async {
@@ -250,6 +304,13 @@ class Workspace extends ChangeNotifier {
   List<String> branches = [];
   String branch = '';
   int? run;
+
+  /// The column the result is shown ordered by, and whether downwards.
+  (int, bool)? order;
+
+  /// Changes when the rows shown do.
+  int revision = 0;
+  Job? job;
   Map<String, dynamic>? status;
   List<ResultColumn> columns = [];
   Timer? _timer;
@@ -264,6 +325,60 @@ class Workspace extends ChangeNotifier {
   String get phase => (status?['phase'] as String?) ?? 'none';
   bool get running => const {'queued', 'waiting', 'receiving'}.contains(phase);
   Map<String, dynamic> get _caps => (link?['caps'] as Map<String, dynamic>?) ?? const {};
+  bool get hasResult => run != null && columns.isNotEmpty && !running;
+
+  /// By a head tapped: upwards, downwards, as it came. What was received is
+  /// sorted here; the server is not asked again.
+  Future<String?> sort(int column) {
+    final next = switch (order) {
+      (final c, false) when c == column => (column, true),
+      (final c, true) when c == column => null,
+      _ => (column, false),
+    };
+    return _work('Sorting', (job) async {
+      final of = run;
+      await Core.slow({
+        'op': 'sort',
+        'job': job,
+        'run': of,
+        'column': next?.$1,
+        'descending': next?.$2,
+        'memory': resultMemory,
+        'temp': Directory.systemTemp.path,
+      });
+      if (run != of) return;
+      order = next;
+      revision++;
+    });
+  }
+
+  /// Writes the result, in the order shown.
+  Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done) =>
+      _work('Exporting', (job) async {
+        final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': o.core, 'path': path});
+        done(r as Map<String, dynamic>);
+      });
+
+  Future<String> copyText({required bool header}) async =>
+      await Core.slow({'op': 'copy', 'run': run, 'header': header}) as String;
+
+  /// One at a time; why it could not be done, if so.
+  Future<String?> _work(String what, Future<void> Function(int job) f) async {
+    if (!hasResult) return running ? 'The result is still arriving.' : 'There is no result.';
+    if (job != null) return '${job!.what} is not over yet.';
+    final j = job = Job(what);
+    poll();
+    try {
+      await f(j.id);
+      return null;
+    } on CoreError catch (e) {
+      return j.stopping ? null : e.message;
+    } finally {
+      job = null;
+      if (!_disposed) poll();
+    }
+  }
+
   bool get canExplain => _caps['explain'] != null;
   bool get canMeasure => _caps['measure'] != null;
   bool get canBranch => _caps['branches'] == true;
@@ -279,6 +394,7 @@ class Workspace extends ChangeNotifier {
 
   /// At work for long enough to show it.
   bool get working =>
+      job != null ||
       (running && (status!['elapsed_ms'] as int) > 150) ||
       (const {'connecting', 'busy'}.contains(linkState) && (link!['for_ms'] as int) > 150);
 
@@ -287,7 +403,10 @@ class Workspace extends ChangeNotifier {
 
   void execute(String sql) {
     if (running || sql.trim().isEmpty) return;
+    if (job case final j?) Core.stopJob(j.id);
     if (run case final r?) Core.forget(r);
+    order = null;
+    revision++;
     columns = [];
     _sql = sql;
     _logged = false;
@@ -320,6 +439,10 @@ class Workspace extends ChangeNotifier {
   }
 
   void stop() {
+    if (job case final j?) {
+      j.stopping = true;
+      Core.stopJob(j.id);
+    }
     if (run case final r? when running) Core.cancel(r);
     poll();
   }
@@ -357,7 +480,7 @@ class Workspace extends ChangeNotifier {
     }
     _record();
     notifyListeners();
-    final busy = running || linkState == 'connecting' || linkState == 'busy';
+    final busy = running || job != null || linkState == 'connecting' || linkState == 'busy';
     _timer = Timer(Duration(milliseconds: busy ? 100 : 1000), poll);
   }
 
@@ -397,6 +520,7 @@ class Workspace extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _timer?.cancel();
+    if (job case final j?) Core.stopJob(j.id);
     if (run case final r?) Core.forget(r);
     Core.disconnect(conn);
     sql.dispose();

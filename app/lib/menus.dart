@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// The menu bar: the system's on macOS, in the window elsewhere.
+library;
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'connections.dart';
+import 'export.dart';
+import 'main.dart';
+import 'model.dart';
+
+typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});
+
+class Menus extends StatelessWidget {
+  const Menus(this.app, {super.key, required this.child});
+  final AppState app;
+  final Widget child;
+
+  static SingleActivator _keys(LogicalKeyboardKey k, {bool shift = false}) =>
+      SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS, shift: shift);
+
+  /// Groups, with lines between them.
+  Map<String, List<List<_Item>>> _menus(BuildContext context, Workspace? w) {
+    _Item item(String label, VoidCallback run, {bool on = true, SingleActivator? keys}) =>
+        (label: label, run: on ? run : null, keys: keys);
+    final idle = w != null && !w.running;
+    final result = w != null && w.hasResult && w.job == null;
+    return {
+      'File': [
+        [
+          item('New connection…', () => showConnectionForm(context, app), keys: _keys(LogicalKeyboardKey.keyN)),
+          item(
+            'Another page on this connection',
+            () => app.another(w!),
+            on: w != null && w.canRepeat,
+            keys: _keys(LogicalKeyboardKey.keyT),
+          ),
+          item('Close this page', () => app.close(w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyW)),
+        ],
+        [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
+      ],
+      'Query': [
+        [
+          item('Run', () => w!.executeEditor(), on: idle),
+          item('Stop', () => w!.stop(), on: w != null && (w.running || w.job != null)),
+        ],
+        [
+          item('Explain', () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
+          item('Run and measure', () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
+        ],
+      ],
+      'Result': [
+        [
+          item(
+            'Export…',
+            () => showExport(context, app, w!),
+            on: result,
+            keys: _keys(LogicalKeyboardKey.keyE, shift: true),
+          ),
+          item('Quick export', () => quickExport(context, app, w!), on: result, keys: _keys(LogicalKeyboardKey.keyE)),
+        ],
+        [
+          item('Copy all with header', () => copyResult(context, w!, header: true), on: result),
+          item('Copy all without header', () => copyResult(context, w!, header: false), on: result),
+        ],
+      ],
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([app, app.active]),
+    builder: (context, _) {
+      final menus = _menus(context, app.active);
+      if (Platform.isMacOS) {
+        PlatformMenuItem item(_Item i) => PlatformMenuItem(label: i.label, onSelected: i.run, shortcut: i.keys);
+        return PlatformMenuBar(
+          menus: [
+            const PlatformMenu(
+              label: 'nucleus workbench',
+              menus: [
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.about),
+                PlatformMenuItemGroup(
+                  members: [
+                    PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide),
+                    PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit),
+                  ],
+                ),
+              ],
+            ),
+            for (final m in menus.entries)
+              PlatformMenu(
+                label: m.key,
+                menus: [for (final g in m.value) PlatformMenuItemGroup(members: g.map(item).toList())],
+              ),
+            const PlatformMenu(
+              label: 'Window',
+              menus: [
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.minimizeWindow),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.zoomWindow),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.toggleFullScreen),
+              ],
+            ),
+          ],
+          child: child,
+        );
+      }
+      if (!hasFiles) return child;
+      return CallbackShortcuts(
+        bindings: {
+          for (final i in menus.values.expand((g) => g).expand((g) => g))
+            if ((i.keys, i.run) case (final k?, final f?)) k: f,
+        },
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: MenuBar(
+                    children: [
+                      for (final m in menus.entries)
+                        SubmenuButton(
+                          menuChildren: [
+                            for (final (n, g) in m.value.indexed) ...[
+                              if (n > 0) const Divider(height: 1),
+                              for (final i in g)
+                                MenuItemButton(onPressed: i.run, shortcut: i.keys, child: Text(i.label)),
+                            ],
+                          ],
+                          child: Text(m.key),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Expanded(child: child),
+          ],
+        ),
+      );
+    },
+  );
+}

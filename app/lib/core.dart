@@ -126,6 +126,14 @@ abstract final class Core {
   /// A call that may use the disk, on an isolate of its own.
   static Future<dynamic> slow(Map<String, Object?> request) => Isolate.run(() => _ask(request));
 
+  /// How far a [slow] work given this number is: done and of how many.
+  static (int, int)? progress(int job) {
+    final p = _ask({'op': 'progress', 'job': job}) as List?;
+    return p == null ? null : (p[0] as int, p[1] as int);
+  }
+
+  static void stopJob(int job) => _ask({'op': 'stop', 'job': job});
+
   static void disconnect(int conn) => _ask({'op': 'disconnect', 'conn': conn});
   static int run(int conn, String sql, {int limit = 0}) =>
       _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit}) as int;

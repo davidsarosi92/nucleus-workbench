@@ -3,13 +3,17 @@
 
 // The whole app over the real core.
 
+import 'dart:io';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
+import 'package:workbench/core.dart';
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
+import 'package:workbench/model.dart';
 
 import 'support.dart';
 
@@ -84,6 +88,34 @@ void main() {
       // ignore: avoid_print
       print('MEASURED $name of ${frames.length} frames, µs: p50 ${at(.5, f)} p99 ${at(.99, f)} max ${at(1, f)}');
     }
+
+    // Its heads sort it: up, down, as it came.
+    final grid = find.byType(DataGrid);
+    String top() => Core.window(w.run!, 0, 1, const [0])!.text(0, 0);
+    final head = t.getTopLeft(grid) + const Offset(110, 12);
+    for (final (order, first) in [((0, false), '1'), ((0, true), '$rows'), (null, '1')]) {
+      await t.tapAt(head);
+      await t.until('the order $order', () => w.order == order && w.job == null);
+      await t.pump();
+      expect(top(), first);
+    }
+
+    final one = w.sort(1);
+    expect(await w.sort(1), contains('not over'));
+    expect(await one, isNull);
+
+    // In the order shown to a file, as the settings say, and copied.
+    final folder = Directory.systemTemp.createTempSync('wb-out');
+    await t.app.setExport(ExportOptions({'folder': folder.path, 'separator': ';'}));
+    await t.run("SELECT * FROM (VALUES (2, 'é;b'), (1, NULL)) AS v(n, s)");
+    await w.sort(0);
+    await t.pump();
+    await t.tap(find.text('CSV'));
+    await t.until('the file', () => folder.listSync().any((f) => f.path.endsWith('.csv')));
+    expect((folder.listSync().single as File).readAsStringSync(), 'n;s\n1;\n2;"é;b"\n');
+    expect(await w.copyText(header: false), '1\t\n2\té;b\n');
+    expect(w.job, isNull);
+    folder.deleteSync(recursive: true);
 
     // Stopped in the middle, and usable after.
     w.execute('SELECT * FROM generate_series(1, 1000000000)');

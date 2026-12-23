@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'core.dart';
 import 'model.dart';
 
 String duration(int ms) => switch (ms) {
@@ -16,6 +17,23 @@ String size(int bytes) =>
 
 String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]} ');
 
+/// Says something for a moment, above the status bar: its Stop stays free.
+void say(BuildContext context, String text, {SnackBarAction? action}) {
+  if (!context.mounted) return;
+  final phone = MediaQuery.sizeOf(context).width < 700;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(text),
+        action: action,
+        duration: const Duration(seconds: 6),
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(16, 0, 16, phone ? 112 : 44),
+      ),
+    );
+}
+
 /// Moves while [w] is at work: only once it has been for a moment, as a
 /// quick statement would make it flicker, and not when nothing is heard of
 /// the work: then it stands still.
@@ -23,13 +41,21 @@ class WorkLine extends StatelessWidget {
   const WorkLine(this.w, {super.key});
   final Workspace w;
 
+  /// How much of it is done, where that is known.
+  double? get _part {
+    final j = w.job;
+    if (j == null || w.running) return null;
+    final p = Core.progress(j.id);
+    return p == null || p.$2 == 0 ? null : (p.$1 / p.$2).clamp(0.0, 1.0);
+  }
+
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 3,
     child: !w.working
         ? null
         : LinearProgressIndicator(
-            value: w.stalled ? 1 : null,
+            value: w.stalled ? 1 : _part,
             color: w.stalled ? const Color(0xFFD29922) : null,
             semanticsLabel: 'Working',
           ),
@@ -48,6 +74,11 @@ class StatusBar extends StatelessWidget {
     final s = w.status;
     final silent = (s?['silent_ms'] as int?) ?? 0;
     final since = duration((w.link?['for_ms'] as int?) ?? 0);
+    if (w.job case final j? when !w.running) {
+      final p = Core.progress(j.id);
+      final part = p == null || p.$2 == 0 ? '' : ' · ${(p.$1 * 100 / p.$2).round()}%';
+      return '${j.stopping ? 'Stopping' : j.what}$part';
+    }
     if (w.linkState == 'connecting') return 'Connecting · $since';
     if (w.linkState == 'lost' && !w.running) {
       return 'Connection lost: ${(w.link?['error'] as Map?)?['message'] ?? 'unknown reason'}';
@@ -129,7 +160,7 @@ class StatusBar extends StatelessWidget {
                               '${usage['disk'] == 0 ? '' : ' · ${size(usage['disk'] as int)} on disk'}',
                             ),
                           ),
-                        if (w.running && w.status?['cancelling'] != true)
+                        if ((w.running && w.status?['cancelling'] != true) || (!w.running && w.job?.stopping == false))
                           TextButton(onPressed: w.stop, child: const Text('Stop')),
                         // The way out when stopping does not help.
                         if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),

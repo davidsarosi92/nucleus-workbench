@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'export.dart';
 import 'model.dart';
 
 class ConnectionsPage extends StatelessWidget {
@@ -87,6 +88,11 @@ class ConnectionsPage extends StatelessWidget {
                   OutlinedButton(
                     onPressed: () => app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:'}),
                     child: const Text('Scratch database'),
+                  ),
+                  IconButton(
+                    tooltip: 'Settings',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => SettingsPage.show(context, app),
                   ),
                 ],
               ),

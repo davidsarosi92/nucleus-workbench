@@ -6,12 +6,14 @@
 
 pub mod complete;
 pub mod driver;
+pub mod export;
 pub mod format;
 pub mod home;
 pub mod jdbc;
 pub mod library;
 pub mod nucleus;
 pub mod session;
+pub mod sort;
 pub mod sql;
 pub mod store;
 

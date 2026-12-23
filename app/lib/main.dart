@@ -9,8 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import 'connections.dart';
 import 'core.dart';
 import 'editor.dart';
+import 'export.dart';
 import 'grid.dart';
 import 'log_panel.dart';
+import 'menus.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'tables.dart';
@@ -149,20 +151,23 @@ class HomeState extends State<Home> {
             : null,
         body: SafeArea(
           bottom: false,
-          child: Column(
-            children: [
-              if (!touch) _Tabs(app),
-              Expanded(
-                // All kept, so each is found as it was left.
-                child: IndexedStack(
-                  index: active == null ? 0 : app.open.indexOf(active) + 1,
-                  children: [
-                    ConnectionsPage(app),
-                    for (final w in app.open) WorkspaceView(app, w, key: ObjectKey(w)),
-                  ],
+          child: Menus(
+            app,
+            child: Column(
+              children: [
+                if (!touch) _Tabs(app),
+                Expanded(
+                  // All kept, so each is found as it was left.
+                  child: IndexedStack(
+                    index: active == null ? 0 : app.open.indexOf(active) + 1,
+                    children: [
+                      ConnectionsPage(app),
+                      for (final w in app.open) WorkspaceView(app, w, key: ObjectKey(w)),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -214,7 +219,7 @@ class MoreMenu extends StatelessWidget {
 
   static void explain(BuildContext context, Workspace w, {required bool measure}) {
     if (w.explain(measure: measure) case final why?) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(why)));
+      say(context, why);
     }
   }
 
@@ -236,6 +241,18 @@ class MoreMenu extends StatelessWidget {
           value: () => explain(context, w, measure: true),
           child: const Text('Run and measure'),
         ),
+      const PopupMenuDivider(),
+      PopupMenuItem(
+        enabled: w.hasResult,
+        value: () => copyResult(context, w, header: true),
+        child: const Text('Copy result with header'),
+      ),
+      PopupMenuItem(
+        enabled: w.hasResult,
+        value: () => copyResult(context, w, header: false),
+        child: const Text('Copy result without header'),
+      ),
+      PopupMenuItem(value: () => SettingsPage.show(context, app), child: const Text('Settings')),
       if (w.views.isNotEmpty) const PopupMenuDivider(),
       for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),
     ],
@@ -276,6 +293,50 @@ class _Toolbar extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The result at once in a file, by the settings, or on the clipboard.
+class _ResultButtons extends StatelessWidget {
+  const _ResultButtons(this.app, this.w);
+  final AppState app;
+  final Workspace w;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = w.job == null;
+    Widget button(String text, String tip, VoidCallback run) => Tooltip(
+      message: tip,
+      child: TextButton(
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(0, 26),
+          textStyle: const TextStyle(fontSize: 12),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: on ? run : null,
+        child: Text(text),
+      ),
+    );
+    final to = 'to ${app.export.folder}, as the settings say';
+    return Row(
+      children: [
+        for (final (kind, name) in [('csv', 'CSV'), ('xlsx', 'XLSX'), ('json', 'JSON')])
+          button(name, 'Export $to', () => quickExport(context, app, w, kind: kind)),
+        PopupMenuButton<bool>(
+          tooltip: 'Copy the result',
+          enabled: on,
+          icon: const Icon(Icons.copy, size: 15),
+          onSelected: (header) => copyResult(context, w, header: header),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: true, child: Text('Copy with header')),
+            PopupMenuItem(value: false, child: Text('Copy without header')),
+          ],
+        ),
+        button('Export…', 'Choose how and where', () => showExport(context, app, w)),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
 }
 
 class _Tabs extends StatelessWidget {
@@ -485,6 +546,14 @@ class WorkspaceViewState extends State<WorkspaceView> {
     return DataGrid(
       columns: w.columns,
       rows: w.rows,
+      order: w.order,
+      revision: w.revision,
+      onSort: (c) async {
+        final why = await w.sort(c);
+        if (why != null && mounted) {
+          say(context, why);
+        }
+      },
       touch: touch,
       read: (first, n) => Core.window(run, first, n, all),
       onOpen: _open,
@@ -575,7 +644,14 @@ class WorkspaceViewState extends State<WorkspaceView> {
                     child: const SizedBox(height: 7, child: Center(child: Divider(height: 1))),
                   ),
                 ),
-                Row(children: [part('Result', false), part('Log', true)]),
+                Row(
+                  children: [
+                    part('Result', false),
+                    part('Log', true),
+                    const Spacer(),
+                    if (!_log && w.hasResult) _ResultButtons(widget.app, w),
+                  ],
+                ),
                 Expanded(
                   child: IndexedStack(index: _log ? 1 : 0, children: [_result(false), _logView(false)]),
                 ),

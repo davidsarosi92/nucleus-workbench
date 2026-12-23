@@ -14,20 +14,42 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::{Value, json};
 use wb_core::driver::{Failure, Session, Target};
+use wb_core::export::{self, Options};
 use wb_core::home::{Entry, Forgetful, Home, Keychain, Vault};
 use wb_core::library::Library;
 use wb_core::session::{Conn, Limits, Opener, Run};
+use wb_core::sort::{self, Progress};
+use wb_core::store::ResultSet;
 use wb_core::{complete, sql};
 
 #[derive(Default)]
 struct App {
     conns: HashMap<u64, Arc<Conn>>,
     runs: HashMap<u64, (u64, Arc<Run>)>,
+    /// Runs shown in another order than theirs.
+    sorted: HashMap<u64, Arc<ResultSet>>,
+    /// Work under way, by the number the UI gave it.
+    jobs: HashMap<u64, Arc<Progress>>,
 }
 
 fn app() -> MutexGuard<'static, App> {
     static A: OnceLock<Mutex<App>> = OnceLock::new();
     A.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A run's rows in the order they are shown in.
+fn shown(run: u64) -> Option<Arc<ResultSet>> {
+    let a = app();
+    a.sorted.get(&run).cloned().or_else(|| a.runs.get(&run).and_then(|(_, r)| r.result().cloned()))
+}
+
+/// Does `f`, its progress there to ask for and to stop by its number.
+fn job<T>(id: u64, f: impl FnOnce(&Progress) -> T) -> T {
+    let p = Arc::<Progress>::default();
+    app().jobs.insert(id, Arc::clone(&p));
+    let r = catch_unwind(AssertUnwindSafe(|| f(&p)));
+    app().jobs.remove(&id);
+    r.unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 fn next() -> u64 {
@@ -182,6 +204,16 @@ fn answer(q: &Value) -> Result<Value, String> {
             s["columns"] = r.result().map_or(Value::Null, |set| json(&set.columns));
             s
         }
+        "progress" => match app().jobs.get(&number("job")?) {
+            Some(p) => json!([p.done.load(Ordering::Relaxed), p.of.load(Ordering::Relaxed)]),
+            None => Value::Null,
+        },
+        "stop" => {
+            if let Some(p) = app().jobs.get(&number("job")?) {
+                p.stop.store(true, Ordering::Relaxed);
+            }
+            Value::Null
+        }
         "cancel" => {
             let (c, r) = run()?;
             let c = app().conns.get(&c).cloned();
@@ -191,18 +223,60 @@ fn answer(q: &Value) -> Result<Value, String> {
             Value::Null
         }
         "forget" => {
-            let gone = app().runs.remove(&number("run")?);
+            let id = number("run")?;
+            let gone = {
+                let mut a = app();
+                (a.runs.remove(&id), a.sorted.remove(&id))
+            };
             // Large results take a moment to free.
             std::thread::spawn(move || drop(gone));
             Value::Null
         }
         "value" => {
-            let (_, r) = run()?;
-            let set = r.result().ok_or("no result")?;
+            let set = shown(number("run")?).ok_or("no result")?;
             let v = set.value(number("row")?, number("column")? as usize);
             json!(v.map_err(|e| e.to_string())?)
         }
         // Off the UI's thread, as what follows.
+        "sort" => {
+            let id = number("run")?;
+            let (_, r) = run()?;
+            let set = r.result().cloned().ok_or("no result")?;
+            // Without a column: as the server gave it.
+            let new = match q["column"].as_u64() {
+                None => None,
+                Some(c) => {
+                    let (memory, temp) = (number("memory")? as usize, PathBuf::from(text("temp")?));
+                    let down = q["descending"].as_bool() == Some(true);
+                    let s = job(number("job")?, |p| sort::sorted(&set, c as usize, down, memory, temp, p));
+                    Some(s.map_err(|e| e.to_string())?)
+                }
+            };
+            let mut a = app();
+            // Forgotten meanwhile: nothing keeps it.
+            let old = match new {
+                Some(s) if a.runs.contains_key(&id) => a.sorted.insert(id, s),
+                _ => a.sorted.remove(&id),
+            };
+            drop(a);
+            drop(old);
+            Value::Null
+        }
+        "export" => {
+            let set = shown(number("run")?).ok_or("no result")?;
+            let o: Options = serde_json::from_value(q["options"].clone()).map_err(|e| e.to_string())?;
+            let path = PathBuf::from(text("path")?);
+            json(&job(number("job")?, |p| export::export(&set, &o, &path, p))?)
+        }
+        "copy" => {
+            let set = shown(number("run")?).ok_or("no result")?;
+            json!(export::text(&set, q["header"].as_bool() == Some(true), 32 << 20)?)
+        }
+        "setting" => home()?.setting(text("name")?)?.unwrap_or_default(),
+        "set_setting" => {
+            home()?.set_setting(text("name")?, &q["value"])?;
+            Value::Null
+        }
         "saved" => json(&home()?.connections()?),
         "save" => {
             let c = serde_json::from_value(q["connection"].clone()).map_err(|e| e.to_string())?;
@@ -323,7 +397,7 @@ pub unsafe extern "C" fn wb_window(
 ) -> *mut u8 {
     // SAFETY: as the caller promises.
     let columns = unsafe { std::slice::from_raw_parts(columns, column_count) };
-    let set = app().runs.get(&run).and_then(|(_, r)| r.result().cloned());
+    let set = shown(run);
     let w = set.and_then(|set| {
         let columns: Vec<usize> = columns.iter().map(|&c| c as usize).collect();
         catch_unwind(AssertUnwindSafe(|| set.window(first, count as usize, &columns))).ok()

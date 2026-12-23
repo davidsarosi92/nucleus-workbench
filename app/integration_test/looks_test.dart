@@ -13,6 +13,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
 
 import 'support.dart';
@@ -144,6 +145,16 @@ void main() {
         "TIMESTAMP '2024-01-01' + i * INTERVAL '1 hour' AS placed, i % 3 = 0 AS paid FROM generate_series(1, 200000) AS g(i)",
       );
       await shot('result');
+      await t.workspace.sort(2);
+      await t.workspace.sort(2);
+      await shot('sorted');
+      if (name != 'phone') {
+        showExport(t.element(find.byType(WorkspaceView)), app, w);
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('export');
+        Navigator.pop(t.element(find.byType(ExportForm)));
+        await t.pump(const Duration(milliseconds: 500));
+      }
       t.part.show(1); // set, not tapped: the window may be smaller than the picture
       await t.pump();
       await t.enterText(

@@ -70,4 +70,20 @@ fn main() {
     report("random jumps, the call", asked);
     report("random jumps, until shown", loaded);
     println!("memory: {} MB after the jumps", rss_mb());
+
+    let dir = std::env::temp_dir().join(format!("wb-large-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (what, column) in [("a number", 2), ("a text", 1)] {
+        let from = Instant::now();
+        let s = wb_core::sort::sorted(set, column, true, 96 << 20, dir.join("sort"), &Default::default())
+            .unwrap();
+        println!("sorted by {what} in {:?}, {} MB, {:?}", from.elapsed(), rss_mb(), s.usage());
+    }
+    for kind in [wb_core::export::Kind::Csv, wb_core::export::Kind::Json, wb_core::export::Kind::Xlsx] {
+        let o = wb_core::export::Options { kind, ..Default::default() };
+        let from = Instant::now();
+        let w = wb_core::export::export(set, &o, &dir.join("out"), &Default::default()).unwrap();
+        println!("{kind:?} in {:?}, {} MB, {w:?}", from.elapsed(), rss_mb());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
