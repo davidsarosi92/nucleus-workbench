@@ -161,6 +161,27 @@ void main() {
         await t.run('SELECT * FROM invoices');
         t.part.show(name == 'phone' ? 0 : 2);
         await shot('jdbc');
+        // Nothing of nucleus's own is offered for another database.
+        final pg = t.workspace;
+        expect([pg.canLive, pg.canPast, pg.canCheck, pg.canBranch], everyElement(isFalse));
+        expect([pg.canExplain, pg.canMeasure, pg.canReceive], everyElement(isTrue));
+        for (final (icon, others) in [
+          (Icons.more_vert, ['Follow its changes', 'As it was…']),
+          (Icons.more_horiz, ['Keep up to date', 'Examine', 'Slowest statements']),
+        ]) {
+          final menu = find.descendant(of: find.byType(WorkspaceView), matching: find.byIcon(icon));
+          if (menu.evaluate().isEmpty) continue; // on the phone it is in the bar
+          final button = find.ancestor(of: menu.first, matching: find.byWidgetPredicate((x) => x is PopupMenuButton));
+          final items = t.widget<PopupMenuButton<VoidCallback>>(button.first).itemBuilder(t.element(button.first));
+          final names = [
+            for (final i in items)
+              if (i is PopupMenuItem) ((i as PopupMenuItem).child! as Text).data,
+          ];
+          expect(names, isNotEmpty);
+          for (final o in others) {
+            expect(names, isNot(contains(o)));
+          }
+        }
         showConnectionForm(t.element(find.byType(WorkspaceView)), app);
         await t.pump(const Duration(milliseconds: 500));
         await t.tap(find.text('Other database'));

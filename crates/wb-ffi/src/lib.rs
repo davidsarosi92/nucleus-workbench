@@ -137,6 +137,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         let id = number("conn")?;
         app().conns.get(&id).cloned().ok_or_else(|| "no such connection".to_string())
     };
+    let syntax = || Ok::<_, String>(conn()?.status().caps.syntax);
     let run = || {
         let id = number("run")?;
         app().runs.get(&id).cloned().ok_or_else(|| "no such run".to_string())
@@ -175,7 +176,15 @@ fn answer(q: &Value) -> Result<Value, String> {
             json!(id)
         }
         "conn" => json(&conn()?.status()),
-        "catalog" => json(&*conn()?.catalog()),
+        "catalog" => {
+            let c = conn()?;
+            let (mut out, syntax) = (json(&*c.catalog()), c.status().caps.syntax);
+            for t in out["tables"].as_array_mut().into_iter().flatten() {
+                let path = syntax.path(t["schema"].as_str().unwrap_or(""), t["name"].as_str().unwrap_or(""));
+                t["sql"] = path.into();
+            }
+            out
+        }
         "refresh" => {
             conn()?.refresh();
             Value::Null
@@ -351,19 +360,20 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "complete" => {
             let s = text("sql")?;
-            let c = complete::complete(s, to_byte(s, number("caret")? as usize), &conn()?.catalog());
+            let c =
+                complete::complete(s, to_byte(s, number("caret")? as usize), &conn()?.catalog(), &syntax()?);
             json!({ "from": to_utf16(s, c.from), "items": json(&c.items) })
         }
         "statement" => {
             let s = text("sql")?;
-            match sql::statement_at(s, to_byte(s, number("caret")? as usize)) {
+            match sql::statement_at(s, to_byte(s, number("caret")? as usize), &syntax()?) {
                 Some(r) => json!({ "start": to_utf16(s, r.start), "end": to_utf16(s, r.end) }),
                 None => Value::Null,
             }
         }
         "statements" => {
             let s = text("sql")?;
-            json!(sql::statements(s).into_iter().map(|r| &s[r]).collect::<Vec<_>>())
+            json!(sql::statements_in(s, &syntax()?).into_iter().map(|r| &s[r]).collect::<Vec<_>>())
         }
         "tokens" => {
             // Kind, start and end of each, in one pass over the text.
@@ -375,7 +385,7 @@ fn answer(q: &Value) -> Result<Value, String> {
                 unit
             };
             let mut out = Vec::new();
-            for t in sql::tokens(s) {
+            for t in sql::tokens_in(s, &syntax()?) {
                 out.extend([t.kind as usize, at(t.span.start), at(t.span.end)]);
             }
             json!(out)
@@ -474,9 +484,11 @@ mod tests {
     #[test]
     fn positions_are_utf16() {
         // `𝄞` is two UTF-16 units and four bytes.
-        let s = call(json!({"op": "statement", "sql": "SELECT '𝄞'; é x", "caret": 13}));
+        let c = call(json!({"op": "connect", "target": {"driver": "local", "path": ":memory:"},
+            "temp": std::env::temp_dir(), "memory": 1 << 20}));
+        let s = call(json!({"op": "statement", "conn": c, "sql": "SELECT '𝄞'; é x", "caret": 13}));
         assert_eq!(s, json!({"start": 13, "end": 16}));
-        let t = call(json!({"op": "tokens", "sql": "'𝄞' é"}));
+        let t = call(json!({"op": "tokens", "conn": c, "sql": "'𝄞' é"}));
         assert_eq!(t, json!([2, 0, 4, 0, 5, 6]));
     }
 

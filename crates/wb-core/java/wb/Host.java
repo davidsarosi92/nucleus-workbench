@@ -35,6 +35,11 @@ public final class Host {
     /** The driver streams only outside autocommit (PostgreSQL's). */
     private boolean readsInTransaction;
     private boolean inBlock, failed;
+    private String session = "", kill = "";
+    private Callable<Connection> another;
+    private boolean left;
+    private boolean fixedSchema, ownSchemaOnly;
+    private final Set<String> system = new HashSet<>();
 
     /** What a cancel is for: never a later statement. */
     private final Object running = new Object();
@@ -115,6 +120,11 @@ public final class Host {
                     readsInTransaction = in.readBoolean();
                     Properties p = new Properties();
                     for (int n = in.readInt(); n > 0; n--) p.setProperty(text(), text());
+                    session = text();
+                    kill = text();
+                    fixedSchema = in.readBoolean();
+                    ownSchemaOnly = in.readBoolean();
+                    for (int n = in.readInt(); n > 0; n--) system.add(text().toUpperCase(Locale.ROOT));
                     work.add(new Object[] {'C', jars, name, url, p});
                 }
                 case 'Q' -> work.add(new Object[] {'Q', in.readLong(), text()});
@@ -180,6 +190,13 @@ public final class Host {
         if (connection == null) {
             throw new SQLException("The driver does not take this address: " + url.replaceFirst("[?;].*", ""));
         }
+        another = () -> d.connect(url, p);
+        if (!session.isEmpty()) {
+            try (Statement s = connection.createStatement(); ResultSet r = s.executeQuery(session)) {
+                r.next();
+                kill += Long.parseLong(r.getString(1));
+            }
+        }
         DatabaseMetaData m = connection.getMetaData();
         Frame f = new Frame();
         f.text(m.getDatabaseProductName() + " " + m.getDatabaseProductVersion());
@@ -193,17 +210,35 @@ public final class Host {
         return s.substring(0, n).toUpperCase(Locale.ROOT);
     }
 
+    /**
+     * Ends on the server a statement whose rows are not wanted any more: a
+     * driver that streams reads them all when the result is closed.
+     */
+    private void leave() {
+        if (session.isEmpty()) return;
+        left = true;
+        try (Connection c = another.call(); Statement s = c.createStatement()) {
+            s.execute(kill);
+        } catch (Throwable t) { // then it is slow, not wrong
+            System.err.println("leaving: " + t);
+        }
+    }
+
     private void run(long n, String sql) throws Exception {
         String word = firstWord(sql);
         // The driver's own way with transactions: it keeps count of them.
         boolean savepoint = sql.toUpperCase(Locale.ROOT).matches("(?s).*\\bTO\\b.*");
-        if ((word.equals("BEGIN") || word.equals("START")) && !inBlock) {
+        // BEGIN opens a transaction only alone or by its full name: else it
+        // is a block of statements (Oracle, SQL Server).
+        boolean alone = sql.strip().matches(
+            "(?is)(BEGIN|COMMIT|END|ROLLBACK|START\\s+TRANSACTION)(\\s+(TRAN|TRANSACTION|WORK|ISOLATION|READ)\\b[^;]*)?\\s*;?");
+        if (alone && (word.equals("BEGIN") || word.equals("START")) && !inBlock) {
             connection.setAutoCommit(false);
             inBlock = true;
             done("BEGIN", 0);
             return;
         }
-        if (inBlock && (word.equals("COMMIT") || word.equals("END") || word.equals("ROLLBACK") && !savepoint)) {
+        if (inBlock && alone && (word.equals("COMMIT") || word.equals("END") || word.equals("ROLLBACK") && !savepoint)) {
             boolean commit = !word.equals("ROLLBACK") && !failed;
             try {
                 if (commit) connection.commit();
@@ -228,17 +263,42 @@ public final class Host {
             }
             long count;
             try {
-                if (s.execute(sql)) {
-                    try (ResultSet r = s.getResultSet()) {
+                // A block may count changes before it gives rows: the first
+                // rows are its result.
+                boolean gives = s.execute(sql);
+                count = 0;
+                for (int i = 0; !gives && i < 1000; i++) {
+                    int changed = s.getUpdateCount();
+                    if (changed < 0) break;
+                    count += changed;
+                    gives = s.getMoreResults();
+                }
+                if (gives) {
+                    ResultSet r = s.getResultSet();
+                    left = false;
+                    try {
                         count = rows(r);
+                    } finally {
+                        try {
+                            r.close();
+                        } catch (SQLException e) {
+                            if (!left) throw e; // that it was ended is no news
+                        }
                     }
-                } else {
-                    count = Math.max(0, s.getUpdateCount());
                 }
             } finally {
                 synchronized (running) {
                     statement = null;
                     number = -1;
+                }
+            }
+            if (left) {
+                // Should the end have come late, it meets this one.
+                left = false;
+                try (Statement t = connection.createStatement()) {
+                    t.execute("SELECT 1");
+                } catch (SQLException e) {
+                    System.err.println("after leaving: " + e);
                 }
             }
             good = true;
@@ -309,7 +369,10 @@ public final class Host {
                 rows++;
             }
             total += rows;
-            if (steps.take() == 'X') return total;
+            if (steps.take() == 'X') {
+                if (more) leave();
+                return total;
+            }
             if (rows == 0) break;
             Frame b = new Frame();
             b.number(rows);
@@ -392,6 +455,11 @@ public final class Host {
         return out;
     }
 
+    private boolean hidden(String schema) {
+        return schema == null || schema.startsWith("pg_") || schema.equalsIgnoreCase("information_schema")
+            || system.contains(schema.toUpperCase(Locale.ROOT));
+    }
+
     private void catalog() throws Exception {
         DatabaseMetaData m = connection.getMetaData();
         String here = connection.getCatalog(), home = null;
@@ -407,17 +475,19 @@ public final class Host {
                 while (r.next()) schemas.add(r.getString(1));
             }
         }
-        schemas.removeIf(s -> s == null || s.startsWith("pg_") || s.equalsIgnoreCase("information_schema"));
+        schemas.removeIf(this::hidden);
+        String only = ownSchemaOnly ? home : null;
         Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
         Set<String> kinds = Set.of("TABLE", "BASE TABLE", "VIEW", "PARTITIONED TABLE", "MATERIALIZED VIEW", "FOREIGN TABLE");
-        try (ResultSet r = m.getTables(here, null, "%", null)) {
+        try (ResultSet r = m.getTables(here, only, "%", null)) {
             while (r.next()) {
                 String kind = r.getString("TABLE_TYPE");
                 if (kind == null || !kinds.contains(kind.toUpperCase(Locale.ROOT))) continue;
+                if (r.getString("TABLE_SCHEM") != null && hidden(r.getString("TABLE_SCHEM"))) continue;
                 tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
             }
         }
-        try (ResultSet r = m.getColumns(here, null, "%", "%")) {
+        try (ResultSet r = m.getColumns(here, only, "%", "%")) {
             while (r.next()) {
                 List<String[]> t = tables.get(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")));
                 if (t == null) continue;
@@ -432,6 +502,7 @@ public final class Host {
         Frame keys = new Frame();
         int foreign = 0, asked = 0;
         String current = databases ? here : home;
+        if (fixedSchema) schemas.clear();
         f.text(current);
         f.number(schemas.size());
         for (String s : schemas) f.text(s);

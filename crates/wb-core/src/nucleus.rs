@@ -442,6 +442,7 @@ impl Session for Nucleus {
             live: true,
             branches: true,
             receives: true,
+            syntax: Default::default(),
             check: Some("ANALYZE QUERY".into()),
             explain: Some("EXPLAIN".into()),
             measure: Some("EXPLAIN ANALYZE".into()),

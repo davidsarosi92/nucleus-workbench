@@ -141,7 +141,8 @@ abstract final class Core {
       _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit, 'live': live}) as int;
 
   /// The statements of a text.
-  static List<String> statements(String sql) => (_ask({'op': 'statements', 'sql': sql}) as List).cast<String>();
+  static List<String> statements(int conn, String sql) =>
+      (_ask({'op': 'statements', 'conn': conn, 'sql': sql}) as List).cast<String>();
   static Map<String, dynamic> status(int run) => _ask({'op': 'status', 'run': run}) as Map<String, dynamic>;
   static void cancel(int run) => _ask({'op': 'cancel', 'run': run});
   static void forget(int run) => _ask({'op': 'forget', 'run': run});
@@ -159,13 +160,14 @@ abstract final class Core {
   }
 
   /// The statement at the caret, or null in an empty text.
-  static ({int start, int end})? statementAt(String sql, int caret) {
-    final a = _ask({'op': 'statement', 'sql': sql, 'caret': caret}) as Map<String, dynamic>?;
+  static ({int start, int end})? statementAt(int conn, String sql, int caret) {
+    final a = _ask({'op': 'statement', 'conn': conn, 'sql': sql, 'caret': caret}) as Map<String, dynamic>?;
     return a == null ? null : (start: a['start'] as int, end: a['end'] as int);
   }
 
   /// Kind, start and end of each token.
-  static List<int> tokens(String sql) => (_ask({'op': 'tokens', 'sql': sql}) as List).cast<int>();
+  static List<int> tokens(int conn, String sql) =>
+      (_ask({'op': 'tokens', 'conn': conn, 'sql': sql}) as List).cast<int>();
 
   static RowWindow? window(int run, int first, int count, List<int> columns) => using((arena) {
     final c = arena<Uint32>(columns.length);

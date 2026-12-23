@@ -5,6 +5,172 @@
 
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
+/// Names that need no quotes, as the database keeps them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Plain {
+    #[default]
+    Lower,
+    Upper,
+    Any,
+}
+
+/// Where databases write SQL differently; by itself nucleus's and
+/// PostgreSQL's way.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Syntax {
+    /// Around a name: the opening and the closing one.
+    pub quotes: String,
+    pub plain: Plain,
+    /// `\\'` is a quote inside a text.
+    pub backslash: bool,
+    /// `#` starts a comment.
+    pub hash: bool,
+    /// Procedures and blocks have semicolons inside: one ends at a line of
+    /// its own with `/` or `GO`.
+    pub blocks: bool,
+    /// Keywords not offered.
+    pub lacks: Vec<String>,
+}
+
+impl Default for Syntax {
+    fn default() -> Self {
+        Self {
+            quotes: "\"\"".into(),
+            plain: Plain::Lower,
+            backslash: false,
+            hash: false,
+            blocks: false,
+            lacks: Vec::new(),
+        }
+    }
+}
+
+/// Words that are no name without quotes, in one database or another.
+const RESERVED: &[&str] = &[
+    "ALL",
+    "ALTER",
+    "ANALYZE",
+    "AND",
+    "ANY",
+    "AS",
+    "ASC",
+    "BETWEEN",
+    "BY",
+    "CASE",
+    "CAST",
+    "CHECK",
+    "COLUMN",
+    "CONSTRAINT",
+    "CREATE",
+    "CROSS",
+    "CURRENT",
+    "DATE",
+    "DEFAULT",
+    "DELETE",
+    "DESC",
+    "DISTINCT",
+    "DROP",
+    "ELSE",
+    "END",
+    "EXCEPT",
+    "EXISTS",
+    "FALSE",
+    "FETCH",
+    "FILE",
+    "FOR",
+    "FOREIGN",
+    "FROM",
+    "FULL",
+    "GRANT",
+    "GROUP",
+    "GROUPS",
+    "HAVING",
+    "IN",
+    "INDEX",
+    "INNER",
+    "INSERT",
+    "INTERSECT",
+    "INTERVAL",
+    "INTO",
+    "IS",
+    "JOIN",
+    "KEY",
+    "KEYS",
+    "LEFT",
+    "LEVEL",
+    "LIKE",
+    "LIMIT",
+    "NATURAL",
+    "NOT",
+    "NULL",
+    "NUMBER",
+    "OFFSET",
+    "ON",
+    "OPTION",
+    "OR",
+    "ORDER",
+    "OUTER",
+    "PRIMARY",
+    "RANK",
+    "REFERENCES",
+    "RIGHT",
+    "ROW",
+    "ROWS",
+    "SELECT",
+    "SESSION",
+    "SET",
+    "SIZE",
+    "SOME",
+    "SYSTEM",
+    "TABLE",
+    "THEN",
+    "TO",
+    "TRIGGER",
+    "TRUE",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "USER",
+    "USING",
+    "VALUES",
+    "VIEW",
+    "WHEN",
+    "WHERE",
+    "WINDOW",
+    "WITH",
+];
+
+impl Syntax {
+    /// Always in quotes: exactly the name the catalog has.
+    pub fn quoted(&self, name: &str) -> String {
+        let mut q = self.quotes.chars();
+        let open = q.next().unwrap_or('"');
+        let close = q.next().unwrap_or(open);
+        format!("{open}{}{close}", name.replace(close, &format!("{close}{close}")))
+    }
+
+    /// As a person would write it: in quotes only where they are needed.
+    pub fn name(&self, name: &str) -> String {
+        let letter = |c: char| match self.plain {
+            Plain::Lower => c.is_ascii_lowercase(),
+            Plain::Upper => c.is_ascii_uppercase(),
+            Plain::Any => c.is_ascii_alphabetic(),
+        };
+        let plain = name.starts_with(|c| letter(c) || (c == '_' && self.plain != Plain::Upper))
+            && name.chars().all(|c| letter(c) || c.is_ascii_digit() || c == '_')
+            && !RESERVED.contains(&&*name.to_ascii_uppercase());
+        if plain { name.into() } else { self.quoted(name) }
+    }
+
+    pub fn path(&self, schema: &str, name: &str) -> String {
+        if schema.is_empty() { self.name(name) } else { format!("{}.{}", self.name(schema), self.name(name)) }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Word,
@@ -23,8 +189,14 @@ pub struct Token {
     pub span: Range<usize>,
 }
 
-/// The tokens of `sql`; an unclosed quote or comment runs to its end.
+/// [`tokens_in`] nucleus's SQL.
 pub fn tokens(sql: &str) -> Vec<Token> {
+    tokens_in(sql, &Syntax::default())
+}
+
+/// The tokens of `sql`; an unclosed quote or comment runs to its end.
+pub fn tokens_in(sql: &str, syntax: &Syntax) -> Vec<Token> {
+    let brackets = syntax.quotes.starts_with('[');
     let b = sql.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
     let find = |from: usize, what: &str| {
@@ -43,6 +215,14 @@ pub fn tokens(sql: &str) -> Vec<Token> {
             b'-' if b.get(i + 1) == Some(&b'-') => {
                 i = find(i, "\n");
                 Kind::Comment
+            }
+            b'#' if syntax.hash => {
+                i = find(i, "\n");
+                Kind::Comment
+            }
+            b'[' if brackets => {
+                i = find(i, "]");
+                Kind::Quoted
             }
             b'/' if b.get(i + 1) == Some(&b'*') => {
                 let mut depth = 0;
@@ -66,7 +246,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                 // A doubled quote is two texts side by side: the same end.
                 i += 1;
                 while i < b.len() && b[i] != c {
-                    i += 1;
+                    i += if b[i] == b'\\' && syntax.backslash && c != b'`' { 2 } else { 1 };
                 }
                 i = (i + 1).min(b.len());
                 if c == b'\'' { Kind::Text } else { Kind::Quoted }
@@ -116,11 +296,37 @@ pub fn tokens(sql: &str) -> Vec<Token> {
     out
 }
 
-/// The statements of a script, each without its semicolon.
+/// Whether what starts with these words has semicolons inside.
+fn is_block(words: &[&str]) -> bool {
+    match words {
+        ["DECLARE", ..] => true,
+        ["BEGIN", next, ..] => !matches!(*next, ";" | "TRAN" | "TRANSACTION" | "WORK" | "ISOLATION" | "READ"),
+        ["CREATE" | "ALTER", rest @ ..] => rest
+            .iter()
+            .find(|w| {
+                !matches!(**w, "OR" | "REPLACE" | "ALTER" | "EDITIONABLE" | "NONEDITIONABLE" | "AGGREGATE")
+            })
+            .is_some_and(|w| {
+                matches!(*w, "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER" | "PACKAGE" | "TYPE" | "EVENT")
+            }),
+        _ => false,
+    }
+}
+
+/// [`statements_in`] nucleus's SQL.
 pub fn statements(sql: &str) -> Vec<Range<usize>> {
+    statements_in(sql, &Syntax::default())
+}
+
+/// The statements of a script, each without its semicolon (a block keeps
+/// its own).
+pub fn statements_in(sql: &str, syntax: &Syntax) -> Vec<Range<usize>> {
+    if syntax.blocks {
+        return with_blocks(sql, syntax);
+    }
     let mut out = Vec::new();
     let mut current: Option<Range<usize>> = None;
-    for t in tokens(sql) {
+    for t in tokens_in(sql, syntax) {
         if t.kind == Kind::Symbol && &sql[t.span.clone()] == ";" {
             out.extend(current.take());
         } else if t.kind != Kind::Comment {
@@ -131,9 +337,37 @@ pub fn statements(sql: &str) -> Vec<Range<usize>> {
     out
 }
 
+fn with_blocks(sql: &str, syntax: &Syntax) -> Vec<Range<usize>> {
+    let all: Vec<_> = tokens_in(sql, syntax).into_iter().filter(|t| t.kind != Kind::Comment).collect();
+    let text = |i: usize| all.get(i).map_or(String::new(), |t| sql[t.span.clone()].to_ascii_uppercase());
+    // Alone on its line.
+    let ends = |i: usize| {
+        let s = &all[i].span;
+        matches!(&*text(i), "/" | "GO")
+            && sql[..s.start].rsplit('\n').next().is_some_and(|l| l.trim().is_empty())
+            && sql[s.end..].split('\n').next().is_some_and(|l| l.trim().is_empty())
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < all.len() {
+        if text(i) == ";" || ends(i) {
+            i += 1;
+            continue;
+        }
+        let words: Vec<String> = (i..i + 6).map(text).collect();
+        let block = is_block(&words.iter().map(|w| &w[..]).collect::<Vec<_>>());
+        let start = i;
+        while i < all.len() && !ends(i) && (block || text(i) != ";") {
+            i += 1;
+        }
+        out.push(all[start].span.start..all[i - 1].span.end);
+    }
+    out
+}
+
 /// The statement the caret is in, or just behind.
-pub fn statement_at(sql: &str, caret: usize) -> Option<Range<usize>> {
-    let all = statements(sql);
+pub fn statement_at(sql: &str, caret: usize, syntax: &Syntax) -> Option<Range<usize>> {
+    let all = statements_in(sql, syntax);
     all.iter()
         .find(|s| caret <= s.end)
         .filter(|s| caret >= s.start || !sql[caret..s.start].is_empty())
@@ -195,6 +429,45 @@ mod tests {
     }
 
     #[test]
+    fn as_other_databases_write_it() {
+        let my = Syntax {
+            quotes: "``".into(),
+            plain: Plain::Any,
+            backslash: true,
+            hash: true,
+            ..Syntax::default()
+        };
+        let list = |sql: &str, s: &Syntax| {
+            statements_in(sql, s).into_iter().map(|r| sql[r].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(list("SELECT 'it\\'s; ok'; # no; no\nb", &my), ["SELECT 'it\\'s; ok'", "b"]);
+        assert_eq!(
+            (my.name("Orders"), my.name("order"), my.name("a`b")),
+            ("Orders".into(), "`order`".into(), "`a``b`".into())
+        );
+        let ms = Syntax { quotes: "[]".into(), plain: Plain::Any, blocks: true, ..Syntax::default() };
+        assert_eq!(
+            list("SELECT [a;b]; SELECT 2\nGO\nBEGIN TRAN; COMMIT", &ms),
+            ["SELECT [a;b]", "SELECT 2", "BEGIN TRAN", "COMMIT"]
+        );
+        assert_eq!(
+            list("DECLARE @x int = 1; SELECT @x;\nGO\nSELECT 3", &ms),
+            ["DECLARE @x int = 1; SELECT @x;", "SELECT 3"]
+        );
+        assert_eq!(ms.path("dbo", "a]b"), "dbo.[a]]b]");
+        let ora = Syntax { plain: Plain::Upper, blocks: true, ..Syntax::default() };
+        assert_eq!(
+            list(
+                "BEGIN a; b; END;\n/\nSELECT 4 / 2 FROM dual;\nCREATE OR REPLACE PROCEDURE p AS BEGIN a; END;",
+                &ora
+            ),
+            ["BEGIN a; b; END;", "SELECT 4 / 2 FROM dual", "CREATE OR REPLACE PROCEDURE p AS BEGIN a; END;"]
+        );
+        assert_eq!((ora.name("ORDERS"), ora.name("orders")), ("ORDERS".into(), "\"orders\"".into()));
+        assert_eq!(Syntax::default().name("user"), "\"user\"");
+    }
+
+    #[test]
     fn secrets_are_not_logged() {
         assert_eq!(
             redacted("SELECT 'a'; ALTER ROLE x PASSWORD 'p;w'; SELECT 'b'"),
@@ -214,8 +487,8 @@ mod tests {
     #[test]
     fn the_caret_finds_its_statement() {
         let sql = "SELECT 1; SELECT 2";
-        assert_eq!(&sql[statement_at(sql, 3).unwrap()], "SELECT 1");
-        assert_eq!(&sql[statement_at(sql, 12).unwrap()], "SELECT 2");
-        assert_eq!(&sql[statement_at(sql, 18).unwrap()], "SELECT 2");
+        assert_eq!(&sql[statement_at(sql, 3, &Syntax::default()).unwrap()], "SELECT 1");
+        assert_eq!(&sql[statement_at(sql, 12, &Syntax::default()).unwrap()], "SELECT 2");
+        assert_eq!(&sql[statement_at(sql, 18, &Syntax::default()).unwrap()], "SELECT 2");
     }
 }

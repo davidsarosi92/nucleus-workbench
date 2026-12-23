@@ -23,6 +23,10 @@ What it does so far:
   advice, statement statistics and schema as SQL;
 - other databases through their makers' JDBC drivers (Java 17+), added as
   `.jar` files;
+- each database offered only what it can do: its own quotes, comments,
+  blocks and plans are in `crates/wb-core/src/profiles.json`. Tested with
+  nucleus, PostgreSQL, MySQL and MariaDB; the profiles of SQL Server, Oracle
+  and Redshift are written from their documentation and not tried yet;
 - live queries: a result that keeps itself up to date; tables shown and
   restored as they were (nucleus with `--history`);
 - plans drawn, with where the time went; queries examined, with fixes; a

@@ -59,6 +59,7 @@ pub struct Caps {
     pub check: Option<String>,
     /// Tables can be copied into it.
     pub receives: bool,
+    pub syntax: crate::sql::Syntax,
     /// Queries about the database itself, ready to run.
     pub views: Vec<View>,
 }
@@ -127,6 +128,10 @@ pub trait Session: Send {
     /// Writes a page into a table; both names as SQL.
     fn load(&mut self, _table: &str, _columns: &str, _page: &RecordBatch) -> Result<(), Failure> {
         Err(Failure::new("this database cannot be copied into yet"))
+    }
+    /// What a type of its own name is elsewhere, where the name misleads.
+    fn type_elsewhere(&self, _type_name: &str) -> Option<String> {
+        None
     }
     fn dialect(&self) -> Dialect {
         Dialect::Other

@@ -37,7 +37,10 @@ void main() {
       expect(w.tour!.at, i);
       expect(steps[i].text, isNotEmpty);
       await t.tap(find.text('Run this step'));
-      await t.until('step ${i + 1}', () => !w.running && w.results.length == Core.statements(steps[i].sql).length);
+      await t.until(
+        'step ${i + 1}',
+        () => !w.running && w.results.length == Core.statements(w.conn, steps[i].sql).length,
+      );
       expect(w.phase, 'done', reason: '${steps[i].title}: ${w.error}');
       if (w.results.length > 1) {
         final last = w.run;

@@ -21,6 +21,7 @@ class DbTable {
   DbTable(Map<String, dynamic> j)
     : schema = j['schema'] as String,
       name = j['name'] as String,
+      sql = j['sql'] as String,
       columns = [
         for (final c in j['columns'] as List)
           (name: (c as Map)['name'] as String, type: c['type_name'] as String, key: c['primary_key'] as bool),
@@ -31,8 +32,11 @@ class DbTable {
   final String name;
   final List<({String name, String type, bool key})> columns;
 
+  /// Its name as this database wants it written.
+  final String sql;
+
+  /// As nucleus wants a name written.
   static String quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
-  String get sql => schema.isEmpty ? quoted(name) : '${quoted(schema)}.${quoted(name)}';
 }
 
 /// A connection the user keeps.
@@ -322,7 +326,7 @@ class Workspace extends ChangeNotifier {
 
   bool sameDatabase(Workspace o) =>
       _saved == o._saved && mapEquals(_target, o._target) && branch == o.branch && schema == o.schema;
-  final sql = SqlController();
+  late final sql = SqlController(conn);
   Map<String, dynamic>? link;
   List<DbTable> tables = [];
   List<String> schemas = [];
@@ -467,7 +471,7 @@ class Workspace extends ChangeNotifier {
   /// Runs all of the editor's statements in turn, to the first that fails.
   void executeAll() {
     if (running) return;
-    final all = Core.statements(sql.text);
+    final all = Core.statements(conn, sql.text);
     if (all.isEmpty) return;
     _clear();
     _queue = all.sublist(1);
@@ -509,7 +513,7 @@ class Workspace extends ChangeNotifier {
   String? _chosen() {
     final s = sql.selection;
     if (s.isValid && !s.isCollapsed) return s.textInside(sql.text);
-    final at = Core.statementAt(sql.text, s.isValid ? s.extentOffset : sql.text.length);
+    final at = Core.statementAt(conn, sql.text, s.isValid ? s.extentOffset : sql.text.length);
     return at == null ? null : sql.text.substring(at.start, at.end);
   }
 

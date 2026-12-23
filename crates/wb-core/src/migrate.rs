@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::driver::*;
 use crate::format;
 use crate::sort::Progress;
+use crate::sql::Syntax;
 use crate::store::{ColumnInfo, lock};
 
 /// What a migration can be written to, and is read from at one moment.
@@ -55,13 +56,9 @@ pub fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn table_sql(schema: &str, name: &str, other: bool) -> String {
-    // MySQL's quotes are its own; plain names need none anywhere.
-    let q = |s: &str| {
-        let plain = s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if other && plain { s.to_string() } else { quoted(s) }
-    };
-    if schema.is_empty() { q(name) } else { format!("{}.{}", q(schema), q(name)) }
+/// In the source's own quotes.
+fn table_sql(schema: &str, name: &str, s: &Syntax) -> String {
+    if schema.is_empty() { s.quoted(name) } else { format!("{}.{}", s.quoted(schema), s.quoted(name)) }
 }
 
 /// The type a column gets, and whether it is only a stand-in.
@@ -174,8 +171,8 @@ fn one(
         report.notes.push("no columns were found".into());
         return Ok(report);
     }
-    let other = from.dialect() == Dialect::Other;
-    let source = table_sql(&t.schema, &t.name, other);
+    let syntax = from.caps().syntax;
+    let source = table_sql(&t.schema, &t.name, &syntax);
     let target = quoted(&t.name);
     if let Some(e) = exists {
         let missing: Vec<&str> = t
@@ -190,7 +187,10 @@ fn one(
     } else {
         let mut parts: Vec<String> = Vec::new();
         for c in &t.columns {
-            let (ty, stand_in) = type_for(&c.type_name, to.dialect());
+            let (ty, stand_in) = match from.type_elsewhere(&c.type_name) {
+                Some(t) => (t, false),
+                None => type_for(&c.type_name, to.dialect()),
+            };
             if stand_in {
                 report.notes.push(format!("{}: {} is kept as text", c.name, c.type_name));
             }
@@ -204,7 +204,7 @@ fn one(
     }
     let count = format!("SELECT count(*) FROM {target}");
     let before = if exists.is_some() { run(to, &count)?.unwrap_or(0) } else { 0 };
-    let names: Vec<String> = t.columns.iter().map(|c| table_sql("", &c.name, other)).collect();
+    let names: Vec<String> = t.columns.iter().map(|c| syntax.quoted(&c.name)).collect();
     let mut pour = Pour {
         to,
         table: target.clone(),
@@ -245,7 +245,7 @@ pub fn migrate(
         }
         Dialect::Other => {}
     }
-    let other = from.dialect() == Dialect::Other;
+    let syntax = from.caps().syntax;
     let mut tables = Vec::new();
     let mut total = 0;
     for (schema, name) in &plan.tables {
@@ -254,7 +254,8 @@ pub fn migrate(
             .iter()
             .find(|t| t.schema == *schema && t.name == *name)
             .ok_or_else(|| Failure::new(format!("{name}: no such table")))?;
-        total += run(from, &format!("SELECT count(*) FROM {}", table_sql(schema, name, other)))?.unwrap_or(0);
+        total +=
+            run(from, &format!("SELECT count(*) FROM {}", table_sql(schema, name, &syntax)))?.unwrap_or(0);
         tables.push(t);
     }
     progress.of.store(total.max(1), Relaxed);

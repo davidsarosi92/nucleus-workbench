@@ -1,8 +1,37 @@
 [
-  { "url": "jdbc:postgresql:", "name": "PostgreSQL", "example": "jdbc:postgresql://host:5432/database", "reads_in_transaction": true, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE" },
-  { "url": "jdbc:redshift:", "name": "Amazon Redshift", "example": "jdbc:redshift://host:5439/database", "reads_in_transaction": true, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE" },
-  { "url": "jdbc:mysql:", "name": "MySQL", "example": "jdbc:mysql://host:3306/database", "properties": { "useCursorFetch": "true" }, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE" },
-  { "url": "jdbc:mariadb:", "name": "MariaDB", "example": "jdbc:mariadb://host:3306/database", "explain": "EXPLAIN", "measure": "ANALYZE" },
-  { "url": "jdbc:sqlserver:", "name": "SQL Server", "example": "jdbc:sqlserver://host:1433;databaseName=database" },
-  { "url": "jdbc:oracle:", "name": "Oracle", "example": "jdbc:oracle:thin:@//host:1521/service" }
+  {
+    "url": "jdbc:postgresql:", "name": "PostgreSQL", "example": "jdbc:postgresql://host:5432/database",
+    "reads_in_transaction": true, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE"
+  },
+  {
+    "url": "jdbc:redshift:", "name": "Amazon Redshift", "example": "jdbc:redshift://host:5439/database",
+    "reads_in_transaction": true, "explain": "EXPLAIN",
+    "syntax": { "lacks": ["RETURNING"] }
+  },
+  {
+    "url": "jdbc:mysql:", "name": "MySQL", "example": "jdbc:mysql://host:3306/database",
+    "properties": { "yearIsDateType": "false" }, "row_by_row": true, "session": "SELECT CONNECTION_ID()", "kill": "KILL QUERY ", "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE",
+    "system_schemas": ["mysql", "performance_schema", "sys"],
+    "syntax": { "quotes": "``", "plain": "any", "backslash": true, "hash": true, "blocks": true, "lacks": ["ILIKE", "RETURNING"] }
+  },
+  {
+    "url": "jdbc:mariadb:", "name": "MariaDB", "example": "jdbc:mariadb://host:3306/database",
+    "explain": "EXPLAIN", "measure": "ANALYZE", "session": "SELECT CONNECTION_ID()", "kill": "KILL QUERY ",
+    "system_schemas": ["mysql", "performance_schema", "sys"],
+    "syntax": { "quotes": "``", "plain": "any", "backslash": true, "hash": true, "blocks": true, "lacks": ["ILIKE"] }
+  },
+  {
+    "url": "jdbc:sqlserver:", "name": "SQL Server", "example": "jdbc:sqlserver://host:1433;databaseName=database",
+    "fixed_schema": true,
+    "system_schemas": ["sys", "guest", "db_owner", "db_accessadmin", "db_securityadmin", "db_ddladmin", "db_backupoperator", "db_datareader", "db_datawriter", "db_denydatareader", "db_denydatawriter"],
+    "types": { "timestamp": "bytea" },
+    "syntax": { "quotes": "[]", "plain": "any", "blocks": true, "lacks": ["LIMIT", "ILIKE", "RETURNING"] }
+  },
+  {
+    "url": "jdbc:oracle:", "name": "Oracle", "example": "jdbc:oracle:thin:@//host:1521/service",
+    "own_schema_only": true,
+    "system_schemas": ["SYS", "SYSTEM", "XDB", "CTXSYS", "MDSYS", "MDDATA", "OUTLN", "DBSNMP", "APPQOSSYS", "AUDSYS", "GSMADMIN_INTERNAL", "GSMCATUSER", "GSMUSER", "GSMROOTUSER", "LBACSYS", "OLAPSYS", "ORDSYS", "ORDDATA", "ORDPLUGINS", "SI_INFORMTN_SCHEMA", "WMSYS", "DVSYS", "DVF", "OJVMSYS", "DIP", "ANONYMOUS", "XS$NULL", "REMOTE_SCHEDULER_AGENT", "DBSFWUSER", "SYSBACKUP", "SYSDG", "SYSKM", "SYSRAC", "SYS$UMF", "GGSYS", "DGPDB_INT", "BAASSYS", "VECSYS"],
+    "types": { "DATE": "timestamp" },
+    "syntax": { "plain": "upper", "blocks": true, "lacks": ["LIMIT", "ILIKE", "RETURNING"] }
+  }
 ]

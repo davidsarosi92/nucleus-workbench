@@ -202,7 +202,7 @@ class _TablesPanelState extends State<TablesPanel> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                t.name,
+                                t.schema.isEmpty ? t.name : '${t.schema}.${t.name}',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: size),
                               ),

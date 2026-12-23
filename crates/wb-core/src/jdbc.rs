@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::driver::*;
 use crate::library::{Library, java};
 use crate::migrate::Dialect;
+use crate::sql::Syntax;
 use crate::store::{ColumnInfo, lock};
 
 /// What JDBC leaves to each database, by the address's start.
@@ -34,15 +35,41 @@ pub struct Profile {
     pub explain: Option<String>,
     #[serde(default)]
     pub measure: Option<String>,
+    /// MySQL's way to stream. Its other, by cursors, gives a statement the
+    /// answer to the one before it once a statement was interrupted
+    /// (Connector/J 9.4).
+    #[serde(default)]
+    pub row_by_row: bool,
+    /// The driver reads a result left early to its end, however long: what
+    /// gives the session's number and, before that number, ends its
+    /// statement from another session.
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub kill: String,
     #[serde(default)]
     pub properties: HashMap<String, String>,
+    /// The database's own, in whatever case: not shown.
+    #[serde(default)]
+    pub system_schemas: Vec<String>,
+    /// A session cannot change to another schema: tables are named with it.
+    #[serde(default)]
+    pub fixed_schema: bool,
+    /// Only the current schema's tables are read: all would be too many.
+    #[serde(default)]
+    pub own_schema_only: bool,
+    /// What its types are elsewhere, where a name misleads.
+    #[serde(default)]
+    pub types: HashMap<String, String>,
+    #[serde(default)]
+    pub syntax: Syntax,
 }
 
 pub fn profiles() -> Vec<Profile> {
     serde_json::from_str(include_str!("profiles.json")).expect("the profiles are well formed")
 }
 
-const FETCH: u32 = 5_000;
+const FETCH: i32 = 5_000;
 const LARGEST_FRAME: usize = 1 << 30;
 
 pub struct Jdbc {
@@ -57,6 +84,8 @@ pub struct Jdbc {
     explain: Option<String>,
     measure: Option<String>,
     dialect: Dialect,
+    types: HashMap<String, String>,
+    syntax: Syntax,
 }
 
 fn put(b: &mut Vec<u8>, s: &str) {
@@ -141,6 +170,8 @@ impl Jdbc {
             txn: Txn::Idle,
             number: Arc::default(),
             dialect: if url.starts_with("jdbc:postgresql:") { Dialect::Postgres } else { Dialect::Other },
+            types: profile.types,
+            syntax: profile.syntax,
             explain: profile.explain,
             measure: profile.measure,
         };
@@ -158,12 +189,21 @@ impl Jdbc {
         }
         put(&mut b, &driver.class);
         put(&mut b, url);
-        b.extend(FETCH.to_be_bytes());
+        let fetch = if profile.row_by_row { i32::MIN } else { FETCH };
+        b.extend(fetch.to_be_bytes());
         b.push(profile.reads_in_transaction.into());
         b.extend((properties.len() as u32).to_be_bytes());
         for (k, v) in &properties {
             put(&mut b, k);
             put(&mut b, v);
+        }
+        put(&mut b, &profile.session);
+        put(&mut b, &profile.kill);
+        b.push(profile.fixed_schema.into());
+        b.push(profile.own_schema_only.into());
+        b.extend((profile.system_schemas.len() as u32).to_be_bytes());
+        for name in &profile.system_schemas {
+            put(&mut b, name);
         }
         s.send(&b)?;
         let (_, body) = s.expect(b'W')?;
@@ -337,6 +377,10 @@ impl Session for Jdbc {
         Ok(())
     }
 
+    fn type_elsewhere(&self, type_name: &str) -> Option<String> {
+        self.types.get(type_name).cloned()
+    }
+
     fn dialect(&self) -> Dialect {
         self.dialect
     }
@@ -351,6 +395,7 @@ impl Session for Jdbc {
             receives: self.dialect == Dialect::Postgres,
             explain: self.explain.clone(),
             measure: self.measure.clone(),
+            syntax: self.syntax.clone(),
             ..Caps::default()
         }
     }

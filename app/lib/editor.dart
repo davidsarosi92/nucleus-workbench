@@ -18,7 +18,10 @@ const _keywords = {
 const _colourLimit = 60000;
 
 class SqlController extends TextEditingController {
-  SqlController({super.text});
+  SqlController(this.conn, {super.text});
+
+  /// Whose SQL it is.
+  final int conn;
 
   String? _of;
   List<int> _tokens = const [];
@@ -28,7 +31,7 @@ class SqlController extends TextEditingController {
     if (text.length > _colourLimit) return TextSpan(text: text, style: style);
     if (_of != text) {
       _of = text;
-      _tokens = Core.tokens(text);
+      _tokens = Core.tokens(conn, text);
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     Color pick(int light, int night) => Color(dark ? night : light);

@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::driver::{Catalog, Table};
-use crate::sql::{Kind, Token, statement_at, tokens};
+use crate::sql::{Kind, Syntax, Token, statement_at, tokens_in};
 
 const MOST: usize = 50;
 
@@ -124,18 +124,23 @@ struct Named<'a> {
     alias: String,
 }
 
-fn quoted(name: &str) -> String {
-    let plain = !name.starts_with(|c: char| c.is_ascii_digit())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if plain { name.into() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
+/// A name without its quotes.
+fn bare(s: &str) -> String {
+    s.trim_matches(['"', '`', '[', ']']).replace("\"\"", "\"")
 }
 
-fn plain(sql: &str, t: &Token) -> String {
+/// The table a token names: without quotes in whatever case.
+fn table<'a>(sql: &str, t: &Token, catalog: &'a Catalog) -> Option<&'a Table> {
     let s = &sql[t.span.clone()];
-    if t.kind == Kind::Quoted { s.trim_matches(['"', '`']).replace("\"\"", "\"") } else { s.to_lowercase() }
+    let all = &catalog.tables;
+    if t.kind == Kind::Quoted {
+        let name = bare(s);
+        return all.iter().find(|t| t.name == name);
+    }
+    all.iter().find(|t| t.name == s).or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(s)))
 }
 
-fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>> {
+fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax) -> Vec<Named<'a>> {
     let is_name = |t: &Token| matches!(t.kind, Kind::Word | Kind::Quoted);
     let mut out = Vec::new();
     let mut expects = false;
@@ -163,15 +168,15 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>
             continue;
         }
         expects = false;
-        let mut name = plain(sql, t);
+        let mut name = t;
         while i + 1 < tokens.len() && &sql[tokens[i].span.clone()] == "." && is_name(&tokens[i + 1]) {
-            name = plain(sql, &tokens[i + 1]);
+            name = &tokens[i + 1];
             i += 2;
         }
-        let Some(table) = catalog.tables.iter().find(|t| t.name == name) else {
+        let Some(table) = table(sql, name, catalog) else {
             continue;
         };
-        let mut alias = quoted(&name);
+        let mut alias = syntax.name(&table.name);
         if tokens.get(i).is_some_and(|t| sql[t.span.clone()].eq_ignore_ascii_case("AS")) {
             i += 1;
         }
@@ -188,7 +193,7 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>
 }
 
 /// The foreign keys between `new` (called `alias`) and a table named already.
-fn conditions(c: &Catalog, new: &str, alias: &str, others: &[Named<'_>]) -> Vec<String> {
+fn conditions(c: &Catalog, syntax: &Syntax, new: &str, alias: &str, others: &[Named<'_>]) -> Vec<String> {
     let mut out = Vec::new();
     for k in &c.foreign_keys {
         for o in others {
@@ -202,7 +207,7 @@ fn conditions(c: &Catalog, new: &str, alias: &str, others: &[Named<'_>]) -> Vec<
             let on: Vec<_> = mine
                 .iter()
                 .zip(theirs)
-                .map(|(m, t)| format!("{alias}.{} = {}.{}", quoted(m), o.alias, quoted(t)))
+                .map(|(m, t)| format!("{alias}.{} = {}.{}", syntax.name(m), o.alias, syntax.name(t)))
                 .collect();
             out.push(on.join(" AND "));
         }
@@ -211,16 +216,16 @@ fn conditions(c: &Catalog, new: &str, alias: &str, others: &[Named<'_>]) -> Vec<
 }
 
 /// What fits at `caret` (a byte offset) of the script.
-pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
+pub fn complete(script: &str, caret: usize, catalog: &Catalog, syntax: &Syntax) -> Completion {
     if !script.is_char_boundary(caret) {
         return Completion::default();
     }
     // The caret's statement: other statements' tables are none of its own.
-    let start = statement_at(script, caret).filter(|s| s.start <= caret).map_or(caret, |s| s.start);
-    let end = statement_at(script, caret).map_or(caret, |s| s.end.max(caret));
+    let start = statement_at(script, caret, syntax).filter(|s| s.start <= caret).map_or(caret, |s| s.start);
+    let end = statement_at(script, caret, syntax).map_or(caret, |s| s.end.max(caret));
     let sql = &script[start..end];
     let at = caret - start;
-    let all: Vec<_> = tokens(sql).into_iter().filter(|t| t.kind != Kind::Comment).collect();
+    let all: Vec<_> = tokens_in(sql, syntax).into_iter().filter(|t| t.kind != Kind::Comment).collect();
     let mut before: Vec<_> = all.iter().filter(|t| t.span.start < at).cloned().collect();
     let mut from = at;
     if let Some(last) = before.last()
@@ -238,7 +243,7 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         }
     }
     // In a comment nothing is offered.
-    if tokens(sql).iter().any(|t| {
+    if tokens_in(sql, syntax).iter().any(|t| {
         t.kind == Kind::Comment
             && t.span.start < at
             && (at < t.span.end || !sql[t.span.clone()].ends_with(['/', '\n']))
@@ -253,7 +258,7 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
             .map(|i| sql[before[i].span.clone()].to_ascii_uppercase())
             .unwrap_or_default()
     };
-    let here = named(sql, &all, catalog);
+    let here = named(sql, &all, catalog, syntax);
     let mut items = Vec::new();
     let column = |t: &Table, c: &crate::driver::TableColumn, insert: String| Item {
         label: c.name.clone(),
@@ -262,25 +267,25 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         detail: format!("{} · {}", c.type_name, t.name),
     };
     if word(1) == "." {
-        let q = before.len().checked_sub(2).map(|i| plain(sql, &before[i])).unwrap_or_default();
-        let table = here.iter().find(|n| n.alias.trim_matches('"').eq_ignore_ascii_case(&q)).map(|n| n.table);
-        if let Some(t) = table.or_else(|| catalog.tables.iter().find(|t| t.name == q)) {
-            items.extend(t.columns.iter().map(|c| column(t, c, quoted(&c.name))));
+        let q = before.len().checked_sub(2).map(|i| bare(&sql[before[i].span.clone()])).unwrap_or_default();
+        let table = here.iter().find(|n| bare(&n.alias).eq_ignore_ascii_case(&q)).map(|n| n.table);
+        if let Some(t) = table.or_else(|| catalog.tables.iter().find(|t| t.name.eq_ignore_ascii_case(&q))) {
+            items.extend(t.columns.iter().map(|c| column(t, c, syntax.name(&c.name))));
         } else {
             items.extend(
                 catalog
                     .tables
                     .iter()
-                    .filter(|t| t.schema == q)
-                    .map(|t| Item { insert: quoted(&t.name), ..table_item(t) }),
+                    .filter(|t| t.schema.eq_ignore_ascii_case(&q))
+                    .map(|t| Item { insert: syntax.name(&t.name), ..table_item(t, syntax) }),
             );
         }
     } else if matches!(&*word(1), "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE") {
         if word(1) == "JOIN" {
-            let earlier = named(sql, &before, catalog);
+            let earlier = named(sql, &before, catalog, syntax);
             for t in &catalog.tables {
-                let name = quoted(&t.name);
-                for on in conditions(catalog, &t.name, &name, &earlier) {
+                let name = syntax.name(&t.name);
+                for on in conditions(catalog, syntax, &t.name, &name, &earlier) {
                     let text = format!("{name} ON {on}");
                     items.push(Item {
                         label: text.clone(),
@@ -291,12 +296,12 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
                 }
             }
         }
-        items.extend(catalog.tables.iter().map(table_item));
+        items.extend(catalog.tables.iter().map(|t| table_item(t, syntax)));
     } else {
         if word(1) == "ON"
-            && let Some((new, others)) = named(sql, &before, catalog).split_last()
+            && let Some((new, others)) = named(sql, &before, catalog, syntax).split_last()
         {
-            for on in conditions(catalog, &new.table.name, &new.alias, others) {
+            for on in conditions(catalog, syntax, &new.table.name, &new.alias, others) {
                 items.push(Item {
                     label: on.clone(),
                     insert: on,
@@ -309,12 +314,12 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
             for c in &n.table.columns {
                 let twice =
                     here.iter().filter(|o| o.table.columns.iter().any(|x| x.name == c.name)).count() > 1;
-                let name = quoted(&c.name);
+                let name = syntax.name(&c.name);
                 let insert = if twice { format!("{}.{name}", n.alias) } else { name };
                 items.push(column(n.table, c, insert));
             }
         }
-        items.extend(KEYWORDS.iter().map(|k| Item {
+        items.extend(KEYWORDS.iter().filter(|k| !syntax.lacks.iter().any(|l| l == *k)).map(|k| Item {
             label: (*k).into(),
             insert: (*k).into(),
             kind: ItemKind::Keyword,
@@ -340,15 +345,11 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
     Completion { from: start + from, items: ranked.into_iter().map(|(_, i)| i).collect() }
 }
 
-fn table_item(t: &Table) -> Item {
+fn table_item(t: &Table, syntax: &Syntax) -> Item {
     Item {
         label: t.name.clone(),
         // Another schema's table is said with it.
-        insert: if t.schema.is_empty() {
-            quoted(&t.name)
-        } else {
-            format!("{}.{}", quoted(&t.schema), quoted(&t.name))
-        },
+        insert: syntax.path(&t.schema, &t.name),
         kind: ItemKind::Table,
         detail: format!("{} columns", t.columns.len()),
     }
@@ -386,7 +387,7 @@ mod tests {
     /// The inserts offered where `|` stands.
     fn at(text: &str) -> Vec<String> {
         let caret = text.find('|').unwrap();
-        let c = complete(&text.replace('|', ""), caret, &catalog());
+        let c = complete(&text.replace('|', ""), caret, &catalog(), &Syntax::default());
         c.items.into_iter().map(|i| i.insert).collect()
     }
 
