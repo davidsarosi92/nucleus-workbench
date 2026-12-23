@@ -3,6 +3,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'design.dart';
+import 'diagram.dart';
 import 'migrate.dart';
 import 'model.dart';
 import 'past.dart';
@@ -134,23 +136,52 @@ class _TablesPanelState extends State<TablesPanel> {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.all(8),
-          child: TextField(
-            controller: _filter,
-            onChanged: (_) => setState(() {}),
-            style: TextStyle(fontSize: size),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Filter tables',
-              prefixIcon: const Icon(Icons.search, size: 16),
-              prefixIconConstraints: const BoxConstraints(minWidth: 32),
-              suffixIcon: IconButton(
-                tooltip: 'Read the schema again',
-                icon: const Icon(Icons.refresh, size: 16),
-                onPressed: w.running ? null : w.reconnect,
+          padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _filter,
+                  onChanged: (_) => setState(() {}),
+                  style: TextStyle(fontSize: size),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Filter tables',
+                    prefixIcon: const Icon(Icons.search, size: 16),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 32),
+                    suffixIcon: IconButton(
+                      tooltip: 'Read the schema again',
+                      icon: const Icon(Icons.refresh, size: 16),
+                      onPressed: w.running ? null : w.reconnect,
+                    ),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
               ),
-              border: const OutlineInputBorder(),
-            ),
+              IconButton(
+                tooltip: 'Diagram of the tables',
+                icon: const Icon(Icons.schema_outlined, size: 18),
+                onPressed: () => DiagramPage.show(context, widget.app, w),
+              ),
+              if (w.design case final rules?)
+                PopupMenuButton<VoidCallback>(
+                  tooltip: 'New',
+                  icon: const Icon(Icons.add, size: 20),
+                  onSelected: (f) => f(),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: () => DesignPage.show(context, widget.app, w),
+                      child: const Text('New table…'),
+                    ),
+                    for (final what in ['schema', 'database'])
+                      if (rules['create_$what'] == true)
+                        PopupMenuItem(
+                          value: () => createPlace(context, widget.app, w, what),
+                          child: Text('New $what…'),
+                        ),
+                  ],
+                ),
+            ],
           ),
         ),
         Expanded(
@@ -223,6 +254,18 @@ class _TablesPanelState extends State<TablesPanel> {
                                 icon: const Icon(Icons.more_vert),
                                 onSelected: (f) => f(),
                                 itemBuilder: (_) => [
+                                  // Another schema's is changed from there.
+                                  if (w.design != null && t.schema.isEmpty) ...[
+                                    PopupMenuItem(
+                                      value: () => DesignPage.show(context, widget.app, w, table: t.name),
+                                      child: const Text('Change the table…'),
+                                    ),
+                                    PopupMenuItem(
+                                      value: () => dropTable(context, widget.app, w, t.name),
+                                      child: const Text('Drop the table…'),
+                                    ),
+                                    const PopupMenuDivider(),
+                                  ],
                                   if (w.canLive)
                                     PopupMenuItem(
                                       enabled: !w.running,

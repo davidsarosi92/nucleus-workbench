@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
+import 'package:workbench/design.dart';
+import 'package:workbench/diagram.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -102,7 +104,9 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       await then?.call();
       await look(what);
-      Navigator.of(context, rootNavigator: true).pop();
+      // A page that asks before it is left is taken away all the same.
+      final top = Navigator.of(context, rootNavigator: true);
+      if (top.canPop()) top.pop();
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
     }
@@ -156,6 +160,31 @@ void main() {
       then: () async {
         await t.tap(find.text('Copy'));
         await t.until('the report', () => t.state<MigrateFormState>(find.byType(MigrateForm)).report != null);
+      },
+    );
+    for (final name in ['Columns', 'Indexes', 'Relations', 'Checks']) {
+      await dialog(
+        'a table changed, $name',
+        (c) => DesignPage.show(c, app, w, table: table.name),
+        then: () async {
+          await t.until('the table read', () => t.state<DesignPageState>(find.byType(DesignPage)).draft != null);
+          await t.pump();
+          await t.tap(find.textContaining(name).first);
+          await t.pump(const Duration(milliseconds: 400));
+          if (name != 'Columns') {
+            await t.tap(find.text('Add ${name.substring(0, name.length - (name == 'Indexes' ? 2 : 1)).toLowerCase()}'));
+          }
+          await t.pump(const Duration(milliseconds: 300));
+        },
+      );
+    }
+    await dialog(
+      'diagram',
+      (c) => DiagramPage.show(c, app, w),
+      then: () async {
+        final page = t.state<DiagramPageState>(find.byType(DiagramPage));
+        await t.until('the drawing', () => page.drawing != null);
+        page.go(table.name);
       },
     );
     await dialog('settings', (c) => SettingsPage.show(c, app));

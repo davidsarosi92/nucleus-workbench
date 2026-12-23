@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'connections.dart';
 import 'core.dart';
+import 'design.dart';
+import 'diagram.dart';
 import 'editor.dart';
 import 'export.dart';
 import 'grid.dart';
@@ -280,6 +282,9 @@ class MoreMenu extends StatelessWidget {
         value: () => copyResult(context, w, header: false),
         child: const Text('Copy result without header'),
       ),
+      PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: const Text('Diagram')),
+      if (w.design != null)
+        PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
       PopupMenuItem(value: () => showMigrate(context, app, w), child: const Text('Copy tables to another database…')),
       PopupMenuItem(value: () => SettingsPage.show(context, app), child: const Text('Settings')),
       if (w.views.isNotEmpty) const PopupMenuDivider(),

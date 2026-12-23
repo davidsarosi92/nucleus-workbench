@@ -339,6 +339,7 @@ class Workspace extends ChangeNotifier {
   late final sql = SqlController(conn);
   Map<String, dynamic>? link;
   List<DbTable> tables = [];
+  List<({String table, List<String> columns, String references, List<String> toColumns})> foreignKeys = [];
   List<String> schemas = [];
   String schema = '';
   List<String> branches = [];
@@ -426,6 +427,15 @@ class Workspace extends ChangeNotifier {
       job = null;
       if (!_disposed) poll();
     }
+  }
+
+  /// By what rules its tables can be designed; null: they cannot be.
+  Map<String, dynamic>? get design => _caps['design'] as Map<String, dynamic>?;
+
+  /// Where it leads to, with the database's name.
+  String get address {
+    final t = target;
+    return t == null ? _name : '${SavedConnection.addressOf(t)}/${t['database'] ?? ''}';
   }
 
   bool get canExplain => _caps['explain'] != null;
@@ -590,6 +600,15 @@ class Workspace extends ChangeNotifier {
       _catalog = version;
       final c = Core.catalog(conn);
       tables = [for (final t in c['tables'] as List) DbTable(t as Map<String, dynamic>)];
+      foreignKeys = [
+        for (final k in c['foreign_keys'] as List)
+          (
+            table: (k as Map)['table'] as String,
+            columns: (k['columns'] as List).cast<String>(),
+            references: k['references'] as String,
+            toColumns: (k['referenced_columns'] as List).cast<String>(),
+          ),
+      ];
       schemas = (c['schemas'] as List).cast<String>();
       schema = c['schema'] as String;
       branches = (c['branches'] as List).cast<String>();

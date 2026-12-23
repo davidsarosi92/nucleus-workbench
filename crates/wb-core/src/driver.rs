@@ -59,6 +59,8 @@ pub struct Caps {
     pub check: Option<String>,
     /// Tables can be copied into it.
     pub receives: bool,
+    /// Tables can be designed, by these rules.
+    pub design: Option<crate::design::Rules>,
     pub syntax: crate::sql::Syntax,
     /// Queries about the database itself, ready to run.
     pub views: Vec<View>,

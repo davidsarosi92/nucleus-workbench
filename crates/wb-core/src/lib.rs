@@ -5,6 +5,8 @@
 //! and nothing it asks makes it wait.
 
 pub mod complete;
+pub mod design;
+pub mod diagram;
 pub mod driver;
 pub mod export;
 pub mod format;

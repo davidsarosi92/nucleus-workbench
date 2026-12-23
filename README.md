@@ -25,8 +25,11 @@ What it does so far:
   `.jar` files;
 - each database offered only what it can do: its own quotes, comments,
   blocks and plans are in `crates/wb-core/src/profiles.json`. Tested with
-  nucleus, PostgreSQL, MySQL and MariaDB; the profiles of SQL Server, Oracle
-  and Redshift are written from their documentation and not tried yet;
+  nucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle (the last two
+  by hand, not in CI); Redshift's profile is not tried yet;
+- tables designed: columns, keys, indexes, relations, checks and comments,
+  made and changed in all six; the statements are in sight before they run;
+- the schema as a diagram that arranges itself, saved as SVG or PNG;
 - live queries: a result that keeps itself up to date; tables shown and
   restored as they were (nucleus with `--history`);
 - plans drawn, with where the time went; queries examined, with fixes; a

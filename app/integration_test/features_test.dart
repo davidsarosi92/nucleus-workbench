@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/design.dart';
+import 'package:workbench/diagram.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
@@ -229,6 +233,111 @@ void main() {
       Navigator.pop(t.element(find.byType(ConnectionForm)));
       await t.pump(const Duration(milliseconds: 400));
     }
+  });
+
+  testWidgets('a table designed, changed, drawn and dropped', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Design');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE customers (id int PRIMARY KEY, name text)');
+    await t.until('the table', () => w.tables.length == 1);
+    Finder field(String label) => find.widgetWithText(TextFormField, label);
+    Future<DesignPageState> open([String? table]) async {
+      unawaited(DesignPage.show(t.element(find.byType(Home)), app, w, table: table));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final s = t.state<DesignPageState>(find.byType(DesignPage));
+      await t.until('the tables', () => s.draft != null);
+      await t.pump();
+      return s;
+    }
+
+    Future<void> part(String name) async {
+      await t.tap(find.textContaining(name).first);
+      await t.pumpAndSettle();
+    }
+
+    var d = await open();
+    await t.enterText(field('Table name'), 'orders');
+    await t.tap(find.text('Add column'));
+    await t.pump();
+    await t.enterText(field('Name').last, 'customer');
+    await part('Relations');
+    await t.tap(find.text('Add relation'));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(d.statements, isEmpty);
+    expect(d.problem, isNotNull);
+    await t.tap(find.text('Refers to'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('customers').last);
+    await t.pumpAndSettle();
+    await t.until('the next thing missing', () => d.problem?.contains('needs a column') ?? false);
+    await t.pumpAndSettle();
+    await t.tap(find.text('This column'));
+    await t.pumpAndSettle();
+    await t.until('the menu', () => find.text('customer').evaluate().isNotEmpty);
+    await t.tap(find.text('customer').last);
+    await t.pumpAndSettle();
+    await t.until('the statement', () => d.statements.length == 1 && d.problem == null);
+    expect(d.statements.single, contains('FOREIGN KEY (customer) REFERENCES customers (id)'));
+    await t.tap(find.text('Create table'));
+    await t.until('it is made', () => w.tables.length == 2 && w.foreignKeys.length == 1);
+    await t.pumpAndSettle();
+
+    // A column renamed keeps what stands on it.
+    d = await open('orders');
+    await t.enterText(field('Name').last, 'who');
+    await t.until('the change', () => d.statements.length == 1);
+    expect(d.statements.single, 'ALTER TABLE orders RENAME COLUMN customer TO who');
+    await t.tap(find.text('Change table'));
+    await t.until('it is changed', () => w.foreignKeys.single.columns.single == 'who');
+    await t.pumpAndSettle();
+    expect(app.log.first.sql, contains('RENAME COLUMN'));
+
+    unawaited(DiagramPage.show(t.element(find.byType(Home)), app, w));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final page = t.state<DiagramPageState>(find.byType(DiagramPage));
+    await t.until('the drawing', () => page.drawing != null);
+    await t.pump();
+    final drawing = page.drawing!;
+    expect(drawing.relations, hasLength(1));
+    final place = {for (final x in drawing.tables) x.table.name: x.place.dx};
+    expect(place['customers'], lessThan(place['orders']!), reason: 'what is referred to is on the left');
+    final colors = DiagramColors(Theme.of(t.element(find.byType(DiagramPage))).colorScheme);
+    expect(drawing.svg(colors), allOf(contains('customers</text>'), contains('orders.who'), endsWith('</svg>\n')));
+    final png = await t.runAsync(() => drawing.png(colors));
+    expect(png!.sublist(1, 4), 'PNG'.codeUnits);
+    // Moved by hand, and there again the next time.
+    page.go('orders');
+    await t.pump();
+    final moved = drawing.tables.firstWhere((x) => x.table.name == 'orders');
+    final was = moved.place;
+    await t.dragFrom(t.getCenter(find.byType(DiagramPage)), const Offset(0, 120));
+    await t.pump();
+    expect(moved.place.dy, greaterThan(was.dy + 50));
+    final now = moved.place;
+    await t.pump(const Duration(milliseconds: 500));
+    Navigator.pop(t.element(find.byType(DiagramPage)));
+    await t.pumpAndSettle();
+    unawaited(DiagramPage.show(t.element(find.byType(Home)), app, w));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final again = t.state<DiagramPageState>(find.byType(DiagramPage));
+    await t.until('the drawing', () => again.drawing != null);
+    final there = again.drawing!.tables.firstWhere((x) => x.table.name == 'orders').place;
+    expect((there - now).distance, lessThan(2));
+    Navigator.pop(t.element(find.byType(DiagramPage)));
+    await t.pumpAndSettle();
+
+    unawaited(dropTable(t.element(find.byType(Home)), app, w, 'customers'));
+    await t.until('the question', () => find.text('Drop customers?').evaluate().isNotEmpty);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Drop'));
+    await t.until('it is gone', () => w.tables.length == 1);
+    await t.pumpAndSettle();
+    app.close(w);
+    await t.pump();
   });
 
   testWidgets('light and dark, remembered', (t) async {

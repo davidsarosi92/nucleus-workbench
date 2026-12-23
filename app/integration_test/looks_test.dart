@@ -17,6 +17,8 @@ import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/design.dart';
+import 'package:workbench/diagram.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
@@ -40,6 +42,71 @@ JOIN order_lines l ON l.order_id = o.id
 JOIN products p ON p.id = l.product_id
 GROUP BY o.id, c.name, c.city, o.placed, o.paid
 ORDER BY total DESC''';
+
+/// Tables, and what each refers to.
+const company = {
+  'country': '',
+  'currency': '',
+  'department': '',
+  'role': '',
+  'vat_rate': '',
+  'unit': '',
+  'carrier': '',
+  'setting': '',
+  'city': 'country',
+  'address': 'city',
+  'person': 'address',
+  'employee': 'person department role',
+  'leave': 'employee',
+  'payslip': 'employee currency',
+  'skill': '',
+  'employee_skill': 'employee skill',
+  'partner': 'address currency',
+  'contact': 'partner person',
+  'contract': 'partner employee currency',
+  'category': '',
+  'product': 'category vat_rate unit',
+  'product_price': 'product currency',
+  'product_image': 'product',
+  'warehouse': 'address employee',
+  'shelf': 'warehouse',
+  'stock': 'shelf product',
+  'stock_move': 'stock employee',
+  'sales_order': 'partner employee contract',
+  'order_line': 'sales_order product',
+  'shipment': 'sales_order carrier warehouse',
+  'shipment_line': 'shipment order_line',
+  'invoice': 'partner sales_order currency',
+  'invoice_line': 'invoice product vat_rate',
+  'bank_account': 'partner currency',
+  'reminder': 'invoice employee',
+  'project': 'partner employee',
+  'milestone': 'project',
+  'task': 'milestone employee',
+  'task_comment': 'task employee',
+  'worklog': 'task employee',
+  'ticket': 'project contact',
+  'ticket_reply': 'ticket employee',
+  'lead': 'contact employee',
+  'campaign': 'employee',
+  'campaign_lead': 'campaign lead',
+  'newsletter': 'campaign',
+  'vehicle': 'department',
+  'trip': 'vehicle employee',
+  'fuel': 'vehicle currency',
+  'room': '',
+  'meeting': 'room employee',
+  'attendee': 'meeting person',
+  'asset': 'employee room',
+  'asset_service': 'asset partner',
+  'document': 'contract',
+  'document_version': 'document employee',
+  'audit_log': '',
+  'translation': '',
+  'job_queue': '',
+  'contract_line': 'contract product',
+  'payment': 'invoice bank_account',
+};
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -200,7 +267,65 @@ void main() {
       await t.until('the step', () => !t.workspace.running);
       t.part.show(name == 'phone' ? 1 : 2);
       await shot('tour');
+      final shop = app.open.first;
+      app.show(shop);
+      await t.pump(const Duration(milliseconds: 300));
+      DiagramPage.show(t.element(find.byType(Home)), app, shop);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final drawn = t.state<DiagramPageState>(find.byType(DiagramPage));
+      await t.until('the drawing', () => drawn.drawing != null);
+      await t.pump(const Duration(milliseconds: 300));
+      await shot('diagram');
+      Navigator.pop(t.element(find.byType(DiagramPage)));
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      // A company's worth of tables.
+      final large = app.scratch('Company');
+      await t.until('it', () => large.linkState == 'ready');
+      final script = StringBuffer();
+      company.forEach((table, to) {
+        script.write('CREATE TABLE $table (id int PRIMARY KEY, ');
+        for (final r in to.split(' ').where((r) => r.isNotEmpty)) {
+          script.write('${r}_id int REFERENCES $r (id), ');
+        }
+        script.write('name text, note text, created timestamptz);');
+      });
+      large.sql.text = '$script';
+      large.executeAll();
+      await t.until('the tables', () => !large.running && large.tables.length == company.length);
+      DiagramPage.show(t.element(find.byType(Home)), app, large);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final whole = t.state<DiagramPageState>(find.byType(DiagramPage));
+      await t.until('the drawing', () => whole.drawing != null);
+      await t.pump(const Duration(milliseconds: 300));
+      await shot('diagram-large');
+      whole.go('contract');
+      await t.pump(const Duration(milliseconds: 300));
+      await shot('diagram-chosen');
+      Navigator.pop(t.element(find.byType(DiagramPage)));
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      app
+        ..close(large)
+        ..show(shop);
+      await t.pump(const Duration(milliseconds: 300));
+      DesignPage.show(t.element(find.byType(Home)), app, shop, table: shop.tables.last.name);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final made = t.state<DesignPageState>(find.byType(DesignPage));
+      await t.until('the table', () => made.draft != null);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.enterText(find.widgetWithText(TextFormField, 'Default').first, '1');
+      await t.until('the change', () => made.statements.isNotEmpty);
+      await t.pump(const Duration(milliseconds: 300));
+      await shot('design');
+      Navigator.of(t.element(find.byType(DesignPage))).popUntil((r) => r.isFirst);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
       SettingsPage.show(t.element(find.byType(Home)), app);
+      await t.pump();
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       await shot('settings');

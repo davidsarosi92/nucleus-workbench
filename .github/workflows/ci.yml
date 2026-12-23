@@ -72,6 +72,7 @@ jobs:
             echo "WORKBENCH_TEST_JAR=$RUNNER_TEMP/postgresql.jar"
             echo "WORKBENCH_TEST_JDBC=jdbc:postgresql://127.0.0.1:5432/postgres"
             echo "WORKBENCH_TEST_MYSQL=$RUNNER_TEMP/mysql.jar|jdbc:mysql://127.0.0.1:3306/shop $RUNNER_TEMP/mariadb.jar|jdbc:mariadb://127.0.0.1:3307/shop"
+            echo "WORKBENCH_TEST_DESIGN=$RUNNER_TEMP/postgresql.jar|jdbc:postgresql://127.0.0.1:5432/postgres|postgres|test $RUNNER_TEMP/mysql.jar|jdbc:mysql://127.0.0.1:3306/shop|root|wb $RUNNER_TEMP/mariadb.jar|jdbc:mariadb://127.0.0.1:3307/shop|root|wb"
             echo "WORKBENCH_TEST_USER=postgres"
             echo "WORKBENCH_TEST_PASSWORD=test"
           } >> "$GITHUB_ENV"

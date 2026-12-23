@@ -4,13 +4,17 @@
 /// The connections kept, and the form that makes one.
 library;
 
+import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'marks.dart';
+import 'export.dart';
 import 'model.dart';
+import 'status_bar.dart';
 import 'settings.dart';
 import 'tour.dart';
 
@@ -102,6 +106,14 @@ class ConnectionsPage extends StatelessWidget {
                     onPressed: () => app.scratch('Scratch database'),
                     child: const Text('Scratch database'),
                   ),
+                  if (hasFiles)
+                    Tooltip(
+                      message: 'A nucleus database of its own on this computer: a new one in an empty folder, or one that is there',
+                      child: OutlinedButton(
+                        onPressed: () => openFolder(context, app),
+                        child: const Text('Database in a folder…'),
+                      ),
+                    ),
                   OutlinedButton(onPressed: () => Tour.start(app), child: const Text('Tour of nucleus')),
                   IconButton(
                     tooltip: 'Settings',
@@ -133,6 +145,31 @@ class ConnectionsPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens the database in a folder the user chooses, or makes one there.
+Future<void> openFolder(BuildContext context, AppState app) async {
+  final path = await getDirectoryPath(confirmButtonText: 'Open');
+  if (path == null || !context.mounted) return;
+  if (localTrouble(path) case final why?) return say(context, why);
+  final target = {'driver': 'local', 'path': path};
+  try {
+    if (app.nameOf(target) == path) {
+      final name = path.split(Platform.pathSeparator).lastWhere((p) => p.isNotEmpty, orElse: () => path);
+      await app.save(name: name, favourite: false, target: target);
+    }
+  } on CoreError catch (e) {
+    if (context.mounted) say(context, e.message);
+  }
+  app.connect(app.nameOf(target), target: target);
+}
+
+/// Why no database can be in this folder, if so: other files are there.
+String? localTrouble(String path) {
+  final names = [for (final f in Directory(path).listSync()) f.uri.pathSegments.lastWhere((p) => p.isNotEmpty)]
+    ..removeWhere((n) => n.startsWith('.'));
+  if (names.isEmpty || (names.contains('data') && names.contains('wal'))) return null;
+  return 'This folder has other files in it. Choose an empty one, or one with a nucleus database.';
 }
 
 /// Asks for a driver's files and adds them; its id, or null.

@@ -1,0 +1,224 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The same tables made, read back, changed and dropped in each database.
+//! `WORKBENCH_TEST_DESIGN` has `jar|address|user|password` of each, parted
+//! by spaces; nucleus is here anyway.
+
+use std::path::PathBuf;
+
+use wb_core::design::*;
+use wb_core::driver::*;
+use wb_core::jdbc::Jdbc;
+use wb_core::library::Library;
+use wb_core::nucleus::Nucleus;
+
+#[test]
+fn everywhere() {
+    let all = std::env::var("WORKBENCH_TEST_DESIGN").unwrap_or_default();
+    std::thread::scope(|s| {
+        s.spawn(|| works(&mut Nucleus::shared(":memory:design", "cache=16MB", None).unwrap()));
+        for (i, one) in all.split_whitespace().enumerate() {
+            let p: Vec<String> = one.split('|').map(Into::into).collect();
+            s.spawn(move || {
+                let data = std::env::temp_dir().join(format!("wb-design-{}-{i}", std::process::id()));
+                let library = Library::open(&data).unwrap();
+                let id = library.add(&[PathBuf::from(&p[0])], None).unwrap().id;
+                works(&mut Jdbc::connect(&library, &id, &p[1], &p[2], &p[3]).unwrap());
+            });
+        }
+    });
+}
+
+fn column(name: &str, type_name: &str) -> Column {
+    Column { name: name.into(), type_name: type_name.into(), nullable: true, ..Column::default() }
+}
+
+/// As the database says it: by what a table is, not by how it was written.
+fn find(s: &mut dyn Session, kind: Kind, name: &str) -> TableDesign {
+    let all = read(s, kind).unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+    let names: Vec<_> = all.iter().map(|t| t.name.clone()).collect();
+    all.into_iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{kind:?}: no {name} in {names:?}"))
+}
+
+fn to(s: &mut dyn Session, kind: Kind, before: Option<&TableDesign>, after: Option<&TableDesign>) {
+    let syntax = s.caps().syntax;
+    let all = read(s, kind).unwrap();
+    let plan = script(kind, &syntax, &all, before, after).unwrap();
+    let out = apply(s, kind, before, after).unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+    assert!(out.error.is_none(), "{kind:?}: {out:?}\n{}", plan.statements.join(";\n"));
+    assert_eq!(out.done, plan.statements.len());
+    assert_eq!(s.txn(), Txn::Idle, "{kind:?}");
+}
+
+fn works(s: &mut dyn Session) {
+    let rules = s.caps().design.expect("it has a designer");
+    let kind = rules.kind;
+    // Typed in small letters, there in capitals: written so to compare.
+    let f = |n: &str| if kind == Kind::Oracle { n.to_uppercase() } else { n.to_string() };
+    let ty = |i: usize| match kind {
+        Kind::Nucleus | Kind::Postgres => ["integer", "text", "numeric(10,2)", "numeric(12,3)"][i],
+        Kind::Mysql => ["int", "varchar(50)", "decimal(10,2)", "decimal(12,3)"][i],
+        Kind::Mariadb => ["int(11)", "varchar(50)", "decimal(10,2)", "decimal(12,3)"][i],
+        Kind::Sqlserver => ["int", "nvarchar(50)", "decimal(10,2)", "decimal(12,3)"][i],
+        Kind::Oracle => ["NUMBER(10)", "VARCHAR2(50 CHAR)", "NUMBER(10,2)", "NUMBER(12,3)"][i],
+    };
+    // From an earlier run that was cut short; "Ügyfél" and "order" need quotes.
+    let left: Vec<TableDesign> = read(s, kind).unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+    for name in [&f("group")[..], "groups 2", "Ügyfél"] {
+        if let Some(t) = left.iter().find(|t| t.name == name) {
+            to(s, kind, Some(t), None);
+        }
+    }
+
+    let who = TableDesign {
+        name: "Ügyfél".into(),
+        comment: if rules.comments { "who's who".into() } else { String::new() },
+        columns: vec![
+            Column { nullable: false, identity: rules.identity, ..column(&f("id"), ty(0)) },
+            Column {
+                nullable: false,
+                default: "'it''s'".into(),
+                comment: if rules.comments { "a \\ in it".into() } else { String::new() },
+                ..column(&f("name"), ty(1))
+            },
+        ],
+        key: vec![f("id")],
+        ..TableDesign::default()
+    };
+    to(s, kind, None, Some(&who));
+    let read_back = find(s, kind, "Ügyfél");
+    assert_eq!(read_back.comment, who.comment, "{kind:?}");
+    assert_eq!(read_back.key, [f("id")], "{kind:?}");
+    for (a, b) in read_back.columns.iter().zip(&who.columns) {
+        let b = Column { was: Some(b.name.clone()), extra: a.extra.clone(), ..b.clone() };
+        // PostgreSQL says the default's type too.
+        let a = Column { default: a.default.replace("::text", ""), ..a.clone() };
+        assert_eq!(a, b, "{kind:?}");
+    }
+
+    let order = TableDesign {
+        name: f("group"),
+        columns: vec![
+            Column { nullable: false, ..column(&f("id"), ty(0)) },
+            column(&f("who"), ty(0)),
+            Column { default: "1".into(), ..column(&f("total"), ty(2)) },
+            column(&f("note"), ty(1)),
+            Column { generated: "id * 2".into(), ..column(&f("twice"), ty(0)) },
+        ],
+        key: vec![f("id")],
+        indexes: vec![
+            Index { name: f("by_note"), columns: vec![f("note"), f("who")], ..Index::default() },
+            Index { name: f("one_total"), columns: vec![f("total")], unique: true, ..Index::default() },
+        ],
+        checks: vec![Check { was: None, name: f("positive"), expression: "total > 0".into() }],
+        foreign_keys: vec![Reference {
+            name: f("order_who"),
+            columns: vec![f("who")],
+            to: "Ügyfél".into(),
+            to_columns: vec![f("id")],
+            on_delete: "cascade".into(),
+            ..Reference::default()
+        }],
+        ..TableDesign::default()
+    };
+    to(s, kind, None, Some(&order));
+    let made = find(s, kind, &f("group"));
+    assert_eq!(made.columns.len(), 5, "{kind:?}");
+    assert!(made.columns[4].generated.contains('2'), "{kind:?}: {:?}", made.columns[4]);
+    assert_eq!(made.checks.len(), 1, "{kind:?}: {:?}", made.checks);
+    let k = &made.foreign_keys[0];
+    assert_eq!((&*k.to, &*k.on_delete, k.to_columns.len()), ("Ügyfél", "cascade", 1), "{kind:?}: {k:?}");
+    let index = |t: &TableDesign, n: &str| t.indexes.iter().find(|i| i.name == n).cloned();
+    let i = index(&made, &f("by_note")).unwrap_or_else(|| panic!("{kind:?}: {:?}", made.indexes));
+    assert_eq!((i.columns.len(), i.unique, i.special), (2, false, false), "{kind:?}: {i:?}");
+    assert!(index(&made, &f("one_total")).unwrap().unique);
+
+    // Read and written back: nothing to do.
+    let all = read(s, kind).unwrap();
+    let same = script(kind, &s.caps().syntax, &all, Some(&made), Some(&made)).unwrap();
+    assert!(same.statements.is_empty(), "{kind:?}: {same:?}");
+
+    // A bit of everything at once.
+    let mut new = made.clone();
+    new.name = "groups 2".into();
+    new.comment = if rules.comments { "changed".into() } else { String::new() };
+    let at = |t: &TableDesign, n: &str| t.columns.iter().position(|c| c.name == n).unwrap();
+    let total = at(&new, &f("total"));
+    new.columns[total].type_name = ty(3).into();
+    new.columns[total].default = "2".into();
+    new.columns[total].nullable = false;
+    let who = at(&new, &f("who"));
+    new.columns[who].name = f("customer");
+    let twice = at(&new, &f("twice"));
+    new.columns.remove(twice);
+    new.columns.push(Column { default: "'new'".into(), nullable: false, ..column(&f("state"), ty(1)) });
+    new.foreign_keys[0].columns = vec![f("customer")];
+    new.foreign_keys[0].on_delete = "set null".into();
+    for i in &mut new.indexes {
+        for c in &mut i.columns {
+            if *c == f("who") {
+                *c = f("customer");
+            }
+        }
+        if i.name == f("by_note") {
+            i.name = f("by_note_too");
+        }
+    }
+    new.indexes.retain(|i| i.name != f("one_total"));
+    new.indexes.push(Index { name: f("by_state"), columns: vec![f("state")], ..Index::default() });
+    new.checks[0].expression = "total > -1".into();
+    to(s, kind, Some(&made), Some(&new));
+    let changed = find(s, kind, "groups 2");
+    let c = |n: &str| changed.columns[at(&changed, n)].clone();
+    assert_eq!(c(&f("total")).type_name, ty(3), "{kind:?}");
+    assert!(
+        !c(&f("total")).nullable && c(&f("total")).default.starts_with('2'),
+        "{kind:?}: {:?}",
+        c(&f("total"))
+    );
+    assert!(c(&f("state")).default.contains("new"), "{kind:?}: {:?}", c(&f("state")));
+    assert!(c(&f("customer")).nullable);
+    assert_eq!(changed.columns.len(), 5, "{kind:?}");
+    assert_eq!(changed.foreign_keys[0].on_delete, "set null", "{kind:?}");
+    assert_eq!(changed.foreign_keys[0].columns, [f("customer")], "{kind:?}");
+    assert!(changed.checks[0].expression.contains('1'), "{kind:?}: {:?}", changed.checks);
+    assert_eq!(changed.comment, new.comment, "{kind:?}");
+    assert!(
+        index(&changed, &f("one_total")).is_none() && index(&changed, &f("by_state")).is_some(),
+        "{kind:?}"
+    );
+    assert_eq!(index(&changed, &f("by_note_too")).unwrap().columns, [f("note"), f("customer")], "{kind:?}");
+
+    // Someone else's change is not run over.
+    let why = apply(s, kind, Some(&made), Some(&new)).unwrap_err();
+    assert!(why.message.contains("meanwhile"), "{kind:?}: {why:?}");
+
+    // A failure in the middle: all or none, where the database can.
+    let mut bad = changed.clone();
+    bad.columns.push(column(&f("fine"), ty(0)));
+    bad.checks.push(Check { was: None, name: f("wrong"), expression: "nothing_like_this > 0".into() });
+    let out = apply(s, kind, Some(&changed), Some(&bad)).unwrap();
+    assert!(out.error.is_some() && out.at.is_some(), "{kind:?}: {out:?}");
+    let fine = find(s, kind, "groups 2").columns.iter().any(|c| c.name == f("fine"));
+    assert_eq!((fine, out.done), if rules.together { (false, 0) } else { (true, 1) }, "{kind:?}: {out:?}");
+
+    // The key, where it can be changed.
+    let now = find(s, kind, "groups 2");
+    let mut keyed = now.clone();
+    keyed.key = vec![f("id"), f("total")];
+    if rules.alter_key {
+        to(s, kind, Some(&now), Some(&keyed));
+        assert_eq!(find(s, kind, "groups 2").key, [f("id"), f("total")], "{kind:?}");
+    } else {
+        assert!(script(kind, &s.caps().syntax, &[], Some(&now), Some(&keyed)).is_err());
+    }
+
+    // What refers to it lets it go first.
+    let who = find(s, kind, "Ügyfél");
+    to(s, kind, Some(&who), None);
+    let rest = find(s, kind, "groups 2");
+    assert!(rest.foreign_keys.is_empty(), "{kind:?}");
+    to(s, kind, Some(&rest), None);
+    eprintln!("{kind:?}: all of it works");
+}

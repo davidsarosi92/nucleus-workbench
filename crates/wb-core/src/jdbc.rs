@@ -58,6 +58,9 @@ pub struct Profile {
     /// Only the current schema's tables are read: all would be too many.
     #[serde(default)]
     pub own_schema_only: bool,
+    /// Whose way its tables are made and changed; none: it is not known.
+    #[serde(default)]
+    pub design: Option<crate::design::Kind>,
     /// What its types are elsewhere, where a name misleads.
     #[serde(default)]
     pub types: HashMap<String, String>,
@@ -86,6 +89,7 @@ pub struct Jdbc {
     dialect: Dialect,
     types: HashMap<String, String>,
     syntax: Syntax,
+    design: Option<crate::design::Kind>,
 }
 
 fn put(b: &mut Vec<u8>, s: &str) {
@@ -172,6 +176,7 @@ impl Jdbc {
             dialect: if url.starts_with("jdbc:postgresql:") { Dialect::Postgres } else { Dialect::Other },
             types: profile.types,
             syntax: profile.syntax,
+            design: profile.design,
             explain: profile.explain,
             measure: profile.measure,
         };
@@ -396,6 +401,7 @@ impl Session for Jdbc {
             explain: self.explain.clone(),
             measure: self.measure.clone(),
             syntax: self.syntax.clone(),
+            design: self.design.map(crate::design::Kind::rules),
             ..Caps::default()
         }
     }

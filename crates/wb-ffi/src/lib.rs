@@ -21,7 +21,7 @@ use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
-use wb_core::{complete, sql};
+use wb_core::{complete, design, diagram, sql};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -143,6 +143,9 @@ fn answer(q: &Value) -> Result<Value, String> {
         app().runs.get(&id).cloned().ok_or_else(|| "no such run".to_string())
     };
     let json = |v: &dyn erased::Json| v.json();
+    let table = |k: &str| {
+        serde_json::from_value::<Option<design::TableDesign>>(q[k].clone()).map_err(|e| e.to_string())
+    };
     Ok(match text("op")? {
         "connect" => {
             // A branch of what is named, instead of its own database.
@@ -315,6 +318,48 @@ fn answer(q: &Value) -> Result<Value, String> {
             let (mut from, mut to) = (session("from", "from_schema")?, session("to", "to_schema")?);
             let r = job(number("job")?, |p| migrate::migrate(&mut *from, &mut *to, &plan, p));
             json(&r.map_err(|e| e.message)?)
+        }
+        // Tables designed: in a session of its own, off the UI's thread.
+        "design" | "design_apply" | "create" => {
+            let opener = app()
+                .openers
+                .get(&number("conn")?)
+                .cloned()
+                .ok_or_else(|| "no such connection".to_string())?;
+            let mut s = opener().map_err(|e| e.message)?;
+            if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
+                s.choose_schema(name).map_err(|e| e.message)?;
+            }
+            let caps = s.caps();
+            let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
+            match text("op")? {
+                "design" => json(&design::read(&mut *s, kind).map_err(|e| e.message)?),
+                "create" => {
+                    let what = if text("what")? == "schema" { "SCHEMA" } else { "DATABASE" };
+                    let sql = format!("CREATE {what} {}", caps.syntax.name(text("name")?.trim()));
+                    json(&design::run(&mut *s, kind, &[sql], false))
+                }
+                _ => {
+                    let (before, after) = (table("before")?, table("after")?);
+                    let r = design::apply(&mut *s, kind, before.as_ref(), after.as_ref());
+                    json(&r.map_err(|e| e.message)?)
+                }
+            }
+        }
+        "design_script" => {
+            let caps = conn()?.status().caps;
+            let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
+            let all: Vec<design::TableDesign> =
+                serde_json::from_value(q["all"].clone()).map_err(|e| e.to_string())?;
+            let (before, after) = (table("before")?, table("after")?);
+            json(&design::script(kind, &caps.syntax, &all, before.as_ref(), after.as_ref())?)
+        }
+        "layout" => {
+            let sizes: Vec<(f64, f64)> =
+                serde_json::from_value(q["sizes"].clone()).map_err(|e| e.to_string())?;
+            let links: Vec<(usize, usize)> =
+                serde_json::from_value(q["links"].clone()).map_err(|e| e.to_string())?;
+            json(&diagram::layout(&sizes, &links))
         }
         "copy" => {
             let set = shown(number("run")?).ok_or("no result")?;

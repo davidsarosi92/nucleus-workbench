@@ -1,0 +1,936 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Tables made and changed by hand: columns, keys, indexes, relations and
+/// checks. What would be run is in sight all the time, and nothing is run
+/// before it is asked for.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core.dart';
+import 'editor.dart';
+import 'model.dart';
+import 'status_bar.dart';
+
+typedef Json = Map<String, dynamic>;
+
+/// The schema's tables as they are made. In a session of its own.
+Future<List<Json>> readDesign(Workspace w) async =>
+    (await Core.slow({'op': 'design', 'conn': w.conn, 'schema': w.schema}) as List).cast<Json>();
+
+/// A column being edited; what refers to it does so by this, so that its
+/// name can change freely.
+class DraftColumn {
+  DraftColumn(this.json);
+  final Json json;
+  String get name => json['name'] as String;
+  bool get isNew => json['was'] == null;
+}
+
+/// Something named that stands on columns: an index or a foreign key. Its
+/// columns are [DraftColumn]s, or texts where they are expressions.
+class DraftPart {
+  DraftPart(this.json, this.columns, {this.toColumns = const []});
+  final Json json;
+  final List<Object> columns;
+
+  /// Of a foreign key: names there, or this table's own columns.
+  List<Object?> toColumns;
+}
+
+/// A table being designed.
+class Draft {
+  Draft.create()
+    : before = null,
+      name = '',
+      comment = '',
+      columns = [
+        DraftColumn({'was': null, 'name': 'id', 'type_name': '', 'nullable': false}),
+      ] {
+    key.add(columns.first);
+  }
+
+  Draft.of(Json t)
+    : before = t,
+      name = t['name'] as String,
+      comment = t['comment'] as String,
+      columns = [
+        for (final c in t['columns'] as List) DraftColumn({...c as Json}),
+      ] {
+    List<Object> own(Object? names) => [
+      for (final n in names! as List) columns.where((c) => c.name == n).firstOrNull ?? n as String,
+    ];
+    key = own(t['key']);
+    indexes = [
+      for (final i in t['indexes'] as List) DraftPart({...i as Json}, own(i['columns'])),
+    ];
+    checks = [
+      for (final c in t['checks'] as List) {...c as Json},
+    ];
+    foreign = [
+      for (final k in t['foreign_keys'] as List)
+        DraftPart(
+          {...k as Json, 'self': k['to'] == name && k['to_schema'] == ''},
+          own(k['columns']),
+          toColumns: k['to'] == name && k['to_schema'] == '' ? own(k['to_columns']) : [...k['to_columns'] as List],
+        ),
+    ];
+  }
+
+  /// As it is in the database; null: it is not there yet.
+  final Json? before;
+  String name;
+  String comment;
+  final List<DraftColumn> columns;
+  List<Object> key = [];
+  List<DraftPart> indexes = [];
+  List<Json> checks = [];
+  List<DraftPart> foreign = [];
+
+  static List<String> _names(List<Object?> of) => [
+    for (final c in of) c is DraftColumn ? c.name : (c as String?) ?? '',
+  ];
+
+  Json get after => {
+    'was': before?['was'],
+    'name': name.trim(),
+    'comment': comment,
+    'columns': [
+      for (final c in columns) {...c.json, 'name': c.name.trim()},
+    ],
+    'key_name': before?['key_name'] ?? '',
+    'key': _names(key),
+    'indexes': [
+      for (final i in indexes) {...i.json, 'columns': _names(i.columns)},
+    ],
+    'checks': checks,
+    'foreign_keys': [
+      for (final k in foreign)
+        {
+          ...k.json,
+          'to': k.json['self'] == true ? name.trim() : k.json['to'],
+          'columns': _names(k.columns),
+          'to_columns': _names(k.toColumns),
+        },
+    ],
+  };
+
+  void drop(DraftColumn c) {
+    columns.remove(c);
+    key.remove(c);
+    // What stood on it goes with it.
+    indexes.removeWhere((i) => i.columns.contains(c));
+    foreign.removeWhere((k) => k.columns.contains(c) || k.toColumns.contains(c));
+  }
+}
+
+/// Runs a change and says how it went; whether all of it is done.
+Future<bool> applyDesign(
+  BuildContext context,
+  AppState app,
+  Workspace w,
+  Map<String, Object?> request, {
+  required String sql,
+  required String done,
+}) async {
+  final from = DateTime.now();
+  String? why;
+  try {
+    final r = await Core.slow({'conn': w.conn, 'schema': w.schema, ...request}) as Json;
+    if (r['error'] case final Json e) {
+      final n = r['done'] as int;
+      why = '${e['message']}\n\n${r['at'] == null ? '' : 'In: ${r['at']}\n\n'}';
+      why += n == 0 ? 'Nothing was changed.' : '$n of ${r['of']} statements took effect before it.';
+    }
+  } on CoreError catch (e) {
+    why = '${e.message}\n\nNothing was changed.';
+  }
+  app.record(
+    LogEntry(
+      at: from,
+      connection: w.title,
+      outcome: why == null ? 'done' : 'failed',
+      sql: sql,
+      message: why ?? '',
+      ms: DateTime.now().difference(from).inMilliseconds,
+    ),
+  );
+  w.reconnect();
+  if (!context.mounted) return why == null;
+  if (why == null) {
+    say(context, done);
+    return true;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('It could not be done'),
+      content: SelectableText(why!),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+    ),
+  );
+  return false;
+}
+
+/// Statements in their colours, to be read and copied.
+class SqlView extends StatefulWidget {
+  const SqlView(this.conn, this.sql, {super.key});
+  final int conn;
+  final String sql;
+
+  @override
+  State<SqlView> createState() => _SqlViewState();
+}
+
+class _SqlViewState extends State<SqlView> {
+  late final _text = SqlController(widget.conn, text: widget.sql);
+
+  @override
+  void didUpdateWidget(SqlView old) {
+    super.didUpdateWidget(old);
+    if (_text.text != widget.sql) _text.text = widget.sql;
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _text,
+    readOnly: true,
+    maxLines: null,
+    style: const TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas'], fontSize: 13),
+    decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+  );
+}
+
+/// Asks, showing what would be run, then drops the table.
+Future<void> dropTable(BuildContext context, AppState app, Workspace w, String name) async {
+  try {
+    final all = await readDesign(w);
+    final t = all.where((t) => t['name'] == name).firstOrNull;
+    if (t == null) throw CoreError('$name is no table of its own: it cannot be dropped here.');
+    final script =
+        await Core.slow({'op': 'design_script', 'conn': w.conn, 'all': all, 'before': t, 'after': null}) as Json;
+    if (!context.mounted) return;
+    final sql = '${(script['statements'] as List).join(';\n')};';
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text('Drop $name?'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final s in script['warnings'] as List) Text('• $s'),
+              const SizedBox(height: 12),
+              SqlView(w.conn, sql),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep it')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Drop'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !context.mounted) return;
+    await applyDesign(
+      context,
+      app,
+      w,
+      {'op': 'design_apply', 'before': t, 'after': null},
+      sql: sql,
+      done: '$name is dropped.',
+    );
+  } on CoreError catch (e) {
+    if (context.mounted) say(context, e.message);
+  }
+}
+
+/// A new schema or database, by its name.
+Future<void> createPlace(BuildContext context, AppState app, Workspace w, String what) async {
+  final field = TextEditingController();
+  final name = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text('New $what'),
+      content: TextField(
+        controller: field,
+        autofocus: true,
+        autocorrect: false,
+        decoration: const InputDecoration(labelText: 'Name'),
+        onSubmitted: (s) => Navigator.pop(context, s),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, field.text), child: const Text('Create')),
+      ],
+    ),
+  );
+  if (name == null || name.trim().isEmpty || !context.mounted) return;
+  await applyDesign(
+    context,
+    app,
+    w,
+    {'op': 'create', 'what': what, 'name': name},
+    sql: 'CREATE ${what.toUpperCase()} ${name.trim()}',
+    done: '${name.trim()} is there.',
+  );
+}
+
+class DesignPage extends StatefulWidget {
+  const DesignPage(this.app, this.w, {super.key, this.table});
+  final AppState app;
+  final Workspace w;
+
+  /// Null: a new one.
+  final String? table;
+
+  static Future<void> show(BuildContext context, AppState app, Workspace w, {String? table}) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DesignPage(app, w, table: table)));
+
+  @override
+  State<DesignPage> createState() => DesignPageState();
+}
+
+class DesignPageState extends State<DesignPage> {
+  List<Json>? _all;
+  Draft? draft;
+  String? _trouble;
+  List<String> statements = [];
+  List<String> _warnings = [];
+
+  /// Why there are no statements.
+  String? problem;
+  Timer? _soon;
+  int _asked = 0;
+  bool _busy = false;
+  late final Json _rules = widget.w.design!;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _soon?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final all = await readDesign(widget.w);
+      final t = all.where((t) => t['name'] == widget.table).firstOrNull;
+      if (widget.table != null && t == null) throw CoreError('${widget.table} is no table that can be changed here.');
+      final d = t == null ? Draft.create() : Draft.of(t);
+      if (t == null) d.columns.first.json['type_name'] = (_rules['types'] as List).first;
+      if (!mounted) return;
+      setState(() {
+        _all = all;
+        draft = d;
+      });
+      _changed();
+    } on CoreError catch (e) {
+      if (mounted) setState(() => _trouble = e.message);
+    }
+  }
+
+  /// Something was edited: what would be run is worked out anew.
+  void _changed([VoidCallback? f]) {
+    setState(f ?? () {});
+    _soon?.cancel();
+    _soon = Timer(const Duration(milliseconds: 120), () async {
+      final n = ++_asked;
+      var (s, warnings, why) = (<String>[], <String>[], null as String?);
+      try {
+        final r = await Core.slow({
+          'op': 'design_script',
+          'conn': widget.w.conn,
+          'all': const <Object>[],
+          'before': draft!.before,
+          'after': draft!.after,
+        }) as Json;
+        s = (r['statements'] as List).cast();
+        warnings = (r['warnings'] as List).cast();
+      } on CoreError catch (e) {
+        why = e.message;
+      }
+      if (!mounted || n != _asked) return;
+      setState(() {
+        statements = s;
+        _warnings = warnings;
+        problem = why;
+      });
+    });
+  }
+
+  String get _sql => statements.isEmpty ? '' : '${statements.join(';\n')};';
+
+  Future<void> _apply() async {
+    setState(() => _busy = true);
+    final d = draft!;
+    final ok = await applyDesign(
+      context,
+      widget.app,
+      widget.w,
+      {'op': 'design_apply', 'before': d.before, 'after': d.after},
+      sql: _sql,
+      done: d.before == null ? '${d.name} is made.' : '${d.name} is changed.',
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (ok) Navigator.pop(context);
+  }
+
+  Future<void> _leave() async {
+    if (statements.isNotEmpty && draft?.before != null || (draft?.name.isNotEmpty ?? false) && draft!.before == null) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Leave without the changes?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Stay')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave')),
+          ],
+        ),
+      );
+      if (yes != true) return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  // ------------------------------------------------------------- the parts
+
+  Widget _text(
+    Object of,
+    String label,
+    String value,
+    void Function(String) set, {
+    double? width,
+    String? hint,
+    bool on = true,
+  }) => SizedBox(
+    width: width,
+    child: TextFormField(
+      key: ValueKey((of, label)),
+      initialValue: value,
+      enabled: on,
+      autocorrect: false,
+      enableSuggestions: false,
+      style: const TextStyle(fontSize: 14),
+      decoration: InputDecoration(labelText: label, hintText: hint, isDense: true, border: const OutlineInputBorder()),
+      onChanged: (s) => _changed(() => set(s)),
+    ),
+  );
+
+  Widget _choice<T>(String label, T? value, Map<T, String> all, void Function(T) set, {double? width}) => SizedBox(
+    width: width,
+    child: DropdownButtonFormField<T>(
+      key: ValueKey((label, value, all.length)),
+      initialValue: all.containsKey(value) ? value : null,
+      isExpanded: true,
+      isDense: true,
+      decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+      style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface),
+      items: [
+        for (final e in all.entries)
+          DropdownMenuItem(
+            value: e.key,
+            child: Text(e.value, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (v) => v == null ? null : _changed(() => set(v)),
+    ),
+  );
+
+  Widget _tick(String label, bool value, void Function(bool)? set, {String? why}) {
+    final chip = FilterChip(
+      label: Text(label, style: const TextStyle(fontSize: 13)),
+      selected: value,
+      onSelected: set == null ? null : (v) => _changed(() => set(v)),
+    );
+    return why == null ? chip : Tooltip(message: why, child: chip);
+  }
+
+  Widget _type(DraftColumn c) => SizedBox(
+    width: 180,
+    child: Autocomplete<String>(
+      key: ValueKey((c, 'type')),
+      initialValue: TextEditingValue(text: c.json['type_name'] as String),
+      optionsBuilder: (v) {
+        final all = (_rules['types'] as List).cast<String>();
+        final words = v.text.toLowerCase();
+        // Just opened on a type that is one of them: all are offered.
+        return all.contains(v.text) ? all : all.where((t) => t.toLowerCase().contains(words));
+      },
+      onSelected: (s) => _changed(() => c.json['type_name'] = s),
+      fieldViewBuilder: (context, text, focus, submit) => TextField(
+        controller: text,
+        focusNode: focus,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: const TextStyle(fontSize: 14),
+        decoration: const InputDecoration(labelText: 'Type', isDense: true, border: OutlineInputBorder()),
+        onChanged: (s) => _changed(() => c.json['type_name'] = s),
+      ),
+    ),
+  );
+
+  Widget _card(List<Widget> children, {VoidCallback? drop, String what = 'it'}) => Card(
+    key: ObjectKey(drop),
+    margin: const EdgeInsets.only(bottom: 8),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Wrap(spacing: 8, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: children),
+          ),
+          if (drop != null)
+            IconButton(
+              tooltip: 'Drop $what',
+              icon: const Icon(Icons.delete_outline, size: 20),
+              onPressed: () => _changed(drop),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  List<Widget> _columns(Draft d) => [
+    for (final c in d.columns)
+      KeyedSubtree(
+        key: ObjectKey(c),
+        child: _card(what: 'column', drop: () => d.drop(c), [
+          _text(c, 'Name', c.name, (s) => c.json['name'] = s, width: 180),
+          _type(c),
+          if ((c.json['generated'] as String? ?? '').isEmpty && c.json['identity'] != true)
+            _text(
+              c,
+              'Default',
+              c.json['default'] as String? ?? '',
+              (s) => c.json['default'] = s,
+              width: 170,
+              hint: "0, 'text', now()",
+            ),
+          _tick(
+            'Key',
+            d.key.contains(c),
+            d.before != null && _rules['alter_key'] != true
+                ? null
+                : (v) {
+                    if (v) {
+                      d.key.add(c);
+                      c.json['nullable'] = false;
+                    } else {
+                      d.key.remove(c);
+                    }
+                  },
+            why: d.before != null && _rules['alter_key'] != true
+                ? 'This database keeps a table’s key as it was made'
+                : null,
+          ),
+          _tick('May be NULL', c.json['nullable'] == true, d.key.contains(c) ? null : (v) => c.json['nullable'] = v),
+          if (_rules['identity'] == true && (c.json['generated'] as String? ?? '').isEmpty)
+            _tick('Numbers itself', c.json['identity'] == true, (v) {
+              c.json['identity'] = v;
+              if (v) c.json['default'] = '';
+            }),
+          if (c.isNew && c.json['identity'] != true || (c.json['generated'] as String? ?? '').isNotEmpty)
+            _text(
+              c,
+              'Computed as',
+              c.json['generated'] as String? ?? '',
+              (s) => c.json['generated'] = s,
+              width: 200,
+              hint: 'price * amount',
+              on: c.isNew,
+            ),
+          if (_rules['comments'] == true)
+            _text(c, 'Comment', c.json['comment'] as String? ?? '', (s) => c.json['comment'] = s, width: 260),
+        ]),
+      ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => _changed(
+          () => d.columns.add(
+            DraftColumn({'was': null, 'name': '', 'type_name': (_rules['types'] as List).first, 'nullable': true}),
+          ),
+        ),
+        icon: const Icon(Icons.add, size: 18),
+        label: const Text('Add column'),
+      ),
+    ),
+  ];
+
+  /// Columns picked in their order.
+  Widget _pick(Draft d, List<Object> chosen) => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      for (final e in chosen.whereType<String>()) Chip(label: Text(e, style: const TextStyle(fontSize: 13))),
+      for (final c in d.columns)
+        FilterChip(
+          label: Text(
+            chosen.contains(c) && chosen.length > 1 ? '${chosen.indexOf(c) + 1}. ${c.name}' : c.name,
+            style: const TextStyle(fontSize: 13),
+          ),
+          selected: chosen.contains(c),
+          onSelected: (v) => _changed(() => v ? chosen.add(c) : chosen.remove(c)),
+        ),
+    ],
+  );
+
+  List<Widget> _indexes(Draft d) => [
+    if (d.indexes.isEmpty) const Text('None besides the primary key.'),
+    for (final i in d.indexes)
+      KeyedSubtree(
+        key: ObjectKey(i),
+        child: _card(what: 'index', drop: () => d.indexes.remove(i), [
+          _text(i, 'Name', i.json['name'] as String, (s) => i.json['name'] = s, width: 220, hint: 'Made up if empty'),
+          if (i.json['special'] == true)
+            SelectableText(
+              '${i.json['definition']}'.isEmpty ? 'More than is shown here' : '${i.json['definition']}',
+              style: const TextStyle(fontSize: 13),
+            )
+          else ...[
+            _tick(
+              'Unique',
+              i.json['unique'] == true,
+              i.json['constraint'] == true ? null : (v) => i.json['unique'] = v,
+            ),
+            if ((_rules['methods'] as List).length > 1 && i.json['constraint'] != true)
+              _choice(
+                'Kind',
+                i.json['method'] as String,
+                {for (final m in _rules['methods'] as List) m as String: m},
+                (m) => i.json['method'] = m,
+                width: 120,
+              ),
+            _pick(d, i.columns),
+          ],
+        ]),
+      ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => _changed(
+          () => d.indexes.add(
+            DraftPart({
+              'was': null,
+              'name': '',
+              'unique': false,
+              'method': (_rules['methods'] as List).firstOrNull ?? '',
+              'constraint': false,
+              'special': false,
+            }, []),
+          ),
+        ),
+        icon: const Icon(Icons.add, size: 18),
+        label: const Text('Add index'),
+      ),
+    ),
+  ];
+
+  List<Widget> _relations(Draft d) {
+    final all = _all!;
+    return [
+      if (d.foreign.isEmpty) const Text('This table refers to no other.'),
+      for (final k in d.foreign)
+        KeyedSubtree(
+          key: ObjectKey(k),
+          child: _card(what: 'relation', drop: () => d.foreign.remove(k), [
+            _choice(
+              'Refers to',
+              k.json['self'] == true ? '' : k.json['to'] as String?,
+              {
+                '': 'This table itself',
+                for (final t in all)
+                  if (t['name'] != d.before?['name']) t['name'] as String: t['name'] as String,
+                // Of another schema.
+                if (k.json['to_schema'] != '') k.json['to'] as String: '${k.json['to_schema']}.${k.json['to']}',
+              },
+              (String to) {
+                k.json['self'] = to.isEmpty;
+                k.json['to'] = to;
+                k.json['to_schema'] = '';
+                // Its key, as is usual.
+                k.toColumns = to.isEmpty ? [...d.key] : [...all.firstWhere((t) => t['name'] == to)['key'] as List];
+                while (k.columns.length > k.toColumns.length && k.columns.length > 1) {
+                  k.columns.removeLast();
+                }
+              },
+              width: 240,
+            ),
+            _text(k, 'Name', k.json['name'] as String, (s) => k.json['name'] = s, width: 200, hint: 'Made up if empty'),
+            if (k.json['self'] == true || k.json['to'] != null)
+              for (var n = 0; n < k.toColumns.length; n++)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _choice<Object>('This column', n < k.columns.length ? k.columns[n] : null, {
+                        for (final c in d.columns) c: c.name,
+                      }, (c) => n < k.columns.length ? k.columns[n] = c : k.columns.add(c)),
+                    ),
+                    const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.arrow_forward, size: 16)),
+                    Expanded(
+                      child: _choice<Object>(
+                        'That one',
+                        k.toColumns[n],
+                        k.json['self'] == true
+                            ? {for (final c in d.columns) c: c.name}
+                            : {
+                                for (final c
+                                    in all.where((t) => t['name'] == k.json['to']).firstOrNull?['columns'] as List? ??
+                                        const [])
+                                  (c as Json)['name'] as String: c['name'] as String,
+                                k.toColumns[n] ?? '': '${k.toColumns[n] ?? ''}',
+                              },
+                        (c) => k.toColumns[n] = c,
+                      ),
+                    ),
+                  ],
+                ),
+            for (final (label, field, rule) in [
+              ('When that row is deleted', 'on_delete', 'on_delete'),
+              ('When its key changes', 'on_update', 'on_update'),
+            ])
+              if ((_rules[rule] as List).isNotEmpty)
+                _choice(
+                  label,
+                  k.json[field] as String,
+                  {
+                    for (final a in _rules[rule] as List)
+                      a as String: switch (a) {
+                        'no action' => 'Refuse (no action)',
+                        'restrict' => 'Refuse at once (restrict)',
+                        'cascade' => 'Follow it (cascade)',
+                        'set null' => 'Set NULL',
+                        _ => 'Set the default',
+                      },
+                  },
+                  (a) => k.json[field] = a,
+                  width: 220,
+                ),
+          ]),
+        ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => _changed(
+            () => d.foreign.add(
+              DraftPart(
+                {
+                  'was': null,
+                  'name': '',
+                  'to_schema': '',
+                  'to': null,
+                  'self': false,
+                  'on_delete': 'no action',
+                  'on_update': 'no action',
+                },
+                [],
+                toColumns: [],
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add relation'),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _checks(Draft d) => [
+    if (d.checks.isEmpty) const Text('Conditions every row has to meet, such as price > 0.'),
+    for (final c in d.checks)
+      KeyedSubtree(
+        key: ObjectKey(c),
+        child: _card(what: 'check', drop: () => d.checks.remove(c), [
+          _text(c, 'Name', c['name'] as String, (s) => c['name'] = s, width: 200, hint: 'Made up if empty'),
+          _text(c, 'Condition', c['expression'] as String, (s) => c['expression'] = s, width: 380),
+        ]),
+      ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => _changed(() => d.checks.add({'was': null, 'name': '', 'expression': ''})),
+        icon: const Icon(Icons.add, size: 18),
+        label: const Text('Add check'),
+      ),
+    ),
+  ];
+
+  Widget _script(ColorScheme c) => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      if (problem case final why?)
+        Text('Not yet: $why.', style: TextStyle(color: c.error))
+      else if (statements.isEmpty)
+        Text('Nothing is changed yet.', style: TextStyle(color: c.outline))
+      else ...[
+        for (final w in _warnings)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.warning_amber, size: 18, color: c.error),
+                const SizedBox(width: 8),
+                Expanded(child: Text(w)),
+              ],
+            ),
+          ),
+        if (statements.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              _rules['together'] == true
+                  ? 'All of these take effect together, or none does.'
+                  : 'This database makes each of these final at once: after a failure the ones before it stay.',
+              style: TextStyle(color: c.outline),
+            ),
+          ),
+        SqlView(widget.w.conn, _sql),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: _sql));
+              say(context, 'Copied.');
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy'),
+          ),
+        ),
+      ],
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final d = draft;
+    final wide = MediaQuery.sizeOf(context).width >= 1000;
+    final body = d == null
+        ? Center(
+            child: _trouble == null
+                ? const CircularProgressIndicator()
+                : Padding(padding: const EdgeInsets.all(24), child: Text(_trouble!)),
+          )
+        : DefaultTabController(
+            length: wide ? 4 : 5,
+            child: Column(
+              children: [
+                TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                    const Tab(text: 'Columns'),
+                    Tab(text: d.indexes.isEmpty ? 'Indexes' : 'Indexes (${d.indexes.length})'),
+                    Tab(text: d.foreign.isEmpty ? 'Relations' : 'Relations (${d.foreign.length})'),
+                    Tab(text: d.checks.isEmpty ? 'Checks' : 'Checks (${d.checks.length})'),
+                    if (!wide) Tab(text: statements.isEmpty ? 'SQL' : 'SQL (${statements.length})'),
+                  ],
+                ),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TabBarView(
+                          physics: const NeverScrollableScrollPhysics(),
+                          children: [
+                            ListView(
+                              padding: const EdgeInsets.all(16),
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 10,
+                                  children: [
+                                    _text(d, 'Table name', d.name, (s) => d.name = s, width: 260),
+                                    if (_rules['comments'] == true)
+                                      _text(d, 'Comment', d.comment, (s) => d.comment = s, width: 360),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                ..._columns(d),
+                              ],
+                            ),
+                            for (final part in [_indexes, _relations, _checks])
+                              ListView(padding: const EdgeInsets.all(16), children: part(d)),
+                            if (!wide) _script(c),
+                          ],
+                        ),
+                      ),
+                      if (wide) ...[const VerticalDivider(width: 1), Expanded(flex: 2, child: _script(c))],
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          problem ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: c.error, fontSize: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _busy || statements.isEmpty || problem != null ? null : _apply,
+                        child: Text(
+                          _busy
+                              ? 'Working…'
+                              : d.before == null
+                              ? 'Create table'
+                              : 'Change table',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (gone, _) => gone || _busy ? null : _leave(),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back), onPressed: _busy ? null : _leave),
+          title: Text(widget.table ?? 'New table'),
+        ),
+        body: body,
+      ),
+    );
+  }
+}

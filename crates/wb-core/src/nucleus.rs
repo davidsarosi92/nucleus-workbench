@@ -442,6 +442,7 @@ impl Session for Nucleus {
             live: true,
             branches: true,
             receives: true,
+            design: Some(crate::design::Kind::Nucleus.rules()),
             syntax: Default::default(),
             check: Some("ANALYZE QUERY".into()),
             explain: Some("EXPLAIN".into()),

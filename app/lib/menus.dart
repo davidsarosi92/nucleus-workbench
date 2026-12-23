@@ -13,6 +13,8 @@ import 'connections.dart';
 import 'export.dart';
 import 'main.dart';
 import 'migrate.dart';
+import 'design.dart';
+import 'diagram.dart';
 import 'model.dart';
 import 'settings.dart';
 import 'tour.dart';
@@ -60,6 +62,22 @@ class Menus extends StatelessWidget {
           item('Run and measure', () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
           item('Examine', () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
         ],
+      ],
+      'Schema': [
+        [
+          item(
+            'Diagram',
+            () => DiagramPage.show(context, app, w!),
+            on: w != null,
+            keys: _keys(LogicalKeyboardKey.keyD),
+          ),
+          item('New table…', () => DesignPage.show(context, app, w!), on: w?.design != null),
+        ],
+        [
+          for (final what in ['schema', 'database'])
+            item('New $what…', () => createPlace(context, app, w!, what), on: w?.design?['create_$what'] == true),
+        ],
+        [item('Read it again', () => w!.reconnect(), on: idle)],
       ],
       'View': [
         [
