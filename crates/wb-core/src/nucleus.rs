@@ -1,0 +1,390 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! nucleus: a server over its own protocol, or the engine in this process.
+
+use std::net::{IpAddr, Shutdown, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+use arrow_array::*;
+use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
+use nucleus_client::{Batch, Client, ColumnData, Config, Error, Tls, TxnStatus, Type, Value};
+
+use crate::driver::*;
+use crate::store::ColumnInfo;
+
+const CONNECT: Duration = Duration::from_secs(10);
+/// Rows a batch: a page of the result.
+const BATCH: u32 = 16_384;
+/// 2000-01-01 as days since 1970-01-01.
+const EPOCH_DAYS: i32 = 10_957;
+const EPOCH_US: i64 = EPOCH_DAYS as i64 * 86_400_000_000;
+
+pub struct Nucleus {
+    client: Client,
+    breaker: Option<Signal>,
+    /// The engine, when it runs here (closed after its session).
+    _local: Option<nucleus_embedded::Database>,
+}
+
+fn failure(e: Error) -> Failure {
+    match e {
+        Error::Server(s) => Failure {
+            code: s.code,
+            message: s.message,
+            hint: s.hint,
+            lost: false,
+        },
+        Error::Io(e) => Failure::lost(e.to_string()),
+        Error::Protocol(m) => Failure::lost(m),
+        Error::Value(m) => Failure::new(m),
+    }
+}
+
+fn loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
+impl Nucleus {
+    pub fn connect(
+        host: &str,
+        port: u16,
+        user: &str,
+        password: Option<String>,
+        database: &str,
+        tls: Option<bool>,
+    ) -> Result<Self, Failure> {
+        let mut last = Failure::lost(format!("{host}: no address"));
+        let addresses = (host, port)
+            .to_socket_addrs()
+            .map_err(|e| Failure::lost(format!("{host}: {e}")))?;
+        for a in addresses {
+            let tcp = match TcpStream::connect_timeout(&a, CONNECT) {
+                Ok(t) => t,
+                Err(e) => {
+                    last = Failure::lost(format!("{a}: {e}"));
+                    continue;
+                }
+            };
+            tcp.set_nodelay(true)?;
+            // A peer gone without a word is noticed though nothing is sent.
+            socket2::SockRef::from(&tcp).set_tcp_keepalive(
+                &socket2::TcpKeepalive::new()
+                    .with_time(Duration::from_secs(20))
+                    .with_interval(Duration::from_secs(10)),
+            )?;
+            let handle = tcp.try_clone()?;
+            // The login must end; a statement may take as long as it takes.
+            tcp.set_read_timeout(Some(CONNECT))?;
+            let stream: Box<dyn nucleus_client::Stream> = if tls.unwrap_or(!loopback(host)) {
+                nucleus_tls_client::ClientTls::new()
+                    .connect(tcp, host)
+                    .map_err(|e| Failure::lost(format!("TLS with {host}: {e}")))?
+                    .stream
+            } else {
+                Box::new(tcp)
+            };
+            let config = Config {
+                host: host.into(),
+                port,
+                user: user.into(),
+                password,
+                database: database.into(),
+                client_name: "nucleus workbench".into(),
+                ..Config::default()
+            };
+            let client = Client::over(stream, config).map_err(failure)?;
+            handle.set_read_timeout(None)?;
+            return Ok(Self {
+                client,
+                breaker: Some(Arc::new(move || _ = handle.shutdown(Shutdown::Both))),
+                _local: None,
+            });
+        }
+        Err(last)
+    }
+
+    pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
+        let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
+        let pipe = db.connect().map_err(Failure::new)?;
+        let config = Config {
+            client_name: "nucleus workbench".into(),
+            ..Config::default()
+        };
+        let client = Client::over(Box::new(pipe), config).map_err(failure)?;
+        Ok(Self {
+            client,
+            breaker: None,
+            _local: Some(db),
+        })
+    }
+
+    pub fn client(&mut self) -> &mut Client {
+        &mut self.client
+    }
+}
+
+impl Session for Nucleus {
+    fn run(&mut self, sql: &str, sink: &mut dyn Sink) -> Result<Done, Failure> {
+        let mut batches = self.client.batches(sql, &[], BATCH).map_err(failure)?;
+        let types: Vec<Type> = batches.columns().iter().map(|c| c.ty.clone()).collect();
+        let schema = Arc::new(Schema::new(
+            batches
+                .columns()
+                .iter()
+                .map(|c| Field::new(&c.name, arrow_type(&c.ty), true))
+                .collect::<Vec<_>>(),
+        ));
+        if !types.is_empty() {
+            let info = batches.columns().iter().map(|c| ColumnInfo {
+                name: c.name.clone(),
+                type_name: type_name(&c.ty),
+                numeric: matches!(
+                    c.ty,
+                    Type::SmallInt
+                        | Type::Integer
+                        | Type::Int
+                        | Type::Real
+                        | Type::Float
+                        | Type::Numeric
+                ),
+            });
+            sink.columns(schema.clone(), info.collect())?;
+        }
+        let mut rows = 0;
+        while let Some(b) = batches.next() {
+            let b = b.map_err(failure)?;
+            rows += b.rows() as u64;
+            if sink.batch(arrow_batch(&schema, &types, &b)?)? == Flow::Stop {
+                let (command, _) = batches.close().map_err(failure)?;
+                return Ok(Done {
+                    command,
+                    count: rows,
+                });
+            }
+        }
+        let (command, count) = batches.command().unwrap_or(("", rows));
+        Ok(Done {
+            command: command.into(),
+            count,
+        })
+    }
+
+    fn catalog(&mut self) -> Result<Catalog, Failure> {
+        let mut c = Catalog::default();
+        let rows = self
+            .client
+            .rows(
+                "SELECT table_name, name, type, nullable, in_primary_key \
+                 FROM nc_catalog.columns ORDER BY table_name, position",
+                &[],
+            )
+            .map_err(failure)?;
+        for r in rows {
+            let name = r[0].to_string();
+            if c.tables.last().is_none_or(|t| t.name != name) {
+                c.tables.push(Table {
+                    name,
+                    ..Table::default()
+                });
+            }
+            c.tables
+                .last_mut()
+                .expect("just made")
+                .columns
+                .push(TableColumn {
+                    name: r[1].to_string(),
+                    type_name: r[2].to_string(),
+                    nullable: r[3] == Value::Bool(true),
+                    primary_key: r[4] == Value::Bool(true),
+                });
+        }
+        let texts = |v: &Value| match v {
+            Value::Array(a) => a.iter().map(ToString::to_string).collect(),
+            v => v
+                .to_string()
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .collect(),
+        };
+        for r in self
+            .client
+            .rows(
+                "SELECT table_name, columns, referenced_table, referenced_columns \
+                 FROM nc_catalog.foreign_keys",
+                &[],
+            )
+            .map_err(failure)?
+        {
+            c.foreign_keys.push(ForeignKey {
+                table: r[0].to_string(),
+                columns: texts(&r[1]),
+                references: r[2].to_string(),
+                referenced_columns: texts(&r[3]),
+            });
+        }
+        Ok(c)
+    }
+
+    fn txn(&self) -> Txn {
+        match self.client.status() {
+            TxnStatus::Idle => Txn::Idle,
+            TxnStatus::InBlock => Txn::Open,
+            TxnStatus::Failed => Txn::Failed,
+        }
+    }
+
+    fn caps(&self) -> Caps {
+        // `cancel` waits for the protocol's message (after 0.4.7).
+        Caps {
+            cancel: false,
+            as_of: true,
+            live: true,
+        }
+    }
+
+    fn server(&self) -> String {
+        self.client.server_version().into()
+    }
+
+    fn breaker(&self) -> Option<Signal> {
+        self.breaker.clone()
+    }
+}
+
+fn type_name(t: &Type) -> String {
+    match t {
+        Type::Unknown => "unknown".into(),
+        Type::Bool => "boolean".into(),
+        Type::Int => "bigint".into(),
+        Type::Float => "double precision".into(),
+        Type::Array(e) => format!("{}[]", type_name(e)),
+        Type::Enum(n) | Type::Other(n) => n.clone(),
+        other => format!("{other:?}").to_lowercase(),
+    }
+}
+
+fn arrow_type(t: &Type) -> DataType {
+    match t {
+        Type::Bool => DataType::Boolean,
+        Type::SmallInt => DataType::Int16,
+        Type::Integer => DataType::Int32,
+        Type::Int => DataType::Int64,
+        Type::Real => DataType::Float32,
+        Type::Float => DataType::Float64,
+        Type::Date => DataType::Date32,
+        Type::Time => DataType::Time64(TimeUnit::Microsecond),
+        Type::Timestamp => DataType::Timestamp(TimeUnit::Microsecond, None),
+        Type::TimestampTz => DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+        Type::Bytea => DataType::Binary,
+        Type::Uuid => DataType::FixedSizeBinary(16),
+        // numeric's scale is each value's own, which no Arrow decimal holds.
+        _ => DataType::Utf8,
+    }
+}
+
+fn arrow_batch(schema: &Arc<Schema>, types: &[Type], b: &Batch) -> Result<RecordBatch, Failure> {
+    let bad = |e: arrow_schema::ArrowError| Failure::lost(format!("a malformed batch: {e}"));
+    let rows = b.rows();
+    let mut arrays: Vec<ArrayRef> = Vec::with_capacity(types.len());
+    for (i, t) in types.iter().enumerate() {
+        let c = b.column(i);
+        let nulls = c
+            .valid
+            .as_ref()
+            .map(|v| NullBuffer::new(BooleanBuffer::new(Buffer::from_slice_ref(v), 0, rows)));
+        let a: ArrayRef = match (&c.data, t) {
+            (ColumnData::Bool(v), _) => {
+                Arc::new(BooleanArray::new(BooleanBuffer::from(v.as_slice()), nulls))
+            }
+            (ColumnData::I16(v), _) => {
+                Arc::new(Int16Array::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::I32(v), Type::Date) => {
+                let days: ScalarBuffer<i32> = v
+                    .iter()
+                    .map(|&d| {
+                        if d == i32::MIN {
+                            d
+                        } else {
+                            d.saturating_add(EPOCH_DAYS)
+                        }
+                    })
+                    .collect();
+                Arc::new(Date32Array::try_new(days, nulls).map_err(bad)?)
+            }
+            (ColumnData::I32(v), _) => {
+                Arc::new(Int32Array::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::I64(v), Type::Timestamp | Type::TimestampTz) => {
+                let us: ScalarBuffer<i64> = v
+                    .iter()
+                    .map(|&u| {
+                        if u == i64::MIN {
+                            u
+                        } else {
+                            u.saturating_add(EPOCH_US)
+                        }
+                    })
+                    .collect();
+                let a = TimestampMicrosecondArray::try_new(us, nulls).map_err(bad)?;
+                Arc::new(if *t == Type::TimestampTz {
+                    a.with_timezone("UTC")
+                } else {
+                    a
+                })
+            }
+            (ColumnData::I64(v), Type::Time) => {
+                Arc::new(Time64MicrosecondArray::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::I64(v), _) => {
+                Arc::new(Int64Array::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::F32(v), _) => {
+                Arc::new(Float32Array::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::F64(v), _) => {
+                Arc::new(Float64Array::try_new(v.clone().into(), nulls).map_err(bad)?)
+            }
+            (ColumnData::Fixed16(v), Type::Uuid) => Arc::new(
+                FixedSizeBinaryArray::try_new(16, Buffer::from_slice_ref(v.as_flattened()), nulls)
+                    .map_err(bad)?,
+            ),
+            (
+                ColumnData::Var { offsets, data },
+                Type::Text | Type::Char | Type::Enum(_) | Type::Unknown | Type::Json | Type::Bytea,
+            ) => {
+                if data.len() > i32::MAX as usize {
+                    return Err(Failure::lost("a batch over 2 GiB"));
+                }
+                let offsets: ScalarBuffer<i32> = offsets.iter().map(|&o| o as i32).collect();
+                let offsets = OffsetBuffer::new(offsets);
+                let data = Buffer::from_slice_ref(data);
+                if *t == Type::Bytea {
+                    Arc::new(BinaryArray::try_new(offsets, data, nulls).map_err(bad)?)
+                } else {
+                    Arc::new(StringArray::try_new(offsets, data, nulls).map_err(bad)?)
+                }
+            }
+            _ => {
+                let mut s = builder::StringBuilder::with_capacity(rows, rows * 12);
+                for r in 0..rows {
+                    match b.value(r, i).map_err(failure)? {
+                        Value::Null => s.append_null(),
+                        v => {
+                            use std::fmt::Write;
+                            let _ = write!(s, "{v}");
+                            s.append_value("");
+                        }
+                    }
+                }
+                Arc::new(s.finish())
+            }
+        };
+        arrays.push(a);
+    }
+    let options = RecordBatchOptions::new().with_row_count(Some(rows));
+    RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(bad)
+}

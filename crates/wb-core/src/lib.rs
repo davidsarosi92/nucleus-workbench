@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The workbench's core. The UI holds no logic of its own: it asks here,
+//! and nothing it asks makes it wait.
+
+pub mod driver;
+pub mod format;
+pub mod nucleus;
+pub mod session;
+pub mod sql;
+pub mod store;
+
+use driver::{Failure, Session, Target};
+
+/// The embedded engine's settings: small, it runs beside the UI.
+const LOCAL: &str = "cache=32MB";
+
+/// Opens a session of `target`.
+pub fn connect(target: &Target) -> Result<Box<dyn Session>, Failure> {
+    Ok(match target {
+        Target::Nucleus {
+            host,
+            port,
+            user,
+            password,
+            database,
+            tls,
+        } => Box::new(nucleus::Nucleus::connect(
+            host,
+            *port,
+            user,
+            password.clone(),
+            database,
+            *tls,
+        )?),
+        Target::Local { path } => Box::new(nucleus::Nucleus::local(path, LOCAL)?),
+    })
+}

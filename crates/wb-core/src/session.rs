@@ -1,0 +1,617 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Connections, each on a thread of its own, and the statements they run.
+//!
+//! Nothing here makes a caller wait: work is queued and its state read.
+//! Every state says when the other side last gave a sign of life, so the
+//! status bar can name what is stuck, where and since when; and a stuck
+//! connection can always be left behind ([`Conn::abandon`]).
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
+
+use arrow_array::RecordBatch;
+use arrow_schema::SchemaRef;
+use serde::Serialize;
+
+use crate::driver::*;
+use crate::store::{ColumnInfo, ResultSet, Usage, lock};
+
+/// Without a sign of life for this long a piece of work counts as stalled.
+pub const STALLED_MS: u64 = 5_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// Behind another statement of its connection.
+    Queued,
+    /// Sent; no row yet.
+    Waiting,
+    /// Rows are coming.
+    Receiving,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl Phase {
+    pub fn over(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
+}
+
+struct RunState {
+    phase: Phase,
+    command: String,
+    count: u64,
+    error: Option<Failure>,
+    started: Option<Instant>,
+    first_row_ms: Option<u64>,
+    elapsed_ms: Option<u64>,
+    truncated: bool,
+}
+
+/// One statement and its result.
+pub struct Run {
+    pub sql: String,
+    /// Rows to keep (0: all).
+    limit: u64,
+    result: OnceLock<Arc<ResultSet>>,
+    state: Mutex<RunState>,
+    cancel: AtomicBool,
+    born: Instant,
+    /// The last sign of life, in milliseconds since `born`.
+    beat: AtomicU64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RunStatus {
+    pub phase: Phase,
+    pub command: String,
+    pub count: u64,
+    pub error: Option<Failure>,
+    pub first_row_ms: Option<u64>,
+    pub elapsed_ms: u64,
+    /// Since the last sign of life.
+    pub silent_ms: u64,
+    pub stalled: bool,
+    pub cancelling: bool,
+    /// Stopped at the row limit.
+    pub truncated: bool,
+    pub usage: Option<Usage>,
+}
+
+impl Run {
+    fn new(sql: String, limit: u64) -> Self {
+        Self {
+            sql,
+            limit,
+            result: OnceLock::new(),
+            state: Mutex::new(RunState {
+                phase: Phase::Queued,
+                command: String::new(),
+                count: 0,
+                error: None,
+                started: None,
+                first_row_ms: None,
+                elapsed_ms: None,
+                truncated: false,
+            }),
+            cancel: AtomicBool::new(false),
+            born: Instant::now(),
+            beat: AtomicU64::new(0),
+        }
+    }
+
+    fn sign(&self) {
+        self.beat
+            .store(self.born.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+
+    pub fn result(&self) -> Option<&Arc<ResultSet>> {
+        self.result.get()
+    }
+
+    pub fn status(&self) -> RunStatus {
+        let s = lock(&self.state);
+        let silent = (self.born.elapsed().as_millis() as u64)
+            .saturating_sub(self.beat.load(Ordering::Relaxed));
+        let working = matches!(s.phase, Phase::Waiting | Phase::Receiving);
+        RunStatus {
+            phase: s.phase,
+            command: s.command.clone(),
+            count: s.count,
+            error: s.error.clone(),
+            first_row_ms: s.first_row_ms,
+            elapsed_ms: s
+                .elapsed_ms
+                .unwrap_or_else(|| s.started.map_or(0, |t| t.elapsed().as_millis() as u64)),
+            silent_ms: if working { silent } else { 0 },
+            stalled: working && silent > STALLED_MS,
+            cancelling: self.cancel.load(Ordering::Relaxed) && !s.phase.over(),
+            truncated: s.truncated,
+            usage: self.result.get().map(|r| r.usage()),
+        }
+    }
+
+    /// Ends the run, unless it has ended already.
+    fn finish(&self, phase: Phase, done: Done, error: Option<Failure>) {
+        let mut s = lock(&self.state);
+        if s.phase.over() {
+            return;
+        }
+        s.phase = phase;
+        s.command = done.command;
+        s.count = done.count;
+        s.error = error;
+        s.elapsed_ms = Some(s.started.map_or(0, |t| t.elapsed().as_millis() as u64));
+    }
+}
+
+/// Puts a statement's rows into its run.
+struct Keeper<'a> {
+    run: &'a Run,
+    budget: usize,
+    spill: PathBuf,
+}
+
+impl Sink for Keeper<'_> {
+    fn columns(&mut self, schema: SchemaRef, columns: Vec<ColumnInfo>) -> Result<(), Failure> {
+        self.run.sign();
+        let set = ResultSet::new(schema, columns, self.budget, self.spill.clone());
+        self.run
+            .result
+            .set(set)
+            .map_err(|_| Failure::new("a statement gave two results"))
+    }
+
+    fn batch(&mut self, mut batch: RecordBatch) -> Result<Flow, Failure> {
+        self.run.sign();
+        let set = self
+            .run
+            .result
+            .get()
+            .ok_or_else(|| Failure::new("rows before columns"))?;
+        let had = set.usage().rows;
+        let mut full = false;
+        if self.run.limit > 0 && had + batch.num_rows() as u64 >= self.run.limit {
+            full = true;
+            let keep = (self.run.limit - had) as usize;
+            let mut s = lock(&self.run.state);
+            // Exactly the limit may be the whole result: said as "at least".
+            s.truncated = true;
+            batch = batch.slice(0, keep);
+        }
+        set.push(batch)
+            .map_err(|e| Failure::new(format!("keeping the result: {e}")))?;
+        let mut s = lock(&self.run.state);
+        if s.phase.over() {
+            return Ok(Flow::Stop); // abandoned
+        }
+        if s.phase == Phase::Waiting {
+            s.phase = Phase::Receiving;
+            s.first_row_ms = s.started.map(|t| t.elapsed().as_millis() as u64);
+        }
+        drop(s);
+        self.run.sign();
+        Ok(if full || self.run.cancel.load(Ordering::Relaxed) {
+            Flow::Stop
+        } else {
+            Flow::More
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    Connecting,
+    Ready,
+    Busy,
+    /// Gone; the next statement connects anew.
+    Lost,
+    Closed,
+}
+
+struct ConnState {
+    link: Link,
+    since: Instant,
+    /// What it does now, for the status bar.
+    doing: &'static str,
+    error: Option<Failure>,
+    txn: Txn,
+    server: String,
+    caps: Caps,
+    catalog: Arc<Catalog>,
+    catalog_version: u64,
+    running: Option<Arc<Run>>,
+    canceller: Option<Signal>,
+    breaker: Option<Signal>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConnStatus {
+    pub link: Link,
+    pub doing: &'static str,
+    /// In this state for.
+    pub for_ms: u64,
+    pub stalled: bool,
+    pub error: Option<Failure>,
+    pub txn: Txn,
+    pub server: String,
+    pub caps: Caps,
+    /// Grows when the catalog was read anew.
+    pub catalog_version: u64,
+}
+
+enum Order {
+    Run(Arc<Run>),
+    Catalog,
+}
+
+/// Where results may put what memory does not hold, and how much it may.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub spill: PathBuf,
+    pub memory: usize,
+}
+
+pub struct Conn {
+    orders: Sender<Order>,
+    state: Arc<Mutex<ConnState>>,
+}
+
+/// Opens a session: called on the connection's own thread.
+pub type Opener = Box<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send>;
+
+impl Conn {
+    pub fn open(opener: Opener, limits: Limits) -> Self {
+        let (orders, inbox) = channel();
+        let state = Arc::new(Mutex::new(ConnState {
+            link: Link::Connecting,
+            since: Instant::now(),
+            doing: "connecting",
+            error: None,
+            txn: Txn::Idle,
+            server: String::new(),
+            caps: Caps::default(),
+            catalog: Arc::default(),
+            catalog_version: 0,
+            running: None,
+            canceller: None,
+            breaker: None,
+        }));
+        let worker = Worker {
+            opener,
+            limits,
+            state: Arc::clone(&state),
+            session: None,
+        };
+        std::thread::Builder::new()
+            .name("wb-conn".into())
+            .spawn(move || worker.serve(inbox))
+            .expect("a thread starts");
+        Self { orders, state }
+    }
+
+    pub fn run(&self, sql: &str, limit: u64) -> Arc<Run> {
+        let run = Arc::new(Run::new(sql.into(), limit));
+        let closed = lock(&self.state).link == Link::Closed;
+        if closed || self.orders.send(Order::Run(Arc::clone(&run))).is_err() {
+            run.finish(
+                Phase::Failed,
+                Done::default(),
+                Some(Failure::lost("the connection is closed")),
+            );
+        }
+        run
+    }
+
+    pub fn refresh(&self) {
+        let _ = self.orders.send(Order::Catalog);
+    }
+
+    pub fn catalog(&self) -> Arc<Catalog> {
+        Arc::clone(&lock(&self.state).catalog)
+    }
+
+    /// Asks `run` to stop. What a server cannot be told stops at its next
+    /// batch.
+    pub fn cancel(&self, run: &Arc<Run>) {
+        run.cancel.store(true, Ordering::Relaxed);
+        let mut queued = false;
+        let signal = {
+            let s = lock(&self.state);
+            if s.running.as_ref().is_some_and(|r| Arc::ptr_eq(r, run)) {
+                s.canceller.clone()
+            } else {
+                queued = true;
+                None
+            }
+        };
+        if let Some(signal) = signal {
+            // It may talk to the server: not on the caller's thread.
+            std::thread::spawn(move || signal());
+        } else if queued {
+            run.finish(Phase::Cancelled, Done::default(), None);
+        }
+    }
+
+    /// Leaves the connection as it is, whatever it waits for: the way out
+    /// when even cancelling does not help. An open transaction is the
+    /// server's to roll back.
+    pub fn abandon(&self) {
+        let (run, breaker) = {
+            let mut s = lock(&self.state);
+            s.link = Link::Closed;
+            s.since = Instant::now();
+            s.doing = "";
+            (s.running.take(), s.breaker.take())
+        };
+        if let Some(run) = run {
+            run.cancel.store(true, Ordering::Relaxed);
+            let e = Failure::lost(format!("disconnected while it ran{}", doubt(&run.sql)));
+            run.finish(Phase::Failed, Done::default(), Some(e));
+        }
+        if let Some(b) = breaker {
+            std::thread::spawn(move || b());
+        }
+    }
+
+    pub fn status(&self) -> ConnStatus {
+        let s = lock(&self.state);
+        let for_ms = s.since.elapsed().as_millis() as u64;
+        let stalled = match s.link {
+            Link::Connecting => for_ms > STALLED_MS,
+            Link::Busy => match &s.running {
+                Some(r) => r.status().stalled,
+                None => for_ms > STALLED_MS,
+            },
+            _ => false,
+        };
+        ConnStatus {
+            link: s.link,
+            doing: s.doing,
+            for_ms,
+            stalled,
+            error: s.error.clone(),
+            txn: s.txn,
+            server: s.server.clone(),
+            caps: s.caps.clone(),
+            catalog_version: s.catalog_version,
+        }
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        self.abandon();
+    }
+}
+
+/// What a statement cut off may have left behind: it is never sent again on
+/// its own.
+fn doubt(sql: &str) -> &'static str {
+    match crate::sql::first_word(sql).as_str() {
+        "COMMIT" | "END" => "; whether the transaction was committed is not known",
+        "SELECT" | "SHOW" | "EXPLAIN" | "VALUES" | "TABLE" | "BEGIN" | "START" | "ROLLBACK"
+        | "SET" => "",
+        _ => "; whether its changes were made is not known",
+    }
+}
+
+struct Worker {
+    opener: Opener,
+    limits: Limits,
+    state: Arc<Mutex<ConnState>>,
+    session: Option<Box<dyn Session>>,
+}
+
+/// Runs a driver's code: a bug in it is an error, not the app's end.
+fn guarded<T>(f: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| {
+        let why = p
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| p.downcast_ref::<&str>().copied())
+            .unwrap_or("no reason given");
+        Err(Failure::lost(format!("the driver failed: {why}")))
+    })
+}
+
+impl Worker {
+    fn serve(mut self, inbox: Receiver<Order>) {
+        if self.connect().is_ok() {
+            self.read_catalog();
+        }
+        for order in inbox {
+            if lock(&self.state).link == Link::Closed {
+                if let Order::Run(r) = order {
+                    let e = Failure::lost("the connection is closed");
+                    r.finish(Phase::Failed, Done::default(), Some(e));
+                }
+                continue;
+            }
+            match order {
+                Order::Catalog if self.session.is_some() => self.read_catalog(),
+                Order::Catalog => {}
+                Order::Run(r) => self.execute(&r),
+            }
+        }
+    }
+
+    /// Changes the state, unless the connection was abandoned meanwhile.
+    fn set(&self, f: impl FnOnce(&mut ConnState)) {
+        let mut s = lock(&self.state);
+        if s.link != Link::Closed {
+            f(&mut s);
+            s.since = Instant::now();
+        }
+    }
+
+    fn connect(&mut self) -> Result<(), Failure> {
+        self.set(|s| {
+            s.link = Link::Connecting;
+            s.doing = "connecting";
+            s.error = None;
+        });
+        match guarded(|| (self.opener)()) {
+            Ok(session) => {
+                self.set(|s| {
+                    s.link = Link::Ready;
+                    s.doing = "";
+                    s.server = session.server();
+                    s.caps = session.caps();
+                    s.txn = session.txn();
+                    s.canceller = session.canceller();
+                    s.breaker = session.breaker();
+                });
+                self.session = Some(session);
+                Ok(())
+            }
+            Err(e) => {
+                self.lose(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    fn lose(&mut self, e: Failure) {
+        self.session = None;
+        self.set(|s| {
+            s.link = Link::Lost;
+            s.doing = "";
+            s.error = Some(e);
+            s.txn = Txn::Idle;
+            s.canceller = None;
+            s.breaker = None;
+        });
+    }
+
+    fn read_catalog(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        {
+            let mut s = lock(&self.state);
+            if s.link == Link::Closed || s.txn == Txn::Failed {
+                return;
+            }
+            s.link = Link::Busy;
+            s.doing = "reading the schema";
+            s.since = Instant::now();
+        }
+        match guarded(|| session.catalog()) {
+            Ok(c) => self.set(|s| {
+                s.link = Link::Ready;
+                s.doing = "";
+                s.catalog = Arc::new(c);
+                s.catalog_version += 1;
+            }),
+            Err(e) if e.lost => self.lose(e),
+            Err(e) => self.set(|s| {
+                s.link = Link::Ready;
+                s.doing = "";
+                s.error = Some(e);
+            }),
+        }
+    }
+
+    fn execute(&mut self, run: &Arc<Run>) {
+        if lock(&run.state).phase.over() {
+            return; // cancelled while queued
+        }
+        if self.session.is_none()
+            && let Err(e) = self.connect()
+        {
+            run.finish(Phase::Failed, Done::default(), Some(e));
+            return;
+        }
+        let session = self.session.as_mut().expect("connected");
+        {
+            let mut s = lock(&self.state);
+            if s.link == Link::Closed {
+                let e = Failure::lost("the connection is closed");
+                run.finish(Phase::Failed, Done::default(), Some(e));
+                return;
+            }
+            s.link = Link::Busy;
+            s.doing = "running a statement";
+            s.since = Instant::now();
+            s.running = Some(Arc::clone(run));
+        }
+        {
+            let mut s = lock(&run.state);
+            if s.phase == Phase::Queued {
+                s.phase = Phase::Waiting;
+            }
+            s.started = Some(Instant::now());
+        }
+        run.sign();
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            "{}-{}.pages",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut keeper = Keeper {
+            run,
+            budget: self.limits.memory,
+            spill: self.limits.spill.join(name),
+        };
+        let end = guarded(|| session.run(&run.sql, &mut keeper));
+        let txn = session.txn();
+        let stopped = run.cancel.load(Ordering::Relaxed);
+        // The connection first: who sees the run over may use it again.
+        let mut lost = None;
+        match &end {
+            Err(e) if e.lost => lost = Some(e.clone()),
+            _ => self.set(|s| {
+                s.link = Link::Ready;
+                s.doing = "";
+                s.txn = txn;
+            }),
+        }
+        lock(&self.state).running = None;
+        if let Some(e) = lost {
+            self.lose(e);
+        }
+        match end {
+            Ok(mut done) => {
+                // What was kept: a batch cut at the limit counts as cut.
+                if let Some(set) = run.result() {
+                    done.count = set.usage().rows;
+                }
+                run.finish(
+                    if stopped {
+                        Phase::Cancelled
+                    } else {
+                        Phase::Done
+                    },
+                    done,
+                    None,
+                );
+            }
+            Err(e) if stopped && !e.lost => run.finish(Phase::Cancelled, Done::default(), None),
+            Err(mut e) => {
+                if e.lost {
+                    e.message.push_str(doubt(&run.sql));
+                }
+                run.finish(Phase::Failed, Done::default(), Some(e));
+            }
+        }
+        if txn == Txn::Idle
+            && matches!(
+                crate::sql::first_word(&run.sql).as_str(),
+                "CREATE" | "ALTER" | "DROP" | "COMMIT"
+            )
+        {
+            self.read_catalog();
+        }
+    }
+}
