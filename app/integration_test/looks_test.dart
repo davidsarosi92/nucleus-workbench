@@ -184,6 +184,7 @@ void main() {
         }
         showConnectionForm(t.element(find.byType(WorkspaceView)), app);
         await t.pump(const Duration(milliseconds: 500));
+        await shot('form-nucleus');
         await t.tap(find.text('Other database'));
         await t.pump(const Duration(milliseconds: 500));
         await shot('form');

@@ -4,6 +4,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -190,6 +191,44 @@ void main() {
       t.app.close(w);
     }
     await t.pump();
+  });
+
+  testWidgets('the connection form, whole in a small window', (t) async {
+    addTearDown(t.view.reset);
+    t.view.devicePixelRatio = 1;
+    for (final (size, whole) in [
+      (const Size(800, 600), true),
+      (const Size(1240, 820), true),
+      (const Size(390, 780), true),
+      (const Size(480, 420), false),
+    ]) {
+      t.view.physicalSize = size;
+      await start(t);
+      showConnectionForm(t.element(find.byType(Home)), t.app);
+      await t.pump(const Duration(milliseconds: 400));
+      final all = Offset.zero & size;
+      for (final other in [false, true]) {
+        await t.tap(
+          find.descendant(
+            of: find.byType(SegmentedButton<bool>),
+            matching: find.text(other ? 'Other database' : 'nucleus'),
+          ),
+        );
+        await t.pump(const Duration(milliseconds: 400));
+        final dialog = t.getRect(find.byType(ConnectionForm));
+        expect(all.expandToInclude(dialog), all, reason: '$size');
+        expect((dialog.center - all.center).distance, lessThan(1), reason: 'in the middle of $size');
+        for (final b in ['Cancel', 'Connect once', 'Save and connect']) {
+          expect(dialog.expandToInclude(t.getRect(find.text(b))), dialog, reason: '$b in $size');
+        }
+        final scroll = t.state<ScrollableState>(
+          find.descendant(of: find.byType(ConnectionForm), matching: find.byType(Scrollable)).first,
+        );
+        if (whole) expect(scroll.position.maxScrollExtent, 0, reason: 'all is seen in $size, other: $other');
+      }
+      Navigator.pop(t.element(find.byType(ConnectionForm)));
+      await t.pump(const Duration(milliseconds: 400));
+    }
   });
 
   testWidgets('light and dark, remembered', (t) async {

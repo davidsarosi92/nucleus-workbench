@@ -112,10 +112,12 @@ jobs:
         run: |
           xvfb-run -a flutter test integration_test/app_test.dart -d linux
           xvfb-run -a flutter test integration_test/features_test.dart -d linux
+          xvfb-run -a flutter test integration_test/fits_test.dart -d linux
           xvfb-run -a flutter test integration_test/looks_test.dart -d linux
       - if: runner.os != 'Linux'
         shell: bash
         run: |
           flutter test integration_test/app_test.dart -d ${{ matrix.device }}
           flutter test integration_test/features_test.dart -d ${{ matrix.device }}
+          flutter test integration_test/fits_test.dart -d ${{ matrix.device }}
           flutter test integration_test/looks_test.dart -d ${{ matrix.device }}

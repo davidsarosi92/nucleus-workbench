@@ -144,6 +144,7 @@ class HomeState extends State<Home> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (active != null) ...[DbMark(active.target, size: 20), const SizedBox(width: 8)],
                             Flexible(
                               child: Text(
                                 active?.title ?? 'Connections',
@@ -741,8 +742,17 @@ class WorkspaceViewState extends State<WorkspaceView> {
                   children: [
                     part('Result', false),
                     part('Log', true),
-                    const Spacer(),
-                    if (!_log && w.hasResult) _ResultButtons(widget.app, w),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: !_log && w.hasResult
+                            ? SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: _ResultButtons(widget.app, w),
+                              )
+                            : null,
+                      ),
+                    ),
                   ],
                 ),
                 Expanded(

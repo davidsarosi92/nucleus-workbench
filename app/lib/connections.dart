@@ -140,7 +140,7 @@ Future<void> showConnectionForm(BuildContext context, AppState app, {SavedConnec
   builder: (_) => Dialog(
     insetPadding: const EdgeInsets.all(16),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 460),
+      constraints: const BoxConstraints(maxWidth: 520),
       child: ConnectionForm(app, edit: edit),
     ),
   ),
@@ -344,8 +344,9 @@ class _ConnectionFormState extends State<ConnectionForm> {
     );
     final files = _ca != null || _certificate != null || _key != null;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 4),
       child: ExpansionTile(
+        dense: true,
         tilePadding: EdgeInsets.zero,
         shape: const Border(),
         initiallyExpanded: files || _tls != null,
@@ -376,13 +377,18 @@ class _ConnectionFormState extends State<ConnectionForm> {
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
     Widget field(TextEditingController e, String label, {bool secret = false, String? hint}) => Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
         controller: e,
         obscureText: secret,
         autocorrect: false,
         enableSuggestions: false,
-        decoration: InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder()),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
       ),
     );
     final chosen = _drivers.where((d) => d['id'] == _driver).firstOrNull;
@@ -399,18 +405,33 @@ class _ConnectionFormState extends State<ConnectionForm> {
             SegmentedButton<bool>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: false, label: Text('nucleus')),
-                ButtonSegment(value: true, label: Text('Other database')),
+                ButtonSegment(value: false, icon: DbMark({'driver': 'nucleus'}), label: Text('nucleus')),
+                ButtonSegment(value: true, icon: Icon(Icons.storage_outlined, size: 16), label: Text('Other database')),
               ],
               selected: {_jdbc},
               onSelectionChanged: (s) => setState(() {
                 _jdbc = s.first;
+                // Nucleus's own user means nothing elsewhere.
+                if (_jdbc && _user.text == 'nucleus') _user.clear();
+                if (!_jdbc && _user.text.isEmpty) _user.text = 'nucleus';
                 _error = null;
               }),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
           ],
-          field(_name, 'Name'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: field(_name, 'Name')),
+              IconButton(
+                tooltip: _favourite ? 'Take out of favourites' : 'Add to favourites',
+                isSelected: _favourite,
+                icon: const Icon(Icons.star_border),
+                selectedIcon: Icon(Icons.star, color: Colors.amber.shade700),
+                onPressed: () => setState(() => _favourite = !_favourite),
+              ),
+            ],
+          ),
           if (_jdbc) ...[
             Row(
               children: [
@@ -424,7 +445,11 @@ class _ConnectionFormState extends State<ConnectionForm> {
                           key: ValueKey(_driver),
                           initialValue: _driver,
                           isExpanded: true,
-                          decoration: const InputDecoration(labelText: 'Driver', border: OutlineInputBorder()),
+                          decoration: const InputDecoration(
+                            labelText: 'Driver',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
                           items: [
                             for (final d in _drivers)
                               DropdownMenuItem(
@@ -439,29 +464,35 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 OutlinedButton(onPressed: _busy ? null : _addDriver, child: const Text('Add driver…')),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             field(_url, 'Address', hint: example?['example'] as String? ?? 'jdbc:…'),
           ] else ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(flex: 3, child: field(_host, 'Host')),
+                Expanded(flex: 5, child: field(_host, 'Host')),
                 const SizedBox(width: 8),
-                Expanded(child: field(_port, 'Port')),
+                Expanded(flex: 2, child: field(_port, 'Port')),
               ],
             ),
             field(_database, 'Database or branch'),
-            if (hasDrivers) _encryption(c),
           ],
-          field(_user, 'User'),
-          field(_password, 'Password', secret: true, hint: widget.edit == null ? null : 'Unchanged when empty'),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('Favourite'),
-            value: _favourite,
-            onChanged: (v) => setState(() => _favourite = v ?? false),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: field(_user, 'User')),
+              const SizedBox(width: 8),
+              Expanded(
+                child: field(
+                  _password,
+                  'Password',
+                  secret: true,
+                  hint: widget.edit == null ? null : 'Unchanged when empty',
+                ),
+              ),
+            ],
           ),
+          if (!_jdbc && hasDrivers) _encryption(c),
         ],
       ),
     );

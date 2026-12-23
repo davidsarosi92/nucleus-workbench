@@ -1,0 +1,183 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Every page and dialog in windows from small to large, with letters of
+/// the usual size and larger: nothing overflows, no button is out of sight.
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:workbench/connections.dart';
+import 'package:workbench/export.dart';
+import 'package:workbench/main.dart';
+import 'package:workbench/migrate.dart';
+import 'package:workbench/past.dart';
+import 'package:workbench/tour.dart';
+
+import 'support.dart';
+
+const sizes = [
+  Size(320, 568), // the smallest phone
+  Size(390, 780),
+  Size(780, 390), // a phone on its side
+  Size(480, 420), // the smallest window
+  Size(700, 500),
+  Size(800, 600),
+  Size(1240, 820),
+];
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(useOwnFolder);
+
+  testWidgets('everything fits', (t) async {
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = sizes.last;
+    await t.pumpWidget(const WorkbenchApp());
+    await t.pump();
+    final app = t.app;
+    const long = 'A connection with quite a long name, as people give them';
+    for (final n in [long, 'b']) {
+      await app.save(
+        name: n,
+        favourite: n == 'b',
+        target: {
+          'driver': 'nucleus',
+          'host': 'a-rather-long-host-name.of-a-company.example.com',
+          'port': 20035,
+          'user': 'u', //
+        },
+      );
+    }
+    final other = app.scratch('Other');
+    await t.until('it', () => other.linkState == 'ready');
+    final w = app.scratch(long);
+    await t.run('CREATE TABLE a_table_with_a_very_long_name_for_a_narrow_panel (id int PRIMARY KEY, c int)');
+    await t.run(
+      'INSERT INTO a_table_with_a_very_long_name_for_a_narrow_panel SELECT i, i % 9 FROM generate_series(1, 20000) AS g(i)',
+    );
+    await t.until('the table', () => w.tables.isNotEmpty);
+    final table = w.tables.first;
+
+    final wrong = <String>{};
+    var at = '';
+    final before = FlutterError.onError;
+    FlutterError.onError = (e) => wrong.add('$at: ${e.exceptionAsString().split('\n').first}');
+
+    /// Looks at the window as it is, in every size.
+    Future<void> look(String what) async {
+      for (final scale in [1.0, 1.5]) {
+        t.platformDispatcher.textScaleFactorTestValue = scale;
+        for (final size in sizes) {
+          at = '$what, ${size.width.round()}×${size.height.round()}, letters ×$scale';
+          t.view.physicalSize = size;
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 20));
+          final window = (Offset.zero & size).inflate(0.5);
+          // Those that can be scrolled to are in reach; the rest must be seen.
+          for (final e in find.byWidgetPredicate((x) => x is ButtonStyleButton || x is IconButton).evaluate()) {
+            if (Scrollable.maybeOf(e) != null) continue;
+            final box = e.renderObject! as RenderBox;
+            final r = box.localToGlobal(Offset.zero) & box.size;
+            if (window.expandToInclude(r) != window) {
+              final text = find.descendant(of: find.byWidget(e.widget), matching: find.byType(Text)).evaluate();
+              wrong.add('$at: ${text.isEmpty ? e.widget : (text.first.widget as Text).data} is out of sight at $r');
+            }
+          }
+        }
+      }
+      t.view.physicalSize = sizes.last;
+      t.platformDispatcher.textScaleFactorTestValue = 1;
+      await t.pump(const Duration(milliseconds: 250));
+    }
+
+    Future<void> dialog(String what, void Function(BuildContext) open, {Future<void> Function()? then}) async {
+      final context = t.element(find.byType(Home));
+      open(context);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await then?.call();
+      await look(what);
+      Navigator.of(context, rootNavigator: true).pop();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+    }
+
+    for (final part in [0, 1, 2, 3]) {
+      t.part.show(part);
+      await look('page, part $part');
+    }
+    w.sql.text = 'SELECT c, count(*) FROM ${table.sql} WHERE id > 5 GROUP BY c';
+    w.explain(measure: true);
+    await t.until('the plan', () => !w.running && w.rows > 0);
+    t.part.show(2);
+    await look('plan');
+    w.sql.text = 'SELECT * FROM ${table.sql} WHERE c = 5';
+    w.examine();
+    await t.until('the findings', () => !w.running && w.rows > 0);
+    await look('findings');
+    w.follow('SELECT * FROM ${table.sql} WHERE id < 50');
+    await t.until('it is live', () => w.live);
+    await look('live');
+    // As a new connection is made while another is at work.
+    await dialog('new connection, one at work', (c) => showConnectionForm(c, app));
+    w.stop();
+    await t.until('its end', () => !w.running);
+    await t.run('SELECT nothing_by_this_name FROM ${table.sql}', phase: 'failed');
+    await look('error');
+    await t.run('SELECT * FROM ${table.sql}');
+
+    await dialog(
+      'new connection, all open and an error',
+      (c) => showConnectionForm(c, app),
+      then: () async {
+        await t.tap(find.text('Encryption and certificates'));
+        await t.enterText(find.widgetWithText(TextField, 'Port'), 'x');
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(find.text('Save and connect'));
+      },
+    );
+    await dialog(
+      'new connection, other database',
+      (c) => showConnectionForm(c, app),
+      then: () => t.tap(find.text('Other database')),
+    );
+    await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
+    await dialog('export', (c) => showExport(c, app, w));
+    await dialog('as it was', (c) => showPast(c, w, table));
+    await dialog('copy tables', (c) => showMigrate(c, app, w));
+    await dialog(
+      'copied',
+      (c) => showMigrate(c, app, w),
+      then: () async {
+        await t.tap(find.text('Copy'));
+        await t.until('the report', () => t.state<MigrateFormState>(find.byType(MigrateForm)).report != null);
+      },
+    );
+    await dialog('settings', (c) => SettingsPage.show(c, app));
+    // Lost, connecting: the status bar with its ways out.
+    app.connect('gone', target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'});
+    await t.until('the failure', () => t.workspace.linkState == 'lost');
+    await look('lost');
+    await Tour.start(app);
+    await t.until('the tour', () => t.workspace.linkState == 'ready');
+    t.workspace.executeAll();
+    await t.until('its step', () => !t.workspace.running);
+    for (final part in [1, 2]) {
+      t.part.show(part);
+      await look('tour, part $part');
+    }
+    app.show(null);
+    await look('connections');
+
+    FlutterError.onError = before;
+    for (final w in [...app.open]) {
+      app.close(w);
+    }
+    await t.pump();
+    expect(wrong, isEmpty, reason: '\n${wrong.join('\n')}');
+  });
+}
