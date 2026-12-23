@@ -50,13 +50,15 @@ jobs:
             target
           key: test-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - if: runner.os == 'Linux'
-        name: PostgreSQL and its JDBC driver
+        name: Servers to test against
         run: |
           docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=test postgres:18
           curl -fsSL -o "$RUNNER_TEMP/postgresql.jar" https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar
           echo "2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7  $RUNNER_TEMP/postgresql.jar" | sha256sum -c
+          curl -fsSL https://github.com/davidsarosi92/nucleus/releases/download/v0.4.7/nucleus-0.4.7-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
           timeout 60 sh -c 'until pg_isready -h 127.0.0.1; do sleep 1; done'
           {
+            echo "WORKBENCH_TEST_NUCLEUS=$(find "$RUNNER_TEMP" -type f -name nucleus | head -1)"
             echo "WORKBENCH_TEST_JAR=$RUNNER_TEMP/postgresql.jar"
             echo "WORKBENCH_TEST_JDBC=jdbc:postgresql://127.0.0.1:5432/postgres"
             echo "WORKBENCH_TEST_USER=postgres"

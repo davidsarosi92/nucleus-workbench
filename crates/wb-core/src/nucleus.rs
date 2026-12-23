@@ -3,14 +3,16 @@
 
 //! nucleus: a server over its own protocol, or the engine in this process.
 
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arrow_array::*;
 use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
-use nucleus_client::{Batch, Client, ColumnData, Config, Error, Tls, TxnStatus, Type, Value};
+use nucleus_client::{Batch, Client, ColumnData, Config, Error, Secured, Tls, TxnStatus, Type, Value};
 
 use crate::driver::*;
 use crate::store::ColumnInfo;
@@ -21,6 +23,29 @@ const BATCH: u32 = 16_384;
 /// 2000-01-01 as days since 1970-01-01.
 const EPOCH_DAYS: i32 = 10_957;
 const EPOCH_US: i64 = EPOCH_DAYS as i64 * 86_400_000_000;
+
+const VIEWS: &[View] = &[
+    View {
+        name: "Slowest statements",
+        sql: "SELECT query, calls, errors, mean_ms, max_ms, total_ms, rows_read, rows_returned\n\
+              FROM nc_catalog.statements\nORDER BY total_ms DESC",
+    },
+    View {
+        name: "Indexes it would like",
+        sql: "SELECT table_name, create_statement, calls, rows_read, rows_read_with_index, example_query\n\
+              FROM nc_catalog.index_advice",
+    },
+    View { name: "Sessions", sql: "SELECT * FROM nc_catalog.sessions" },
+    View {
+        name: "Schema as SQL",
+        sql: "SELECT kind, name, definition\nFROM nc_catalog.definitions\nORDER BY position",
+    },
+    View {
+        name: "Metrics",
+        sql: "SELECT name, labels, value, help\nFROM nc_catalog.metrics\nWHERE kind <> 'histogram'",
+    },
+    View { name: "History kept", sql: "SELECT * FROM nc_catalog.history" },
+];
 
 pub struct Nucleus {
     client: Client,
@@ -42,6 +67,63 @@ fn loopback(host: &str) -> bool {
     host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
 }
 
+/// The socket itself, for its options: on Windows a clone's timeout is
+/// not the original's.
+struct Tcp(Arc<TcpStream>);
+
+impl Read for Tcp {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(b)
+    }
+}
+
+impl Write for Tcp {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        (&*self.0).write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.0).flush()
+    }
+}
+
+/// A peer gone without a word is noticed though nothing is sent.
+fn keep_alive(tcp: &TcpStream) -> io::Result<()> {
+    socket2::SockRef::from(tcp).set_tcp_keepalive(
+        &socket2::TcpKeepalive::new()
+            .with_time(Duration::from_secs(20))
+            .with_interval(Duration::from_secs(10)),
+    )
+}
+
+/// TLS that keeps a hold of the socket below it, to break it by.
+#[derive(Debug)]
+struct Held {
+    tls: nucleus_tls_client::ClientTls,
+    socket: Mutex<Option<TcpStream>>,
+}
+
+impl Tls for Held {
+    fn connect(&self, tcp: TcpStream, host: &str) -> io::Result<Secured> {
+        keep_alive(&tcp)?;
+        *self.socket.lock().unwrap_or_else(|e| e.into_inner()) = Some(tcp.try_clone()?);
+        self.tls.connect(tcp, host).map_err(|e| io::Error::new(e.kind(), format!("TLS with {host}: {e}")))
+    }
+}
+
+fn tls(files: &Certificates) -> Result<nucleus_tls_client::ClientTls, Failure> {
+    use nucleus_tls_client::ClientTls;
+    let bad = |e: io::Error| Failure::lost(e.to_string());
+    let tls = match &files.ca {
+        Some(ca) => ClientTls::with_ca_file(Path::new(ca)).map_err(bad)?,
+        None => ClientTls::new(),
+    };
+    match (&files.certificate, &files.key) {
+        (None, None) => Ok(tls),
+        (Some(c), Some(k)) => tls.with_client_certificate_files(Path::new(c), Path::new(k)).map_err(bad),
+        _ => Err(Failure::lost("a client certificate needs both its file and its private key's")),
+    }
+}
+
 impl Nucleus {
     pub fn connect(
         host: &str,
@@ -49,50 +131,48 @@ impl Nucleus {
         user: &str,
         password: Option<String>,
         database: &str,
-        tls: Option<bool>,
+        encrypted: Option<bool>,
+        files: &Certificates,
     ) -> Result<Self, Failure> {
+        let any = files.ca.is_some() || files.certificate.is_some() || files.key.is_some();
+        let config = Config {
+            host: host.into(),
+            port,
+            user: user.into(),
+            password,
+            database: database.into(),
+            client_name: "nucleus workbench".into(),
+            connect_timeout: CONNECT,
+            // The login must end; a statement may take as long as it takes.
+            hello_timeout: Some(CONNECT),
+            ..Config::default()
+        };
+        if any || encrypted.unwrap_or(!loopback(host)) {
+            let held = Arc::new(Held { tls: tls(files)?, socket: Mutex::default() });
+            // By the client itself: it binds the login to the TLS session.
+            let client = Client::connect(Config { tls: Some(held.clone()), ..config }).map_err(failure)?;
+            let socket = held.socket.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let breaker = socket.map(|s| Arc::new(move || _ = s.shutdown(Shutdown::Both)) as Signal);
+            return Ok(Self { client, breaker, _local: None });
+        }
         let mut last = Failure::lost(format!("{host}: no address"));
         let addresses = (host, port).to_socket_addrs().map_err(|e| Failure::lost(format!("{host}: {e}")))?;
         for a in addresses {
             let tcp = match TcpStream::connect_timeout(&a, CONNECT) {
-                Ok(t) => t,
+                Ok(t) => Arc::new(t),
                 Err(e) => {
                     last = Failure::lost(format!("{a}: {e}"));
                     continue;
                 }
             };
             tcp.set_nodelay(true)?;
-            // A peer gone without a word is noticed though nothing is sent.
-            socket2::SockRef::from(&tcp).set_tcp_keepalive(
-                &socket2::TcpKeepalive::new()
-                    .with_time(Duration::from_secs(20))
-                    .with_interval(Duration::from_secs(10)),
-            )?;
-            let handle = tcp.try_clone()?;
-            // The login must end; a statement may take as long as it takes.
+            keep_alive(&tcp)?;
             tcp.set_read_timeout(Some(CONNECT))?;
-            let stream: Box<dyn nucleus_client::Stream> = if tls.unwrap_or(!loopback(host)) {
-                nucleus_tls_client::ClientTls::new()
-                    .connect(tcp, host)
-                    .map_err(|e| Failure::lost(format!("TLS with {host}: {e}")))?
-                    .stream
-            } else {
-                Box::new(tcp)
-            };
-            let config = Config {
-                host: host.into(),
-                port,
-                user: user.into(),
-                password,
-                database: database.into(),
-                client_name: "nucleus workbench".into(),
-                ..Config::default()
-            };
-            let client = Client::over(stream, config).map_err(failure)?;
-            handle.set_read_timeout(None)?;
+            let client = Client::over(Box::new(Tcp(Arc::clone(&tcp))), config).map_err(failure)?;
+            tcp.set_read_timeout(None)?;
             return Ok(Self {
                 client,
-                breaker: Some(Arc::new(move || _ = handle.shutdown(Shutdown::Both))),
+                breaker: Some(Arc::new(move || _ = tcp.shutdown(Shutdown::Both))),
                 _local: None,
             });
         }
@@ -189,6 +269,20 @@ impl Session for Nucleus {
                 referenced_columns: texts(&r[3]),
             });
         }
+        // The engine in this process has no second connection to a branch.
+        if self._local.is_none() {
+            // A server before branches is no failure.
+            for r in self
+                .client
+                .rows("SELECT name, current FROM nc_catalog.branches ORDER BY name <> 'main', name", &[])
+                .unwrap_or_default()
+            {
+                if r[1] == Value::Bool(true) {
+                    c.branch = r[0].to_string();
+                }
+                c.branches.push(r[0].to_string());
+            }
+        }
         Ok(c)
     }
 
@@ -202,7 +296,15 @@ impl Session for Nucleus {
 
     fn caps(&self) -> Caps {
         // `cancel` waits for the protocol's message (after 0.4.7).
-        Caps { cancel: false, as_of: true, live: true }
+        Caps {
+            cancel: false,
+            as_of: true,
+            live: true,
+            branches: self._local.is_none(),
+            explain: Some("EXPLAIN".into()),
+            measure: Some("EXPLAIN ANALYZE".into()),
+            views: VIEWS.to_vec(),
+        }
     }
 
     fn server(&self) -> String {

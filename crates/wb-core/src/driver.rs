@@ -48,6 +48,20 @@ pub struct Caps {
     pub as_of: bool,
     /// `SUBSCRIBE`.
     pub live: bool,
+    /// Copies of the database, opened by naming them as the database.
+    pub branches: bool,
+    /// What put before a statement shows how it would run.
+    pub explain: Option<String>,
+    /// The same, running it and measuring; for statements that only read.
+    pub measure: Option<String>,
+    /// Queries about the database itself, ready to run.
+    pub views: Vec<View>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct View {
+    pub name: &'static str,
+    pub sql: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -118,6 +132,8 @@ pub enum Target {
         /// Not given: TLS unless the server is this machine.
         #[serde(default)]
         tls: Option<bool>,
+        #[serde(flatten)]
+        files: Certificates,
     },
     /// The engine in this process: a directory, or `:memory:`.
     Local { path: String },
@@ -130,6 +146,21 @@ pub enum Target {
         #[serde(default)]
         password: String,
     },
+}
+
+/// PEM files, by their paths: a private key is read when connecting and
+/// kept nowhere else. Any of them asks for TLS.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Certificates {
+    /// The authority the server's certificate is checked against, instead
+    /// of the public ones.
+    #[serde(default)]
+    pub ca: Option<String>,
+    /// This client's certificate (its chain) and private key.
+    #[serde(default)]
+    pub certificate: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 fn main_database() -> String {
@@ -156,6 +187,9 @@ pub struct Catalog {
     pub schemas: Vec<String>,
     /// The one names are looked up in.
     pub schema: String,
+    /// The database's branches and the one this is; empty without any.
+    pub branches: Vec<String>,
+    pub branch: String,
     pub tables: Vec<Table>,
     pub foreign_keys: Vec<ForeignKey>,
 }

@@ -174,8 +174,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Workspace connect(String title, {Map<String, Object?>? target, String? saved}) {
-    final w = Workspace(this, title, target: target, saved: saved);
+  /// Another page on the same connection, or on a [branch] of it: with a
+  /// session of its own, so neither waits for the other.
+  Workspace another(Workspace w, {String? branch}) {
+    final b = branch ?? w._openedBranch;
+    return connect(w._name, target: w._target, saved: w._saved, branch: b);
+  }
+
+  Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch}) {
+    final base = branch == null ? name : '$name · $branch';
+    var title = base;
+    for (var n = 2; open.any((w) => w.title == title); n++) {
+      title = '$base ($n)';
+    }
+    final w = Workspace(this, name, title, target: target, saved: saved, branch: branch);
     open.add(w);
     active = w;
     notifyListeners();
@@ -211,12 +223,23 @@ class AppState extends ChangeNotifier {
 /// them. The core is asked for news while there may be some: ten times a
 /// second at work, once a second at rest.
 class Workspace extends ChangeNotifier {
-  Workspace(this._app, this.title, {Map<String, Object?>? target, String? saved})
-    : conn = Core.connect(target: target, saved: saved, temp: Directory.systemTemp.path, memory: resultMemory) {
+  Workspace(this._app, this._name, this.title, {this._target, this._saved, String? branch})
+    : _openedBranch = branch,
+      conn = Core.connect(
+        target: _target,
+        saved: _saved,
+        branch: branch,
+        temp: Directory.systemTemp.path,
+        memory: resultMemory,
+      ) {
     poll();
   }
 
   final AppState _app;
+  final String _name;
+  final Map<String, Object?>? _target;
+  final String? _saved;
+  final String? _openedBranch;
   final String title;
   final int conn;
   final sql = SqlController();
@@ -224,6 +247,8 @@ class Workspace extends ChangeNotifier {
   List<DbTable> tables = [];
   List<String> schemas = [];
   String schema = '';
+  List<String> branches = [];
+  String branch = '';
   int? run;
   Map<String, dynamic>? status;
   List<ResultColumn> columns = [];
@@ -238,6 +263,25 @@ class Workspace extends ChangeNotifier {
   String get linkState => (link?['link'] as String?) ?? 'none';
   String get phase => (status?['phase'] as String?) ?? 'none';
   bool get running => const {'queued', 'waiting', 'receiving'}.contains(phase);
+  Map<String, dynamic> get _caps => (link?['caps'] as Map<String, dynamic>?) ?? const {};
+  bool get canExplain => _caps['explain'] != null;
+  bool get canMeasure => _caps['measure'] != null;
+  bool get canBranch => _caps['branches'] == true;
+
+  /// Queries about the database itself.
+  List<({String name, String sql})> get views => [
+    for (final v in (_caps['views'] as List?) ?? const [])
+      (name: (v as Map)['name'] as String, sql: v['sql'] as String),
+  ];
+
+  /// A scratch database is this session's alone.
+  bool get canRepeat => _target?['driver'] != 'local';
+
+  /// At work for long enough to show it.
+  bool get working =>
+      (running && (status!['elapsed_ms'] as int) > 150) ||
+      (const {'connecting', 'busy'}.contains(linkState) && (link!['for_ms'] as int) > 150);
+
   bool get stalled => link?['stalled'] == true || status?['stalled'] == true;
   Map<String, dynamic>? get error => status?['error'] as Map<String, dynamic>?;
 
@@ -253,10 +297,26 @@ class Workspace extends ChangeNotifier {
 
   /// Runs the selection, else the statement at the caret.
   void executeEditor() {
+    if (_chosen() case final s?) execute(s);
+  }
+
+  String? _chosen() {
     final s = sql.selection;
-    if (s.isValid && !s.isCollapsed) return execute(s.textInside(sql.text));
+    if (s.isValid && !s.isCollapsed) return s.textInside(sql.text);
     final at = Core.statementAt(sql.text, s.isValid ? s.extentOffset : sql.text.length);
-    if (at != null) execute(sql.text.substring(at.start, at.end));
+    return at == null ? null : sql.text.substring(at.start, at.end);
+  }
+
+  /// Shows how the statement would run; with [measure] it is run too, so
+  /// only one that reads is.
+  String? explain({required bool measure}) {
+    final s = _chosen()?.trim();
+    if (s == null || s.isEmpty) return 'There is no statement at the cursor.';
+    if (measure && !RegExp(r'^select\b', caseSensitive: false).hasMatch(s)) {
+      return 'Measuring runs the statement, so only a SELECT can be measured.';
+    }
+    execute('${_caps[measure ? 'measure' : 'explain']} $s');
+    return null;
   }
 
   void stop() {
@@ -292,6 +352,8 @@ class Workspace extends ChangeNotifier {
       tables = [for (final t in c['tables'] as List) DbTable(t as Map<String, dynamic>)];
       schemas = (c['schemas'] as List).cast<String>();
       schema = c['schema'] as String;
+      branches = (c['branches'] as List).cast<String>();
+      branch = c['branch'] as String;
     }
     _record();
     notifyListeners();

@@ -7,10 +7,13 @@ import 'model.dart';
 
 /// The schema to work in, its tables, and their columns.
 class TablesPanel extends StatefulWidget {
-  const TablesPanel(this.w, {super.key, required this.touch, required this.onShow});
+  const TablesPanel(this.w, {super.key, required this.touch, required this.onShow, required this.onBranch});
   final Workspace w;
   final bool touch;
   final void Function(DbTable) onShow;
+
+  /// Opens a branch, on a page of its own.
+  final void Function(String) onBranch;
 
   @override
   State<TablesPanel> createState() => _TablesPanelState();
@@ -24,6 +27,36 @@ class _TablesPanelState extends State<TablesPanel> {
   void dispose() {
     _filter.dispose();
     super.dispose();
+  }
+
+  Future<void> _branch() async {
+    final w = widget.w;
+    final field = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New branch'),
+        content: TextField(
+          controller: field,
+          autofocus: true,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: 'Name',
+            helperText: 'A copy of “${w.branch}”. What is changed there stays there.',
+            helperMaxLines: 2,
+          ),
+          onSubmitted: (s) => Navigator.pop(context, s),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, field.text), child: const Text('Create')),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    String quoted(String s) => '"${s.replaceAll('"', '""')}"';
+    final from = w.branch == 'main' ? '' : ' FROM ${quoted(w.branch)}';
+    w.execute('CREATE BRANCH ${quoted(name.trim())}$from');
   }
 
   @override
@@ -47,6 +80,37 @@ class _TablesPanelState extends State<TablesPanel> {
     final size = touch ? 15.0 : 13.0;
     return Column(
       children: [
+        if (w.canBranch && w.branches.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey('${w.branch} ${w.branches.length}'),
+                    initialValue: w.branches.contains(w.branch) ? w.branch : null,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: const InputDecoration(labelText: 'Branch', isDense: true, border: OutlineInputBorder()),
+                    style: TextStyle(fontSize: size, color: c.onSurface),
+                    items: [
+                      for (final b in w.branches)
+                        DropdownMenuItem(
+                          value: b,
+                          child: Text(b, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (b) => b == null || b == w.branch ? null : widget.onBranch(b),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'New branch: a copy to try things on',
+                  icon: const Icon(Icons.call_split, size: 18),
+                  onPressed: w.running ? null : _branch,
+                ),
+              ],
+            ),
+          ),
         if (w.schemas.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),

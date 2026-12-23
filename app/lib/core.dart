@@ -104,9 +104,16 @@ abstract final class Core {
   /// Another folder than the user's own, passwords kept in memory: for tests.
   static void init({required String data}) => _ask({'op': 'init', 'data': data, 'forgetful': true});
 
-  /// [target] or the [saved] connection's id.
-  static int connect({Map<String, Object?>? target, String? saved, required String temp, required int memory}) =>
-      _ask({'op': 'connect', 'target': target, 'saved': saved, 'temp': temp, 'memory': memory}) as int;
+  /// [target] or the [saved] connection's id; [branch]: of its database.
+  static int connect({
+    Map<String, Object?>? target,
+    String? saved,
+    String? branch,
+    required String temp,
+    required int memory,
+  }) =>
+      _ask({'op': 'connect', 'target': target, 'saved': saved, 'branch': branch, 'temp': temp, 'memory': memory})
+          as int;
   static Map<String, dynamic> connection(int conn) => _ask({'op': 'conn', 'conn': conn}) as Map<String, dynamic>;
   static Map<String, dynamic> catalog(int conn) => _ask({'op': 'catalog', 'conn': conn}) as Map<String, dynamic>;
   static void refresh(int conn) => _ask({'op': 'refresh', 'conn': conn});

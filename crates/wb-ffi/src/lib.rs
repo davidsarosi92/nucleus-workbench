@@ -117,13 +117,22 @@ fn answer(q: &Value) -> Result<Value, String> {
     let json = |v: &dyn erased::Json| v.json();
     Ok(match text("op")? {
         "connect" => {
+            // A branch of what is named, instead of its own database.
+            let branch = q["branch"].as_str().map(str::to_string);
+            let of = move |mut t: Target| {
+                if let (Some(b), Target::Nucleus { database, .. }) = (&branch, &mut t) {
+                    database.clone_from(b);
+                }
+                t
+            };
             let opener: Opener = if let Some(id) = q["saved"].as_str() {
                 // On the connection's thread: the keychain may ask the user.
                 let id = id.to_string();
-                Box::new(move || open(&home().map_err(Failure::lost)?.target(&id)?))
+                Box::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)))
             } else {
                 let target: Target =
                     serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
+                let target = of(target);
                 Box::new(move || open(&target))
             };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };

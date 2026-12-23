@@ -141,7 +141,10 @@ class HomeState extends State<Home> {
                           ],
                         ),
                       ),
-                actions: [if (active != null) RunButton(active), const SizedBox(width: 8)],
+                actions: [
+                  if (active != null) ...[RunButton(active), MoreMenu(app, active)],
+                  const SizedBox(width: 4),
+                ],
               )
             : null,
         body: SafeArea(
@@ -174,15 +177,17 @@ class LinkDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: w,
-    builder: (context, _) => Icon(
-      Icons.circle,
-      size: 9,
-      color: switch (w.linkState) {
-        'ready' => const Color(0xFF2DA44E),
-        'busy' || 'connecting' => const Color(0xFFD29922),
-        _ => Theme.of(context).colorScheme.error,
-      },
-    ),
+    builder: (context, _) => w.working && !w.stalled
+        ? const SizedBox.square(dimension: 9, child: CircularProgressIndicator(strokeWidth: 2))
+        : Icon(
+            Icons.circle,
+            size: 9,
+            color: switch (w.linkState) {
+              'ready' => const Color(0xFF2DA44E),
+              'busy' || 'connecting' => const Color(0xFFD29922),
+              _ => Theme.of(context).colorScheme.error,
+            },
+          ),
   );
 }
 
@@ -197,6 +202,78 @@ class RunButton extends StatelessWidget {
       onPressed: w.running ? null : w.executeEditor,
       icon: const Icon(Icons.play_arrow, size: 18),
       label: const Text('Run'),
+    ),
+  );
+}
+
+/// How it would run, pages, and queries about the database.
+class MoreMenu extends StatelessWidget {
+  const MoreMenu(this.app, this.w, {super.key});
+  final AppState app;
+  final Workspace w;
+
+  static void explain(BuildContext context, Workspace w, {required bool measure}) {
+    if (w.explain(measure: measure) case final why?) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(why)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<VoidCallback>(
+    tooltip: 'More',
+    onSelected: (f) => f(),
+    itemBuilder: (_) => [
+      if (w.canRepeat) PopupMenuItem(value: () => app.another(w), child: const Text('Another page on this connection')),
+      if (w.canExplain)
+        PopupMenuItem(
+          enabled: !w.running,
+          value: () => explain(context, w, measure: false),
+          child: const Text('Explain'),
+        ),
+      if (w.canMeasure)
+        PopupMenuItem(
+          enabled: !w.running,
+          value: () => explain(context, w, measure: true),
+          child: const Text('Run and measure'),
+        ),
+      if (w.views.isNotEmpty) const PopupMenuDivider(),
+      for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),
+    ],
+  );
+}
+
+/// What can be done with the statement; under the tabs, as it is the page's.
+class _Toolbar extends StatelessWidget {
+  const _Toolbar(this.app, this.w);
+  final AppState app;
+  final Workspace w;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+    child: Row(
+      children: [
+        RunButton(w),
+        const SizedBox(width: 4),
+        if (w.canExplain)
+          TextButton(
+            onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: false),
+            child: const Text('Explain'),
+          ),
+        if (w.canMeasure)
+          TextButton(
+            onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: true),
+            child: const Text('Run and measure'),
+          ),
+        const Spacer(),
+        if (w.canRepeat)
+          IconButton(
+            tooltip: 'Another page on this connection: runs on its own',
+            icon: const Icon(Icons.add_to_photos_outlined, size: 18),
+            onPressed: () => app.another(w),
+          ),
+        MoreMenu(app, w),
+      ],
     ),
   );
 }
@@ -263,7 +340,6 @@ class _Tabs extends StatelessWidget {
               ),
             ),
           ),
-          if (app.active case final w?) ...[RunButton(w), const SizedBox(width: 8)],
         ],
       ),
     );
@@ -354,7 +430,12 @@ class WorkspaceViewState extends State<WorkspaceView> {
     );
   }
 
-  Widget _tables(bool touch) => TablesPanel(w, touch: touch, onShow: (t) => w.execute('SELECT * FROM ${t.sql}'));
+  Widget _tables(bool touch) => TablesPanel(
+    w,
+    touch: touch,
+    onShow: (t) => w.execute('SELECT * FROM ${t.sql}'),
+    onBranch: (b) => widget.app.another(w, branch: b),
+  );
 
   Widget _editor(bool touch) => SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch);
 
@@ -399,6 +480,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
         child: Text(text, style: TextStyle(color: c.outline)),
       );
     }
+    if (w.columns.length == 1 && w.columns[0].name.toUpperCase() == 'QUERY PLAN') return _plan(run);
     final all = [for (var i = 0; i < w.columns.length; i++) i];
     return DataGrid(
       columns: w.columns,
@@ -406,6 +488,29 @@ class WorkspaceViewState extends State<WorkspaceView> {
       touch: touch,
       read: (first, n) => Core.window(run, first, n, all),
       onOpen: _open,
+    );
+  }
+
+  /// A plan is a text to be read whole, not a column of cells.
+  Widget _plan(int run) {
+    final rows = Core.window(run, 0, w.rows.clamp(0, 2000), const [0]);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(12),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SelectableText(
+          [
+            if (rows != null)
+              for (var r = 0; r < rows.rows; r++) rows.text(r, 0),
+          ].join('\n'),
+          style: const TextStyle(
+            fontFamily: 'Menlo',
+            fontFamilyFallback: ['monospace', 'Consolas'],
+            fontSize: 12.5,
+            height: 1.5,
+          ),
+        ),
+      ),
     );
   }
 
@@ -459,7 +564,8 @@ class WorkspaceViewState extends State<WorkspaceView> {
           child: LayoutBuilder(
             builder: (context, box) => Column(
               children: [
-                SizedBox(height: box.maxHeight * _split, child: _editor(false)),
+                _Toolbar(widget.app, w),
+                SizedBox(height: (box.maxHeight - 90) * _split, child: _editor(false)),
                 MouseRegion(
                   cursor: SystemMouseCursors.resizeRow,
                   child: GestureDetector(

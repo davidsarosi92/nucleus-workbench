@@ -144,6 +144,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
   late final _user = TextEditingController(text: '${_t['user'] ?? 'nucleus'}');
   late final _url = TextEditingController(text: '${_t['url'] ?? ''}');
   final _password = TextEditingController();
+  late String? _ca = _t['ca'] as String?;
+  late String? _certificate = _t['certificate'] as String?;
+  late String? _key = _t['key'] as String?;
+  late bool? _tls = _t['tls'] as bool?;
   late bool _jdbc = _t['driver'] == 'jdbc';
   late bool _favourite = widget.edit?.favourite ?? false;
   late String? _driver = _t['id'] as String?;
@@ -237,6 +241,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
       }
       return {'driver': 'jdbc', 'id': _driver, 'url': _url.text.trim(), 'user': _user.text};
     }
+    if ((_certificate == null) != (_key == null)) {
+      setState(() => _error = 'A client certificate needs both its file and its private key.');
+      return null;
+    }
     final port = int.tryParse(_port.text.trim());
     if (_host.text.trim().isEmpty || port == null || port < 1 || port > 65535) {
       setState(() => _error = 'A host and a port from 1 to 65535 are needed.');
@@ -248,6 +256,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
       'port': port,
       'user': _user.text,
       'database': _database.text.trim(),
+      'tls': _tls,
+      'ca': _ca,
+      'certificate': _certificate,
+      'key': _key,
     };
   }
 
@@ -290,6 +302,56 @@ class _ConnectionFormState extends State<ConnectionForm> {
     });
   }
 
+  Widget _encryption(ColorScheme c) {
+    Widget file(String label, String hint, String? value, void Function(String?) set) => ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(value ?? hint, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: value == null
+          ? TextButton(
+              onPressed: () async {
+                final f = await openFile();
+                if (f != null && mounted) setState(() => set(f.path));
+              },
+              child: const Text('Choose…'),
+            )
+          : IconButton(
+              tooltip: 'Leave out',
+              icon: const Icon(Icons.close, size: 16),
+              onPressed: () => setState(() => set(null)),
+            ),
+    );
+    final files = _ca != null || _certificate != null || _key != null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        shape: const Border(),
+        initiallyExpanded: files || _tls != null,
+        title: const Text('Encryption and certificates'),
+        children: [
+          DropdownButtonFormField<bool?>(
+            key: ValueKey(files),
+            initialValue: files ? true : _tls,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'TLS', border: OutlineInputBorder()),
+            items: const [
+              DropdownMenuItem(child: Text('Unless the server is this computer')),
+              DropdownMenuItem(value: true, child: Text('Always')),
+              DropdownMenuItem(value: false, child: Text('Never: others can read the traffic')),
+            ],
+            // A certificate means nothing without it.
+            onChanged: files ? null : (v) => setState(() => _tls = v),
+          ),
+          file('Server’s authority (CA)', 'The public ones', _ca, (v) => _ca = v),
+          file('Client certificate', 'None: the password is used', _certificate, (v) => _certificate = v),
+          file('Its private key', 'Stays in its file; only its place is kept', _key, (v) => _key = v),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
@@ -306,17 +368,13 @@ class _ConnectionFormState extends State<ConnectionForm> {
     final chosen = _drivers.where((d) => d['id'] == _driver).firstOrNull;
     final word = '${chosen?['class'] ?? ''}'.toLowerCase();
     final example = _profiles.where((p) => word.contains((p['url'] as String).split(':')[1])).firstOrNull;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
+    // Only the fields scroll: the buttons are in sight in any window.
+    final fields = SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            widget.edit == null ? 'New connection' : 'Edit connection',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 16),
           if (hasDrivers) ...[
             SegmentedButton<bool>(
               showSelectedIcon: false,
@@ -373,6 +431,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
               ],
             ),
             field(_database, 'Database or branch'),
+            if (hasDrivers) _encryption(c),
           ],
           field(_user, 'User'),
           field(_password, 'Password', secret: true, hint: widget.edit == null ? null : 'Unchanged when empty'),
@@ -383,28 +442,53 @@ class _ConnectionFormState extends State<ConnectionForm> {
             value: _favourite,
             onChanged: (v) => setState(() => _favourite = v ?? false),
           ),
-          if (_error case final e?)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(e, style: TextStyle(color: c.error)),
-            ),
-          if (_busy) const LinearProgressIndicator(),
-          const SizedBox(height: 8),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-              if (widget.edit == null)
-                OutlinedButton(onPressed: _busy ? null : _connect, child: const Text('Connect once'))
-              else
-                OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: const Text('Save')),
-              FilledButton(onPressed: _busy ? null : () => _save(connect: true), child: const Text('Save and connect')),
-            ],
-          ),
         ],
       ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+          child: Text(
+            widget.edit == null ? 'New connection' : 'Edit connection',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+        ),
+        Flexible(child: fields),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_error case final e?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(e, style: TextStyle(color: c.error)),
+                ),
+              if (_busy) const LinearProgressIndicator(),
+              const SizedBox(height: 8),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                  if (widget.edit == null)
+                    OutlinedButton(onPressed: _busy ? null : _connect, child: const Text('Connect once'))
+                  else
+                    OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: const Text('Save')),
+                  FilledButton(
+                    onPressed: _busy ? null : () => _save(connect: true),
+                    child: const Text('Save and connect'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

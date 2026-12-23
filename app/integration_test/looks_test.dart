@@ -89,6 +89,30 @@ void main() {
         await t.until('the tables', () => t.workspace.tables.isNotEmpty);
         await t.run(join);
         await shot('server');
+        // Another page, and a branch: each with a session of its own.
+        final first = t.workspace;
+        app.another(first);
+        await t.until('the page', () => t.workspace.linkState == 'ready');
+        first.execute('SELECT * FROM generate_series(1, 1000000000)');
+        await t.run('SELECT count(*) FROM orders');
+        expect(first.running, isTrue);
+        final page = t.workspace;
+        app.show(first);
+        await t.until('the sign of work', () => first.working);
+        await shot('working');
+        app.show(page);
+        first.stop();
+        await t.until('the stop', () => !first.running);
+        if (!first.branches.contains('proba')) {
+          first.execute('CREATE BRANCH proba');
+          await t.until('the branch', () => first.branches.contains('proba'));
+        }
+        app.another(first, branch: 'proba');
+        await t.until('its tables', () => t.workspace.branch == 'proba' && t.workspace.tables.isNotEmpty);
+        t.workspace.sql.text = join;
+        t.workspace.explain(measure: true);
+        await t.until('the plan', () => !t.workspace.running);
+        await shot('plan');
       }
       if (jdbc.isNotEmpty) {
         final d = await Core.slow({

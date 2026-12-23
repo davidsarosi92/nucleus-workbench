@@ -21,3 +21,6 @@ socket2 = { version = "0.6.7", features = ["all"] }
 # The system's keychain; phones' ones come with their apps.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 keyring = "4.2.0"
+
+[dev-dependencies]
+rcgen = "0.14.12"

@@ -93,6 +93,16 @@ void main() {
     await t.until('the stop', () => w.phase == 'cancelled');
     await t.run('SELECT 1 AS one');
 
+    // How it would run; measuring is for what only reads.
+    w.sql.text = 'SELECT * FROM orders';
+    expect(w.explain(measure: true), isNull);
+    await t.until('the plan', () => !w.running);
+    await t.pump();
+    expect(find.textContaining('Scan on orders'), findsOneWidget);
+    w.sql.text = 'DELETE FROM orders';
+    expect(w.explain(measure: true), contains('only a SELECT'));
+    await t.run('SELECT 1 AS one');
+
     // All of it is in the log, and a statement comes back from there.
     t.part.show(3);
     await t.pump();
@@ -134,12 +144,35 @@ void main() {
     await t.until('rows', () => one.phase == 'receiving');
     await t.run('SELECT 2 AS two');
     expect(one.running, isTrue);
+    // The page behind shows that it works; the one at rest does not.
+    await t.until('the sign of work', () => one.working);
+    await t.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    app.show(one);
+    await t.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    app.show(two);
+    await t.pump();
     expect(one.sql.text, 'first');
     app.close(one);
     await t.pump();
     expect(app.active, two);
     app.close(two);
     await t.pump();
+
+    // In a low window the form's buttons are still in sight.
+    t.view.physicalSize = Size(700, 420) * t.view.devicePixelRatio;
+    addTearDown(t.view.reset);
+    await t.pump();
+    await t.tap(find.text('New connection'));
+    await t.pumpAndSettle();
+    expect(t.getBottomLeft(find.text('Save and connect')).dy, lessThan(420));
+    expect(t.takeException(), isNull);
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    t.view.reset();
+    await t.pumpAndSettle();
 
     // The form: what is missing is said, and nothing is saved.
     await t.tap(find.text('New connection'));

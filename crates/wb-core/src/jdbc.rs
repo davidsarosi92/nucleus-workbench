@@ -28,6 +28,11 @@ pub struct Profile {
     /// Rows are streamed only inside a transaction, and an error ends one.
     #[serde(default)]
     pub reads_in_transaction: bool,
+    /// [`Caps::explain`] and [`Caps::measure`].
+    #[serde(default)]
+    pub explain: Option<String>,
+    #[serde(default)]
+    pub measure: Option<String>,
     #[serde(default)]
     pub properties: HashMap<String, String>,
 }
@@ -48,6 +53,8 @@ pub struct Jdbc {
     server: String,
     txn: Txn,
     number: Arc<AtomicU64>,
+    explain: Option<String>,
+    measure: Option<String>,
 }
 
 fn put(b: &mut Vec<u8>, s: &str) {
@@ -106,6 +113,7 @@ impl Jdbc {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| Failure::lost(format!("starting Java: {e}")))?;
+        let profile = profiles().into_iter().find(|p| url.starts_with(&p.url)).unwrap_or_default();
         let log = Arc::<Mutex<String>>::default();
         let (mut errors, l) = (child.stderr.take().expect("piped"), Arc::clone(&log));
         std::thread::spawn(move || {
@@ -130,8 +138,9 @@ impl Jdbc {
             server: String::new(),
             txn: Txn::Idle,
             number: Arc::default(),
+            explain: profile.explain,
+            measure: profile.measure,
         };
-        let profile = profiles().into_iter().find(|p| url.starts_with(&p.url)).unwrap_or_default();
         let mut properties = profile.properties;
         for (k, v) in [("user", user), ("password", password)] {
             if !v.is_empty() {
@@ -320,7 +329,7 @@ impl Session for Jdbc {
     }
 
     fn caps(&self) -> Caps {
-        Caps { cancel: true, ..Caps::default() }
+        Caps { cancel: true, explain: self.explain.clone(), measure: self.measure.clone(), ..Caps::default() }
     }
 
     fn server(&self) -> String {

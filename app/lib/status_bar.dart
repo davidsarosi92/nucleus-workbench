@@ -16,6 +16,26 @@ String size(int bytes) =>
 
 String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]} ');
 
+/// Moves while [w] is at work: only once it has been for a moment, as a
+/// quick statement would make it flicker, and not when nothing is heard of
+/// the work: then it stands still.
+class WorkLine extends StatelessWidget {
+  const WorkLine(this.w, {super.key});
+  final Workspace w;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 3,
+    child: !w.working
+        ? null
+        : LinearProgressIndicator(
+            value: w.stalled ? 1 : null,
+            color: w.stalled ? const Color(0xFFD29922) : null,
+            semanticsLabel: 'Working',
+          ),
+  );
+}
+
 /// What the workbench does now and, when it seems stuck, where and since
 /// when, with the ways out.
 class StatusBar extends StatelessWidget {
@@ -80,39 +100,45 @@ class StatusBar extends StatelessWidget {
           top: false,
           child: DefaultTextStyle(
             style: TextStyle(fontSize: 12, color: fore),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 28),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  children: [
-                    Icon(Icons.circle, size: 9, color: dot),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(describe(w), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    if (txn == 'open' || txn == 'failed')
-                      Padding(
-                        padding: const EdgeInsets.only(left: 12),
-                        child: Text(
-                          txn == 'open' ? 'Transaction open' : 'Transaction failed',
-                          style: TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    if (usage != null && MediaQuery.sizeOf(context).width > 700)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 12),
-                        child: Text(
-                          '${size(usage['memory'] as int)} in memory'
-                          '${usage['disk'] == 0 ? '' : ' · ${size(usage['disk'] as int)} on disk'}',
-                        ),
-                      ),
-                    if (w.running && w.status?['cancelling'] != true)
-                      TextButton(onPressed: w.stop, child: const Text('Stop')),
-                    // The way out when stopping does not help.
-                    if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),
-                    if (stalled) TextButton(onPressed: () => app.close(w), child: const Text('Disconnect')),
-                  ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                WorkLine(w),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      children: [
+                        Icon(Icons.circle, size: 9, color: dot),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(describe(w), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        if (txn == 'open' || txn == 'failed')
+                          Padding(
+                            padding: const EdgeInsets.only(left: 12),
+                            child: Text(
+                              txn == 'open' ? 'Transaction open' : 'Transaction failed',
+                              style: TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        if (usage != null && MediaQuery.sizeOf(context).width > 700)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 12),
+                            child: Text(
+                              '${size(usage['memory'] as int)} in memory'
+                              '${usage['disk'] == 0 ? '' : ' · ${size(usage['disk'] as int)} on disk'}',
+                            ),
+                          ),
+                        if (w.running && w.status?['cancelling'] != true)
+                          TextButton(onPressed: w.stop, child: const Text('Stop')),
+                        // The way out when stopping does not help.
+                        if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),
+                        if (stalled) TextButton(onPressed: () => app.close(w), child: const Text('Disconnect')),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
