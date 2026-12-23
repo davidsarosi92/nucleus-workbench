@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -43,6 +45,24 @@ class HomeState extends State<Home> {
   final sql = SqlController();
   int _tab = 1;
   double _split = 0.4;
+
+  @override
+  void initState() {
+    super.initState();
+    // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
+    final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
+    if (url != null && url.scheme == 'nucleus' && url.host.isNotEmpty) {
+      final [user, ...rest] = url.userInfo.split(':').map(Uri.decodeComponent).toList();
+      workspace.connect('$user@${url.host}:${url.port}', {
+        'driver': 'nucleus',
+        'host': url.host,
+        'port': url.hasPort ? url.port : 20035,
+        'user': user,
+        'password': rest.join(':'),
+        'database': url.pathSegments.firstOrNull ?? 'nucleus',
+      });
+    }
+  }
 
   @override
   void dispose() {

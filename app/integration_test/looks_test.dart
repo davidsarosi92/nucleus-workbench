@@ -15,6 +15,19 @@ import 'package:workbench/main.dart';
 
 const shots = String.fromEnvironment('SHOTS');
 
+/// A nucleus server on this machine with the demo tables: pictures of it too.
+const server = int.fromEnvironment('SERVER');
+
+const join = '''
+SELECT o.id, c.name, c.city, o.placed, o.paid,
+       sum(l.quantity * p.price) AS total
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+JOIN order_lines l ON l.order_id = o.id
+JOIN products p ON p.id = l.product_id
+GROUP BY o.id, c.name, c.city, o.placed, o.paid
+ORDER BY total DESC''';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   for (final (name, width, height) in [('desktop', 1200.0, 760.0), ('phone', 390.0, 800.0)]) {
@@ -78,6 +91,29 @@ void main() {
       await t.pump();
       await t.enterText(find.byType(TextField), 'SELECT c.name, o.total\nFROM customers c\nJOIN ');
       await shot('editor');
+      if (server != 0) {
+        w.connect('nucleus@127.0.0.1:$server', {
+          'driver': 'nucleus',
+          'host': '127.0.0.1',
+          'port': server,
+          'user': 'nucleus',
+          'password': 'nucleus',
+        });
+        for (var i = 0; w.tables.isEmpty && i < 500; i++) {
+          await t.pump(const Duration(milliseconds: 20));
+        }
+        await run(join);
+        if (name == 'desktop') await t.tap(find.text('orders'));
+        await shot('server');
+        home.show(0);
+        await shot('server-tables');
+        home.sql.text = 'SELECT nme FROM customers';
+        home.run();
+        for (var i = 0; w.running && i < 500; i++) {
+          await t.pump(const Duration(milliseconds: 20));
+        }
+        await shot('server-error');
+      }
       w.disconnect();
       await t.pump();
     });
