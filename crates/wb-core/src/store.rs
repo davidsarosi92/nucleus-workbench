@@ -61,13 +61,25 @@ struct Inner {
 
 struct Spill {
     file: File,
-    path: PathBuf,
     end: u64,
 }
 
-impl Drop for Spill {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+/// Makes the file gone with its handle: a crash leaves no rows behind.
+fn temporary(path: &std::path::Path) -> io::Result<File> {
+    let mut o = File::options();
+    o.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let f = o.open(path)?;
+        std::fs::remove_file(path)?;
+        Ok(f)
+    }
+    #[cfg(windows)]
+    {
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, FILE_FLAG_DELETE_ON_CLOSE);
+        o.open(path)
     }
 }
 
@@ -184,14 +196,8 @@ impl ResultSet {
         drop(w);
         let mut spill = lock(&self.spill);
         if spill.is_none() {
-            let mut o = File::options();
-            o.read(true).write(true).create_new(true);
-            // Results may hold personal data: readable by this user alone.
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
             *spill = Some(Spill {
-                file: o.open(&self.spill_path)?,
-                path: self.spill_path.clone(),
+                file: temporary(&self.spill_path)?,
                 end: 0,
             });
         }
@@ -470,8 +476,8 @@ mod tests {
         assert_eq!(u.rows, 100_000);
         assert!(u.memory <= 200_000, "{u:?}");
         assert!(u.disk > 0);
-        let path = s.spill_path.clone();
-        assert!(path.exists());
+        #[cfg(unix)]
+        assert!(!s.spill_path.exists(), "no name is left on the disk");
         assert_eq!(cells(&s.window(5, 1, &[1]))[0].0, 4, "not loaded yet");
         let from = std::time::Instant::now();
         let got = loop {
@@ -485,12 +491,5 @@ mod tests {
         assert_eq!(got, (0, "é5".into()));
         assert_eq!(s.value(50_001, 1).unwrap().unwrap(), "é50001");
         assert!(s.usage().problem.is_none());
-        drop(s);
-        // The pages' thread may hold the last reference for a moment.
-        let from = std::time::Instant::now();
-        while path.exists() {
-            assert!(from.elapsed().as_secs() < 5, "the spill file stays");
-            std::thread::yield_now();
-        }
     }
 }

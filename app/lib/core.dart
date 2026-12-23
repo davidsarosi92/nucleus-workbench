@@ -1,0 +1,151 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// The Rust core. Every call returns at once but [Core.value], which runs
+/// on an isolate of its own.
+library;
+
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+const _asset = 'package:workbench/core';
+
+@Native<Pointer<Uint8> Function(Pointer<Uint8>, Size, Pointer<Size>)>(assetId: _asset, symbol: 'wb_call')
+external Pointer<Uint8> _call(Pointer<Uint8> request, int length, Pointer<Size> out);
+
+@Native<Pointer<Uint8> Function(Uint64, Uint64, Uint32, Pointer<Uint32>, Size, Pointer<Size>)>(
+  assetId: _asset,
+  symbol: 'wb_window',
+)
+external Pointer<Uint8> _window(int run, int first, int count, Pointer<Uint32> columns, int n, Pointer<Size> out);
+
+@Native<Void Function(Pointer<Uint8>, Size)>(assetId: _asset, symbol: 'wb_free')
+external void _free(Pointer<Uint8> data, int length);
+
+class CoreError implements Exception {
+  CoreError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+dynamic _ask(Map<String, Object?> request) => using((arena) {
+  final bytes = utf8.encode(jsonEncode(request));
+  final q = arena<Uint8>(bytes.length)..asTypedList(bytes.length).setAll(0, bytes);
+  final length = arena<Size>();
+  final a = _call(q, bytes.length, length);
+  final Map<String, dynamic> answer;
+  try {
+    answer = jsonDecode(utf8.decode(a.asTypedList(length.value))) as Map<String, dynamic>;
+  } finally {
+    _free(a, length.value);
+  }
+  if (answer['error'] case final String e) throw CoreError(e);
+  return answer['ok'];
+});
+
+/// A column of a result.
+class ResultColumn {
+  ResultColumn(Map<String, dynamic> j)
+    : name = j['name'] as String,
+      type = j['type_name'] as String,
+      numeric = j['numeric'] as bool;
+  final String name;
+  final String type;
+  final bool numeric;
+}
+
+/// Rows of a result, as text; the texts are made when asked for.
+class RowWindow {
+  RowWindow(this.first, Uint8List bytes)
+    : _bytes = bytes,
+      _data = ByteData.sublistView(bytes),
+      rows = ByteData.sublistView(bytes).getUint32(0, Endian.little),
+      columns = ByteData.sublistView(bytes).getUint32(4, Endian.little);
+
+  final int first;
+  final Uint8List _bytes;
+  final ByteData _data;
+  final int rows;
+  final int columns;
+
+  int get _offsets => 8 + ((rows * columns + 3) & ~3);
+  int _flags(int row, int column) => _bytes[8 + row * columns + column];
+  bool isNull(int row, int column) => _flags(row, column) & 1 != 0;
+  bool isCut(int row, int column) => _flags(row, column) & 2 != 0;
+  bool isMissing(int row, int column) => _flags(row, column) & 4 != 0;
+
+  String text(int row, int column) {
+    final i = row * columns + column;
+    final base = _offsets + (rows * columns + 1) * 4;
+    final from = base + _data.getUint32(_offsets + i * 4, Endian.little);
+    final to = base + _data.getUint32(_offsets + i * 4 + 4, Endian.little);
+    return utf8.decode(Uint8List.sublistView(_bytes, from, to));
+  }
+}
+
+class CompletionItem {
+  CompletionItem(Map<String, dynamic> j)
+    : label = j['label'] as String,
+      insert = j['insert'] as String,
+      kind = j['kind'] as String,
+      detail = j['detail'] as String;
+  final String label;
+  final String insert;
+  final String kind;
+  final String detail;
+}
+
+abstract final class Core {
+  static int connect(Map<String, Object?> target, {required String temp, required int memory}) =>
+      _ask({'op': 'connect', 'target': target, 'temp': temp, 'memory': memory}) as int;
+  static Map<String, dynamic> connection(int conn) => _ask({'op': 'conn', 'conn': conn}) as Map<String, dynamic>;
+  static Map<String, dynamic> catalog(int conn) => _ask({'op': 'catalog', 'conn': conn}) as Map<String, dynamic>;
+  static void refresh(int conn) => _ask({'op': 'refresh', 'conn': conn});
+  static void disconnect(int conn) => _ask({'op': 'disconnect', 'conn': conn});
+  static int run(int conn, String sql, {int limit = 0}) =>
+      _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit}) as int;
+  static Map<String, dynamic> status(int run) => _ask({'op': 'status', 'run': run}) as Map<String, dynamic>;
+  static void cancel(int run) => _ask({'op': 'cancel', 'run': run});
+  static void forget(int run) => _ask({'op': 'forget', 'run': run});
+
+  /// A value whole; `null` for NULL. May read the disk.
+  static Future<String?> value(int run, int row, int column) =>
+      Isolate.run(() => _ask({'op': 'value', 'run': run, 'row': row, 'column': column}) as String?);
+
+  static ({int from, List<CompletionItem> items}) complete(int conn, String sql, int caret) {
+    final a = _ask({'op': 'complete', 'conn': conn, 'sql': sql, 'caret': caret}) as Map<String, dynamic>;
+    return (
+      from: a['from'] as int,
+      items: [for (final i in a['items'] as List) CompletionItem(i as Map<String, dynamic>)],
+    );
+  }
+
+  /// The statement at the caret, or null in an empty text.
+  static ({int start, int end})? statementAt(String sql, int caret) {
+    final a = _ask({'op': 'statement', 'sql': sql, 'caret': caret}) as Map<String, dynamic>?;
+    return a == null ? null : (start: a['start'] as int, end: a['end'] as int);
+  }
+
+  /// Kind, start and end of each token.
+  static List<int> tokens(String sql) => (_ask({'op': 'tokens', 'sql': sql}) as List).cast<int>();
+
+  static RowWindow? window(int run, int first, int count, List<int> columns) => using((arena) {
+    final c = arena<Uint32>(columns.length);
+    for (var i = 0; i < columns.length; i++) {
+      c[i] = columns[i];
+    }
+    final length = arena<Size>();
+    final a = _window(run, first, count, c, columns.length, length);
+    if (a == nullptr) return null;
+    try {
+      return RowWindow(first, Uint8List.fromList(a.asTypedList(length.value)));
+    } finally {
+      _free(a, length.value);
+    }
+  });
+}
