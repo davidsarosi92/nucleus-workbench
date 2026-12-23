@@ -1,3 +1,5 @@
+<img src="app/assets/workbench.svg" width="72" alt="">
+
 # nucleus workbench
 
 A database workbench for [nucleus](https://github.com/davidsarosi92/nucleus)
@@ -21,6 +23,13 @@ What it does so far:
   advice, statement statistics and schema as SQL;
 - other databases through their makers' JDBC drivers (Java 17+), added as
   `.jar` files;
+- live queries: a result that keeps itself up to date; tables shown and
+  restored as they were (nucleus with `--history`);
+- plans drawn, with where the time went; queries examined, with fixes; a
+  guided tour of nucleus on a scratch database;
+- tables copied between databases with their keys, into nucleus and
+  PostgreSQL so far: counted on both sides, nothing there replaced;
+- light and dark;
 - results sorted by their heads, exported as CSV, Excel or JSON, copied.
 
 ```sh
@@ -32,6 +41,12 @@ flutter run -d macos
 flutter test integration_test/app_test.dart -d macos    # the app over the real core
 ```
 
+The icons are drawn from `app/assets/workbench.svg` by `tools/icons.py`.
+
 ## License
 
 GNU Affero General Public License, version 3 only: see [LICENSE](LICENSE).
+
+The marks of PostgreSQL, MySQL, MariaDB and SQLite in `app/assets/logos` are
+from [Simple Icons](https://simpleicons.org) (CC0). They are their owners'
+trademarks and only tell which database a connection leads to.

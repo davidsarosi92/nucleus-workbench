@@ -126,17 +126,22 @@ abstract final class Core {
   /// A call that may use the disk, on an isolate of its own.
   static Future<dynamic> slow(Map<String, Object?> request) => Isolate.run(() => _ask(request));
 
-  /// How far a [slow] work given this number is: done and of how many.
-  static (int, int)? progress(int job) {
+  /// How far a [slow] work given this number is: done, of how many, at what.
+  static (int, int, String)? progress(int job) {
     final p = _ask({'op': 'progress', 'job': job}) as List?;
-    return p == null ? null : (p[0] as int, p[1] as int);
+    return p == null ? null : (p[0] as int, p[1] as int, p[2] as String);
   }
 
   static void stopJob(int job) => _ask({'op': 'stop', 'job': job});
 
   static void disconnect(int conn) => _ask({'op': 'disconnect', 'conn': conn});
-  static int run(int conn, String sql, {int limit = 0}) =>
-      _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit}) as int;
+
+  /// With [live] the result is kept up to date until cancelled.
+  static int run(int conn, String sql, {int limit = 0, bool live = false}) =>
+      _ask({'op': 'run', 'conn': conn, 'sql': sql, 'limit': limit, 'live': live}) as int;
+
+  /// The statements of a text.
+  static List<String> statements(String sql) => (_ask({'op': 'statements', 'sql': sql}) as List).cast<String>();
   static Map<String, dynamic> status(int run) => _ask({'op': 'status', 'run': run}) as Map<String, dynamic>;
   static void cancel(int run) => _ask({'op': 'cancel', 'run': run});
   static void forget(int run) => _ask({'op': 'forget', 'run': run});

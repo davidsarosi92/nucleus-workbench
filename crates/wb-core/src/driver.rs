@@ -10,6 +10,7 @@ use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use serde::{Deserialize, Serialize};
 
+use crate::migrate::Dialect;
 use crate::store::ColumnInfo;
 
 /// An error as the user reads it.
@@ -54,6 +55,10 @@ pub struct Caps {
     pub explain: Option<String>,
     /// The same, running it and measuring; for statements that only read.
     pub measure: Option<String>,
+    /// What put before a query has it examined: findings and their fixes.
+    pub check: Option<String>,
+    /// Tables can be copied into it.
+    pub receives: bool,
     /// Queries about the database itself, ready to run.
     pub views: Vec<View>,
 }
@@ -85,6 +90,15 @@ pub trait Sink {
     fn batch(&mut self, batch: RecordBatch) -> Result<Flow, Failure>;
 }
 
+/// A live query's result after a change.
+pub struct Changed {
+    pub columns: Vec<ColumnInfo>,
+    pub rows: RecordBatch,
+    /// Rows that came and went.
+    pub came: u64,
+    pub went: u64,
+}
+
 /// How a statement ended.
 #[derive(Clone, Debug, Default)]
 pub struct Done {
@@ -103,6 +117,19 @@ pub trait Session: Send {
     /// Looks names up in `schema` from now on.
     fn choose_schema(&mut self, _schema: &str) -> Result<(), Failure> {
         Err(Failure::new("this database has no schemas to choose from"))
+    }
+    /// Keeps the query's result up to date: `tell` gets it whole at first
+    /// and after each commit that changes it, and is asked every moment
+    /// whether to go on (with `None` when nothing changed).
+    fn live(&mut self, _sql: &str, _tell: &mut dyn FnMut(Option<Changed>) -> Flow) -> Result<Done, Failure> {
+        Err(Failure::new("this database has no live queries"))
+    }
+    /// Writes a page into a table; both names as SQL.
+    fn load(&mut self, _table: &str, _columns: &str, _page: &RecordBatch) -> Result<(), Failure> {
+        Err(Failure::new("this database cannot be copied into yet"))
+    }
+    fn dialect(&self) -> Dialect {
+        Dialect::Other
     }
     fn txn(&self) -> Txn;
     fn caps(&self) -> Caps;
@@ -135,8 +162,14 @@ pub enum Target {
         #[serde(flatten)]
         files: Certificates,
     },
-    /// The engine in this process: a directory, or `:memory:`.
-    Local { path: String },
+    /// The engine in this process: a directory, or `:memory:` and a name,
+    /// under which it is one database for all who open it.
+    Local {
+        path: String,
+        /// A branch.
+        #[serde(default)]
+        database: Option<String>,
+    },
     /// A driver the user added ([`crate::library`]).
     Jdbc {
         id: String,
@@ -174,7 +207,7 @@ impl std::fmt::Debug for Target {
             Self::Nucleus { host, port, user, database, .. } => {
                 write!(f, "nucleus://{user}@{host}:{port}/{database}")
             }
-            Self::Local { path } => write!(f, "file:{path}"),
+            Self::Local { path, .. } => write!(f, "file:{path}"),
             // What follows may hold a password too.
             Self::Jdbc { url, .. } => f.write_str(url.split(['?', ';']).next().unwrap_or_default()),
         }

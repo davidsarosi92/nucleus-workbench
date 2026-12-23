@@ -3,10 +3,11 @@
 
 //! nucleus: a server over its own protocol, or the engine in this process.
 
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use arrow_array::*;
@@ -15,11 +16,50 @@ use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use nucleus_client::{Batch, Client, ColumnData, Config, Error, Secured, Tls, TxnStatus, Type, Value};
 
 use crate::driver::*;
+use crate::migrate::Dialect;
 use crate::store::ColumnInfo;
 
 const CONNECT: Duration = Duration::from_secs(10);
 /// Rows a batch: a page of the result.
 const BATCH: u32 = 16_384;
+/// A value as the server itself would print it, so that it reads it back the
+/// same: the client's own text leaves an array's elements unquoted.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::Array(items) => {
+            let one = |v: &Value| {
+                if *v == Value::Null {
+                    return "NULL".to_string();
+                }
+                let t = shown(v);
+                let special = |c: char| c.is_whitespace() || matches!(c, '{' | '}' | ',' | '"' | '\\');
+                if t.is_empty() || t.eq_ignore_ascii_case("null") || t.contains(special) {
+                    format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
+                } else {
+                    t
+                }
+            };
+            format!("{{{}}}", items.iter().map(one).collect::<Vec<_>>().join(","))
+        }
+        Value::Interval { months, days, micros } => {
+            let (sign, us) = (if *micros < 0 { "-" } else { "" }, micros.unsigned_abs());
+            let mut t = format!(
+                "{months} mons {days} days {sign}{:02}:{:02}:{:02}",
+                us / 3_600_000_000,
+                us / 60_000_000 % 60,
+                us / 1_000_000 % 60
+            );
+            if us % 1_000_000 != 0 {
+                t.push_str(format!(".{:06}", us % 1_000_000).trim_end_matches('0'));
+            }
+            t
+        }
+        v => v.to_string(),
+    }
+}
+
+/// Rows a live query may have.
+const LIVE: usize = 100_000;
 /// 2000-01-01 as days since 1970-01-01.
 const EPOCH_DAYS: i32 = 10_957;
 const EPOCH_US: i64 = EPOCH_DAYS as i64 * 86_400_000_000;
@@ -51,7 +91,7 @@ pub struct Nucleus {
     client: Client,
     breaker: Option<Signal>,
     /// The engine, when it runs here (closed after its session).
-    _local: Option<nucleus_embedded::Database>,
+    _local: Option<Arc<nucleus_embedded::Database>>,
 }
 
 fn failure(e: Error) -> Failure {
@@ -179,12 +219,47 @@ impl Nucleus {
         Err(last)
     }
 
-    pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
-        let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
+    /// `:memory:` and a name: one database for all who open it while any
+    /// has it open.
+    pub fn shared(path: &str, options: &str, branch: Option<&str>) -> Result<Self, Failure> {
+        type Open = Mutex<HashMap<String, Weak<nucleus_embedded::Database>>>;
+        static OPEN: OnceLock<Open> = OnceLock::new();
+        if !path.starts_with(nucleus_embedded::MEMORY) || path == nucleus_embedded::MEMORY {
+            return Self::local(path, options).and_then(|s| match branch {
+                Some(b) => Self::session(s._local.clone().expect("local"), b),
+                None => Ok(s),
+            });
+        }
+        let db = {
+            let mut open = OPEN.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner());
+            open.retain(|_, d| d.strong_count() > 0);
+            match open.get(path).and_then(Weak::upgrade) {
+                Some(d) => d,
+                None => {
+                    let d = nucleus_embedded::Database::open(nucleus_embedded::MEMORY, options);
+                    let d = Arc::new(d.map_err(Failure::new)?);
+                    open.insert(path.into(), Arc::downgrade(&d));
+                    d
+                }
+            }
+        };
+        Self::session(db, branch.unwrap_or("nucleus"))
+    }
+
+    fn session(db: Arc<nucleus_embedded::Database>, database: &str) -> Result<Self, Failure> {
         let pipe = db.connect().map_err(Failure::new)?;
-        let config = Config { client_name: "nucleus workbench".into(), ..Config::default() };
+        let config = Config {
+            client_name: "nucleus workbench".into(),
+            database: database.into(),
+            ..Config::default()
+        };
         let client = Client::over(Box::new(pipe), config).map_err(failure)?;
         Ok(Self { client, breaker: None, _local: Some(db) })
+    }
+
+    pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
+        let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
+        Self::session(Arc::new(db), "nucleus")
     }
 
     pub fn client(&mut self) -> &mut Client {
@@ -269,21 +344,86 @@ impl Session for Nucleus {
                 referenced_columns: texts(&r[3]),
             });
         }
-        // The engine in this process has no second connection to a branch.
-        if self._local.is_none() {
-            // A server before branches is no failure.
-            for r in self
-                .client
-                .rows("SELECT name, current FROM nc_catalog.branches ORDER BY name <> 'main', name", &[])
-                .unwrap_or_default()
-            {
-                if r[1] == Value::Bool(true) {
-                    c.branch = r[0].to_string();
-                }
-                c.branches.push(r[0].to_string());
+        // A server before branches is no failure.
+        for r in self
+            .client
+            .rows("SELECT name, current FROM nc_catalog.branches ORDER BY name <> 'main', name", &[])
+            .unwrap_or_default()
+        {
+            if r[1] == Value::Bool(true) {
+                c.branch = r[0].to_string();
             }
+            c.branches.push(r[0].to_string());
         }
         Ok(c)
+    }
+
+    fn live(&mut self, sql: &str, tell: &mut dyn FnMut(Option<Changed>) -> Flow) -> Result<Done, Failure> {
+        let mut s = self.client.subscribe(sql.trim().trim_end_matches(';'), &[]).map_err(failure)?;
+        let numeric = |t: &Type| {
+            matches!(t, Type::SmallInt | Type::Integer | Type::Int | Type::Real | Type::Float | Type::Numeric)
+        };
+        let columns: Vec<ColumnInfo> = s
+            .columns()
+            .iter()
+            .map(|c| ColumnInfo {
+                name: c.name.clone(),
+                type_name: type_name(&c.ty),
+                numeric: numeric(&c.ty),
+            })
+            .collect();
+        let schema = Arc::new(Schema::new(
+            columns.iter().map(|c| Field::new(&c.name, DataType::Utf8, true)).collect::<Vec<_>>(),
+        ));
+        let (mut came, mut went) = (s.rows().len() as u64, 0);
+        let mut changed = true;
+        let end = loop {
+            if s.rows().len() > LIVE {
+                break Err(Failure::new(format!("a live query keeps at most {LIVE} rows: narrow it")));
+            }
+            let news = changed.then(|| {
+                let arrays = (0..columns.len())
+                    .map(|c| {
+                        Arc::new(StringArray::from_iter(s.rows().iter().map(|r| match &r[c] {
+                            Value::Null => None,
+                            Value::Bool(b) => Some(b.to_string()),
+                            v => Some(shown(v)),
+                        }))) as ArrayRef
+                    })
+                    .collect();
+                let options = RecordBatchOptions::new().with_row_count(Some(s.rows().len()));
+                let rows = RecordBatch::try_new_with_options(schema.clone(), arrays, &options);
+                Changed { columns: columns.clone(), rows: rows.expect("as the schema"), came, went }
+            });
+            if tell(news) == Flow::Stop {
+                break Ok(());
+            }
+            match s.changes(&mut self.client, 250) {
+                Ok(c) => {
+                    changed = !c.is_empty();
+                    let sum = |up: bool| {
+                        c.iter().filter(|c| (c.diff > 0) == up).map(|c| c.diff.unsigned_abs()).sum()
+                    };
+                    (came, went) = (sum(true), sum(false));
+                }
+                Err(e) => return Err(failure(e)), // the server ended it
+            }
+        };
+        let count = s.rows().len() as u64;
+        s.close(&mut self.client).map_err(failure)?;
+        end.map(|()| Done { command: "LIVE".into(), count })
+    }
+
+    fn load(&mut self, table: &str, columns: &str, page: &RecordBatch) -> Result<(), Failure> {
+        let csv = crate::migrate::csv(page);
+        self.client
+            .copy_in(&format!("COPY {table} ({columns}) FROM STDIN (FORMAT csv)"), &mut &csv[..])
+            .map(|_| ())
+            .map_err(failure)
+    }
+
+    fn dialect(&self) -> Dialect {
+        Dialect::Nucleus
     }
 
     fn txn(&self) -> Txn {
@@ -300,7 +440,9 @@ impl Session for Nucleus {
             cancel: false,
             as_of: true,
             live: true,
-            branches: self._local.is_none(),
+            branches: true,
+            receives: true,
+            check: Some("ANALYZE QUERY".into()),
             explain: Some("EXPLAIN".into()),
             measure: Some("EXPLAIN ANALYZE".into()),
             views: VIEWS.to_vec(),
@@ -401,11 +543,7 @@ fn arrow_batch(schema: &Arc<Schema>, types: &[Type], b: &Batch) -> Result<Record
                 for r in 0..rows {
                     match b.value(r, i).map_err(failure)? {
                         Value::Null => s.append_null(),
-                        v => {
-                            use std::fmt::Write;
-                            let _ = write!(s, "{v}");
-                            s.append_value("");
-                        }
+                        v => s.append_value(shown(&v)),
                     }
                 }
                 Arc::new(s.finish())

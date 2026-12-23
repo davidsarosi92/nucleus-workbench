@@ -17,14 +17,19 @@ use wb_core::driver::{Failure, Session, Target};
 use wb_core::export::{self, Options};
 use wb_core::home::{Entry, Forgetful, Home, Keychain, Vault};
 use wb_core::library::Library;
+use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
 use wb_core::{complete, sql};
 
+type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
+
 #[derive(Default)]
 struct App {
     conns: HashMap<u64, Arc<Conn>>,
+    /// How each was opened: for a session beside it.
+    openers: HashMap<u64, SharedOpener>,
     runs: HashMap<u64, (u64, Arc<Run>)>,
     /// Runs shown in another order than theirs.
     sorted: HashMap<u64, Arc<ResultSet>>,
@@ -40,7 +45,7 @@ fn app() -> MutexGuard<'static, App> {
 /// A run's rows in the order they are shown in.
 fn shown(run: u64) -> Option<Arc<ResultSet>> {
     let a = app();
-    a.sorted.get(&run).cloned().or_else(|| a.runs.get(&run).and_then(|(_, r)| r.result().cloned()))
+    a.sorted.get(&run).cloned().or_else(|| a.runs.get(&run).and_then(|(_, r)| r.result()))
 }
 
 /// Does `f`, its progress there to ask for and to stop by its number.
@@ -142,25 +147,31 @@ fn answer(q: &Value) -> Result<Value, String> {
             // A branch of what is named, instead of its own database.
             let branch = q["branch"].as_str().map(str::to_string);
             let of = move |mut t: Target| {
-                if let (Some(b), Target::Nucleus { database, .. }) = (&branch, &mut t) {
-                    database.clone_from(b);
+                match (&branch, &mut t) {
+                    (Some(b), Target::Nucleus { database, .. }) => database.clone_from(b),
+                    (Some(b), Target::Local { database, .. }) => *database = Some(b.clone()),
+                    _ => {}
                 }
                 t
             };
-            let opener: Opener = if let Some(id) = q["saved"].as_str() {
+            let opener: SharedOpener = if let Some(id) = q["saved"].as_str() {
                 // On the connection's thread: the keychain may ask the user.
                 let id = id.to_string();
-                Box::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)))
+                Arc::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)))
             } else {
                 let target: Target =
                     serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
                 let target = of(target);
-                Box::new(move || open(&target))
+                Arc::new(move || open(&target))
             };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
             let id = next();
-            let c = Conn::open(opener, limits);
-            app().conns.insert(id, Arc::new(c));
+            let own = Arc::clone(&opener);
+            let c = Conn::open(Box::new(move || own()) as Opener, limits);
+            let mut a = app();
+            a.conns.insert(id, Arc::new(c));
+            a.openers.insert(id, opener);
+            drop(a);
             json!(id)
         }
         "conn" => json(&conn()?.status()),
@@ -186,14 +197,20 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "disconnect" => {
             let id = number("conn")?;
-            let c = app().conns.remove(&id);
+            let c = {
+                let mut a = app();
+                a.openers.remove(&id);
+                a.conns.remove(&id)
+            };
             if let Some(c) = c {
                 c.abandon();
             }
             Value::Null
         }
         "run" => {
-            let r = conn()?.run(text("sql")?, number("limit")?);
+            let (c, sql) = (conn()?, text("sql")?);
+            let r =
+                if q["live"].as_bool() == Some(true) { c.live(sql) } else { c.run(sql, number("limit")?) };
             let id = next();
             app().runs.insert(id, (number("conn")?, r));
             json!(id)
@@ -205,7 +222,11 @@ fn answer(q: &Value) -> Result<Value, String> {
             s
         }
         "progress" => match app().jobs.get(&number("job")?) {
-            Some(p) => json!([p.done.load(Ordering::Relaxed), p.of.load(Ordering::Relaxed)]),
+            Some(p) => json!([
+                p.done.load(Ordering::Relaxed),
+                p.of.load(Ordering::Relaxed),
+                *p.note.lock().unwrap_or_else(|e| e.into_inner())
+            ]),
             None => Value::Null,
         },
         "stop" => {
@@ -241,7 +262,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         "sort" => {
             let id = number("run")?;
             let (_, r) = run()?;
-            let set = r.result().cloned().ok_or("no result")?;
+            let set = r.result().ok_or("no result")?;
             // Without a column: as the server gave it.
             let new = match q["column"].as_u64() {
                 None => None,
@@ -267,6 +288,24 @@ fn answer(q: &Value) -> Result<Value, String> {
             let o: Options = serde_json::from_value(q["options"].clone()).map_err(|e| e.to_string())?;
             let path = PathBuf::from(text("path")?);
             json(&job(number("job")?, |p| export::export(&set, &o, &path, p))?)
+        }
+        "migrate" => {
+            let opener = |k: &str| {
+                let id = number(k)?;
+                app().openers.get(&id).cloned().ok_or_else(|| "no such connection".to_string())
+            };
+            let plan: migrate::Plan = serde_json::from_value(q["plan"].clone()).map_err(|e| e.to_string())?;
+            // Sessions of their own: the pages stay free.
+            let session = |k: &str, schema: &str| {
+                let mut s = opener(k)?().map_err(|e| e.message)?;
+                if let Some(name) = q[schema].as_str().filter(|n| !n.is_empty()) {
+                    s.choose_schema(name).map_err(|e| e.message)?;
+                }
+                Ok::<_, String>(s)
+            };
+            let (mut from, mut to) = (session("from", "from_schema")?, session("to", "to_schema")?);
+            let r = job(number("job")?, |p| migrate::migrate(&mut *from, &mut *to, &plan, p));
+            json(&r.map_err(|e| e.message)?)
         }
         "copy" => {
             let set = shown(number("run")?).ok_or("no result")?;
@@ -321,6 +360,10 @@ fn answer(q: &Value) -> Result<Value, String> {
                 Some(r) => json!({ "start": to_utf16(s, r.start), "end": to_utf16(s, r.end) }),
                 None => Value::Null,
             }
+        }
+        "statements" => {
+            let s = text("sql")?;
+            json!(sql::statements(s).into_iter().map(|r| &s[r]).collect::<Vec<_>>())
         }
         "tokens" => {
             // Kind, start and end of each, in one pass over the text.

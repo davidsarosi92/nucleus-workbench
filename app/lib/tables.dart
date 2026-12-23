@@ -3,11 +3,15 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'migrate.dart';
 import 'model.dart';
+import 'past.dart';
+import 'status_bar.dart';
 
 /// The schema to work in, its tables, and their columns.
 class TablesPanel extends StatefulWidget {
-  const TablesPanel(this.w, {super.key, required this.touch, required this.onShow, required this.onBranch});
+  const TablesPanel(this.app, this.w, {super.key, required this.touch, required this.onShow, required this.onBranch});
+  final AppState app;
   final Workspace w;
   final bool touch;
   final void Function(DbTable) onShow;
@@ -54,9 +58,7 @@ class _TablesPanelState extends State<TablesPanel> {
       ),
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
-    String quoted(String s) => '"${s.replaceAll('"', '""')}"';
-    final from = w.branch == 'main' ? '' : ' FROM ${quoted(w.branch)}';
-    w.execute('CREATE BRANCH ${quoted(name.trim())}$from');
+    w.createBranch(name.trim());
   }
 
   @override
@@ -211,6 +213,36 @@ class _TablesPanelState extends State<TablesPanel> {
                               constraints: BoxConstraints.tightFor(width: touch ? 48 : 26, height: touch ? 48 : 26),
                               icon: Icon(Icons.play_arrow, size: touch ? 20 : 15),
                               onPressed: () => widget.onShow(t),
+                            ),
+                            SizedBox.square(
+                              dimension: touch ? 48 : 26,
+                              child: PopupMenuButton<VoidCallback>(
+                                tooltip: 'More',
+                                padding: EdgeInsets.zero,
+                                iconSize: touch ? 20 : 15,
+                                icon: const Icon(Icons.more_vert),
+                                onSelected: (f) => f(),
+                                itemBuilder: (_) => [
+                                  if (w.canLive)
+                                    PopupMenuItem(
+                                      enabled: !w.running,
+                                      value: () {
+                                        if (w.follow('SELECT * FROM ${t.sql}') case final why?) say(context, why);
+                                      },
+                                      child: const Text('Follow its changes'),
+                                    ),
+                                  if (w.canPast)
+                                    PopupMenuItem(
+                                      enabled: !w.running,
+                                      value: () => showPast(context, w, t),
+                                      child: const Text('As it was…'),
+                                    ),
+                                  PopupMenuItem(
+                                    value: () => showMigrate(context, widget.app, w, table: t),
+                                    child: const Text('Copy to another database…'),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),

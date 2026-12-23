@@ -202,6 +202,19 @@ class SettingsPage extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              Text('Appearance', style: Theme.of(context).textTheme.titleMedium),
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 24),
+                child: SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.system, label: Text('As the system')),
+                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                  ],
+                  selected: {themeMode.value},
+                  onSelectionChanged: (s) => app.setTheme(s.first),
+                ),
+              ),
               Text('Quick export', style: Theme.of(context).textTheme.titleMedium),
               const Text('What the export button does at once; the Export… window starts from here too.'),
               ExportForm(app.export, app.setExport),

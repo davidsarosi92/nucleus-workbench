@@ -1,0 +1,204 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:workbench/core.dart';
+import 'package:workbench/main.dart';
+import 'package:workbench/migrate.dart';
+import 'package:workbench/model.dart';
+import 'package:workbench/past.dart';
+import 'package:workbench/plan.dart';
+
+import 'support.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(useOwnFolder);
+
+  Future<void> start(WidgetTester t) async {
+    await t.pumpWidget(const WorkbenchApp());
+    await t.pump(const Duration(milliseconds: 200));
+  }
+
+  String cell(Workspace w, int row, int column) => Core.window(w.run!, row, 1, [column])!.text(0, 0);
+
+  testWidgets('the tour, every step of it', (t) async {
+    await start(t);
+    await t.tap(find.text('Tour of nucleus'));
+    await t.until('the tour', () => t.app.active?.tour != null);
+    final w = t.workspace;
+    await t.until('its database', () => w.linkState == 'ready');
+    final steps = w.tour!.steps;
+    expect(steps.length, greaterThan(10));
+    for (var i = 0; i < steps.length; i++) {
+      await t.pump();
+      expect(w.tour!.at, i);
+      expect(steps[i].text, isNotEmpty);
+      await t.tap(find.text('Run this step'));
+      await t.until('step ${i + 1}', () => !w.running && w.results.length == Core.statements(steps[i].sql).length);
+      expect(w.phase, 'done', reason: '${steps[i].title}: ${w.error}');
+      if (w.results.length > 1) {
+        final last = w.run;
+        await t.pump();
+        w.choose(w.results.first.run);
+        await t.pump();
+        expect(w.run, isNot(last));
+      }
+      if (i + 1 < steps.length) await t.tap(find.text('Next'));
+    }
+    t.app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('a plan drawn, and a query examined', (t) async {
+    await start(t);
+    final w = t.app.scratch('S');
+    await t.run('CREATE TABLE o (id int PRIMARY KEY, c int)');
+    await t.run('INSERT INTO o SELECT i, i % 9 FROM generate_series(1, 20000) AS g(i)');
+    w.sql.text = 'SELECT c, count(*) FROM o WHERE id > 5 GROUP BY c';
+    expect(w.explain(measure: true), isNull);
+    await t.until('the plan', () => !w.running && w.rows > 0);
+    await t.pump();
+    expect(find.byType(PlanView), findsOneWidget);
+    expect(find.textContaining('× off'), findsWidgets);
+    w.sql.text = 'SELECT * FROM o WHERE c = 5';
+    expect(w.examine(), isNull);
+    await t.until('the findings', () => !w.running && w.rows > 0);
+    await t.pump();
+    await t.tap(find.text('Put in the editor').first);
+    expect(w.sql.text, contains('CREATE INDEX ON o (c)'));
+    w.sql.text = 'DELETE FROM o';
+    expect(w.explain(measure: true), isNotNull);
+    expect(w.examine(), isNotNull);
+    expect(w.follow(), isNotNull);
+    t.app.close(w);
+    await t.pump();
+
+    // PostgreSQL's plans too: a loop's time times its loops.
+    final p = readPlan([
+      'Nested Loop  (cost=0.29..9.32 rows=1 width=8) (actual time=0.010..5.000 rows=3.00 loops=1)',
+      '  Join Filter: (a.x = b.x)',
+      '  ->  Seq Scan on a  (cost=0.00..1.01 rows=1 width=4) (actual time=0.005..1.000 rows=1.00 loops=1)',
+      '  ->  Index Scan on b  (cost=0.29..8.31 rows=1 width=4) (actual time=0.004..1.500 rows=3.00 loops=2)',
+      'Planning Time: 0.1 ms',
+    ]);
+    expect(p.nodes.map((n) => (n.depth, n.text)), [(0, 'Nested Loop'), (1, 'Seq Scan on a'), (1, 'Index Scan on b')]);
+    expect(p.nodes.map((n) => n.own), [1.0, 1.0, 3.0]);
+    expect(p.nodes[0].details, ['Join Filter: (a.x = b.x)']);
+    expect(p.notes, ['Planning Time: 0.1 ms']);
+  });
+
+  testWidgets('a result that keeps itself up to date', (t) async {
+    await start(t);
+    final w = t.app.scratch('S');
+    await t.run('CREATE TABLE o (id int PRIMARY KEY, n int)');
+    await t.run('INSERT INTO o VALUES (1, 10)');
+    final writer = t.app.another(w);
+    await t.until('the page', () => writer.linkState == 'ready' && writer.tables.isNotEmpty);
+    t.app.show(w);
+    await t.pump();
+    expect(w.follow('SELECT id, n FROM o ORDER BY id'), isNull);
+    await t.until('it is live', () => w.live && w.rows == 1);
+    expect(w.working, isFalse);
+    final before = w.revision;
+    writer.execute('INSERT INTO o VALUES (2, 20), (3, 30)');
+    await t.until('the rows', () => w.rows == 3);
+    expect(w.revision, greaterThan(before));
+    await t.until('the writer', () => !writer.running);
+    writer.execute('UPDATE o SET n = 11 WHERE id = 1');
+    await t.until('the change', () => [for (var i = 0; i < 3; i++) cell(w, i, 1)].contains('11'));
+    await t.pump();
+    expect(find.textContaining('Live · 3 rows'), findsOneWidget);
+    w.stop();
+    await t.until('its end', () => !w.running);
+    expect((w.phase, w.rows), ('done', 3));
+    await t.run('SELECT 1');
+    for (final x in [w, writer]) {
+      t.app.close(x);
+    }
+    await t.pump();
+  });
+
+  testWidgets('a table as it was', (t) async {
+    await start(t);
+    final w = t.app.scratch('S');
+    await t.run('CREATE TABLE o (id int PRIMARY KEY)');
+    await t.run('INSERT INTO o VALUES (1), (2)');
+    await t.until('the table', () => w.tables.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    final then = DateTime.now().toString();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await t.run('DELETE FROM o');
+    for (final (button, rows) in [('Show', 2), ('Restore', 2)]) {
+      showPast(t.element(find.byType(WorkspaceView)), w, w.tables.first);
+      await t.pump(const Duration(milliseconds: 400));
+      await t.enterText(find.descendant(of: find.byType(PastDialog), matching: find.byType(TextField)).first, then);
+      await t.tap(find.text(button));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.until('the rows then', () => !w.running);
+      expect(w.phase, 'done', reason: '${w.error}');
+      if (button == 'Show') expect(w.rows, rows);
+    }
+    await t.until('the new table', () => w.tables.any((x) => x.name == 'o_restored'));
+    await t.run('SELECT * FROM o_restored');
+    expect(w.rows, 2);
+    t.app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('tables copied, first on a branch', (t) async {
+    await start(t);
+    final to = t.app.scratch('To');
+    await t.until('it', () => to.linkState == 'ready' && to.branches.isNotEmpty);
+    final from = t.app.scratch('From');
+    await t.run('CREATE TABLE p (id int PRIMARY KEY, name text NOT NULL)');
+    await t.run("INSERT INTO p SELECT i, 'n' || i::text FROM generate_series(1, 30000) AS g(i)");
+    await t.run('CREATE TABLE q (id int PRIMARY KEY, p int REFERENCES p (id))');
+    await t.run('INSERT INTO q VALUES (1, 1)');
+    await t.until('the tables', () => from.tables.length == 2);
+    Future<void> copy({required bool branch}) async {
+      showMigrate(t.element(find.byType(Home)), t.app, from);
+      await t.pump(const Duration(milliseconds: 400));
+      final f = t.state<MigrateFormState>(find.byType(MigrateForm));
+      expect(f.target, to);
+      f.branch = branch;
+      await t.tap(find.text('Copy'));
+      await t.until('the report', () => f.report != null);
+      await t.pump();
+      expect(f.report!.map((r) => (r['state'], r['rows'])).toSet(), {('copied', 30000), ('copied', 1)});
+      await t.tap(find.text('Close'));
+      await t.pump(const Duration(milliseconds: 400));
+    }
+
+    await copy(branch: true);
+    final trial = t.workspace;
+    expect(trial.branch, startsWith('copy-'));
+    await t.until('the copies', () => trial.tables.length == 2);
+    expect(to.tables, isEmpty);
+    await copy(branch: false);
+    await t.until('the copies', () => to.tables.length == 2);
+    t.app.show(to);
+    await t.pump();
+    await t.run('SELECT count(*) FROM p');
+    expect(cell(to, 0, 0), '30000');
+    for (final w in [...t.app.open]) {
+      t.app.close(w);
+    }
+    await t.pump();
+  });
+
+  testWidgets('light and dark, remembered', (t) async {
+    await start(t);
+    Brightness now() => Theme.of(t.element(find.byType(Home))).brightness;
+    for (final (m, b) in [(ThemeMode.dark, Brightness.dark), (ThemeMode.light, Brightness.light)]) {
+      await t.app.setTheme(m);
+      await t.until('$m', () => now() == b);
+    }
+    themeMode.value = ThemeMode.system;
+    await t.app.load();
+    expect(themeMode.value, ThemeMode.light);
+    await t.app.setTheme(ThemeMode.system);
+  });
+}

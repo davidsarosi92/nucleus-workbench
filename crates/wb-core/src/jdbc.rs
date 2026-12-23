@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver::*;
 use crate::library::{Library, java};
+use crate::migrate::Dialect;
 use crate::store::{ColumnInfo, lock};
 
 /// What JDBC leaves to each database, by the address's start.
@@ -55,6 +56,7 @@ pub struct Jdbc {
     number: Arc<AtomicU64>,
     explain: Option<String>,
     measure: Option<String>,
+    dialect: Dialect,
 }
 
 fn put(b: &mut Vec<u8>, s: &str) {
@@ -138,6 +140,7 @@ impl Jdbc {
             server: String::new(),
             txn: Txn::Idle,
             number: Arc::default(),
+            dialect: if url.starts_with("jdbc:postgresql:") { Dialect::Postgres } else { Dialect::Other },
             explain: profile.explain,
             measure: profile.measure,
         };
@@ -324,12 +327,32 @@ impl Session for Jdbc {
         self.expect(b'D').map(|_| ())
     }
 
+    fn load(&mut self, table: &str, columns: &str, page: &RecordBatch) -> Result<(), Failure> {
+        if self.dialect != Dialect::Postgres {
+            return Err(Failure::new("this database cannot be copied into yet"));
+        }
+        for sql in crate::migrate::inserts(table, columns, page) {
+            crate::migrate::run(self, &sql)?;
+        }
+        Ok(())
+    }
+
+    fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
     fn txn(&self) -> Txn {
         self.txn
     }
 
     fn caps(&self) -> Caps {
-        Caps { cancel: true, explain: self.explain.clone(), measure: self.measure.clone(), ..Caps::default() }
+        Caps {
+            cancel: true,
+            receives: self.dialect == Dialect::Postgres,
+            explain: self.explain.clone(),
+            measure: self.measure.clone(),
+            ..Caps::default()
+        }
     }
 
     fn server(&self) -> String {

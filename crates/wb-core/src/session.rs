@@ -12,7 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use arrow_array::RecordBatch;
@@ -34,6 +34,8 @@ pub enum Phase {
     Waiting,
     /// Rows are coming.
     Receiving,
+    /// Kept up to date until stopped.
+    Live,
     Done,
     Failed,
     Cancelled,
@@ -54,6 +56,8 @@ struct RunState {
     first_row_ms: Option<u64>,
     elapsed_ms: Option<u64>,
     truncated: bool,
+    /// Grows when a live result changed; what came and went then.
+    changes: (u64, u64, u64),
 }
 
 /// One statement and its result.
@@ -61,7 +65,9 @@ pub struct Run {
     pub sql: String,
     /// Rows to keep (0: all).
     limit: u64,
-    result: OnceLock<Arc<ResultSet>>,
+    live: bool,
+    /// A live run's is replaced at each change.
+    result: Mutex<Option<Arc<ResultSet>>>,
     state: Mutex<RunState>,
     cancel: AtomicBool,
     born: Instant,
@@ -83,15 +89,18 @@ pub struct RunStatus {
     pub cancelling: bool,
     /// Stopped at the row limit.
     pub truncated: bool,
+    /// How often a live result changed; rows that came and went then.
+    pub changes: (u64, u64, u64),
     pub usage: Option<Usage>,
 }
 
 impl Run {
-    fn new(sql: String, limit: u64) -> Self {
+    fn new(sql: String, limit: u64, live: bool) -> Self {
         Self {
             sql,
             limit,
-            result: OnceLock::new(),
+            live,
+            result: Mutex::new(None),
             state: Mutex::new(RunState {
                 phase: Phase::Queued,
                 command: String::new(),
@@ -101,6 +110,7 @@ impl Run {
                 first_row_ms: None,
                 elapsed_ms: None,
                 truncated: false,
+                changes: (0, 0, 0),
             }),
             cancel: AtomicBool::new(false),
             born: Instant::now(),
@@ -112,15 +122,15 @@ impl Run {
         self.beat.store(self.born.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
 
-    pub fn result(&self) -> Option<&Arc<ResultSet>> {
-        self.result.get()
+    pub fn result(&self) -> Option<Arc<ResultSet>> {
+        lock(&self.result).clone()
     }
 
     pub fn status(&self) -> RunStatus {
         let s = lock(&self.state);
         let silent =
             (self.born.elapsed().as_millis() as u64).saturating_sub(self.beat.load(Ordering::Relaxed));
-        let working = matches!(s.phase, Phase::Waiting | Phase::Receiving);
+        let working = matches!(s.phase, Phase::Waiting | Phase::Receiving | Phase::Live);
         RunStatus {
             phase: s.phase,
             command: s.command.clone(),
@@ -134,8 +144,27 @@ impl Run {
             stalled: working && silent > STALLED_MS,
             cancelling: self.cancel.load(Ordering::Relaxed) && !s.phase.over(),
             truncated: s.truncated,
-            usage: self.result.get().map(|r| r.usage()),
+            changes: s.changes,
+            usage: self.result().map(|r| r.usage()),
         }
+    }
+
+    /// Takes a live result's news.
+    fn follow(&self, news: Option<Changed>, budget: usize, spill: &std::path::Path) -> Flow {
+        self.sign();
+        if let Some(n) = news {
+            let set = ResultSet::new(n.rows.schema(), n.columns, budget, spill.to_path_buf());
+            // Within memory: a live result is small.
+            let _ = set.push(n.rows);
+            *lock(&self.result) = Some(set);
+            let mut s = lock(&self.state);
+            s.changes = (s.changes.0 + 1, n.came, n.went);
+            if s.phase == Phase::Waiting {
+                s.phase = Phase::Live;
+                s.first_row_ms = s.started.map(|t| t.elapsed().as_millis() as u64);
+            }
+        }
+        if self.cancel.load(Ordering::Relaxed) { Flow::Stop } else { Flow::More }
     }
 
     /// Ends the run, unless it has ended already.
@@ -163,12 +192,15 @@ impl Sink for Keeper<'_> {
     fn columns(&mut self, schema: SchemaRef, columns: Vec<ColumnInfo>) -> Result<(), Failure> {
         self.run.sign();
         let set = ResultSet::new(schema, columns, self.budget, self.spill.clone());
-        self.run.result.set(set).map_err(|_| Failure::new("a statement gave two results"))
+        match lock(&self.run.result).replace(set) {
+            None => Ok(()),
+            Some(_) => Err(Failure::new("a statement gave two results")),
+        }
     }
 
     fn batch(&mut self, mut batch: RecordBatch) -> Result<Flow, Failure> {
         self.run.sign();
-        let set = self.run.result.get().ok_or_else(|| Failure::new("rows before columns"))?;
+        let set = self.run.result().ok_or_else(|| Failure::new("rows before columns"))?;
         let had = set.usage().rows;
         let mut full = false;
         if self.run.limit > 0 && had + batch.num_rows() as u64 >= self.run.limit {
@@ -283,7 +315,17 @@ impl Conn {
     }
 
     pub fn run(&self, sql: &str, limit: u64) -> Arc<Run> {
-        let run = Arc::new(Run::new(sql.into(), limit));
+        self.order(Run::new(sql.into(), limit, false))
+    }
+
+    /// Runs a query and keeps its result up to date until cancelled; the
+    /// connection does nothing else meanwhile.
+    pub fn live(&self, sql: &str) -> Arc<Run> {
+        self.order(Run::new(sql.into(), 0, true))
+    }
+
+    fn order(&self, run: Run) -> Arc<Run> {
+        let run = Arc::new(run);
         let closed = lock(&self.state).link == Link::Closed;
         if closed || self.orders.send(Order::Run(Arc::clone(&run))).is_err() {
             run.finish(Phase::Failed, Done::default(), Some(Failure::lost("the connection is closed")));
@@ -578,8 +620,12 @@ impl Worker {
         run.sign();
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!("{}-{}.pages", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let mut keeper = Keeper { run, budget: self.limits.memory, spill: self.limits.spill.join(name) };
-        let end = guarded(|| session.run(&run.sql, &mut keeper));
+        let (budget, spill) = (self.limits.memory, self.limits.spill.join(name));
+        let end = if run.live {
+            guarded(|| session.live(&run.sql, &mut |news| run.follow(news, budget, &spill)))
+        } else {
+            guarded(|| session.run(&run.sql, &mut Keeper { run, budget, spill }))
+        };
         let txn = session.txn();
         let stopped = run.cancel.load(Ordering::Relaxed);
         // The connection first: who sees the run over may use it again.
@@ -602,7 +648,7 @@ impl Worker {
                 if let Some(set) = run.result() {
                     done.count = set.usage().rows;
                 }
-                run.finish(if stopped { Phase::Cancelled } else { Phase::Done }, done, None);
+                run.finish(if stopped && !run.live { Phase::Cancelled } else { Phase::Done }, done, None);
             }
             Err(e) if stopped && !e.lost => run.finish(Phase::Cancelled, Done::default(), None),
             Err(mut e) => {

@@ -34,6 +34,8 @@ pub struct Progress {
     pub done: AtomicU64,
     pub of: AtomicU64,
     pub stop: AtomicBool,
+    /// What it is at.
+    pub note: std::sync::Mutex<String>,
 }
 
 impl Progress {

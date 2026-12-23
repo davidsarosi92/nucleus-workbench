@@ -15,6 +15,9 @@ import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/main.dart';
+import 'package:workbench/migrate.dart';
+import 'package:workbench/model.dart';
+import 'package:workbench/tour.dart';
 
 import 'support.dart';
 
@@ -56,10 +59,15 @@ void main() {
               key: key,
               child: MediaQuery(
                 data: MediaQueryData(size: Size(width, height)),
-                child: MaterialApp(
-                  debugShowCheckedModeBanner: false,
-                  theme: WorkbenchApp.theme(Brightness.light),
-                  home: const Home(),
+                child: ValueListenableBuilder(
+                  valueListenable: themeMode,
+                  builder: (_, mode, _) => MaterialApp(
+                    debugShowCheckedModeBanner: false,
+                    theme: WorkbenchApp.theme(Brightness.light),
+                    darkTheme: WorkbenchApp.theme(Brightness.dark),
+                    themeMode: mode,
+                    home: const Home(),
+                  ),
                 ),
               ),
             ),
@@ -80,6 +88,8 @@ void main() {
       ]) {
         if (!t.app.saved.any((c) => c.name == n)) await t.app.save(name: n, favourite: favourite, target: target);
       }
+      themeMode.value = ThemeMode.light;
+      await t.pump();
       await shot('connections');
       final app = t.app;
       if (server != 0) {
@@ -114,6 +124,29 @@ void main() {
         t.workspace.explain(measure: true);
         await t.until('the plan', () => !t.workspace.running);
         await shot('plan');
+        t.workspace.sql.text = 'SELECT * FROM orders WHERE customer_id = 5';
+        t.workspace.examine();
+        await t.until('the findings', () => !t.workspace.running);
+        await shot('findings');
+        t.workspace.follow('SELECT id, name FROM customers ORDER BY id LIMIT 50');
+        await t.until('it is live', () => t.workspace.live);
+        await shot('live');
+        themeMode.value = ThemeMode.dark;
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('dark-live');
+        showMigrate(t.element(find.byType(WorkspaceView)), app, first);
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('dark-copy');
+        Navigator.pop(t.element(find.byType(MigrateForm)));
+        await t.pump(const Duration(milliseconds: 500));
+        t.workspace.stop();
+        await t.until('its end', () => !t.workspace.running);
+        await t.run(join);
+        await shot('dark-server');
+        app.show(null);
+        await shot('dark-connections');
+        themeMode.value = ThemeMode.light;
+        await t.pump(const Duration(milliseconds: 500));
       }
       if (jdbc.isNotEmpty) {
         final d = await Core.slow({
@@ -136,7 +169,15 @@ void main() {
         Navigator.pop(t.element(find.byType(ConnectionForm)));
         await t.pump(const Duration(milliseconds: 500));
       }
-      final w = app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:'});
+      await Tour.start(app);
+      await t.until('the tour', () => t.workspace.linkState == 'ready');
+      t.workspace.tour!.at = 1;
+      t.workspace.sql.text = t.workspace.tour!.step.sql;
+      t.workspace.executeAll();
+      await t.until('the step', () => !t.workspace.running);
+      t.part.show(name == 'phone' ? 1 : 2);
+      await shot('tour');
+      final w = app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:looks'});
       await t.pump();
       await t.run('CREATE TABLE customers (id int PRIMARY KEY, name text, joined date)');
       await t.run('CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers(id), total numeric)');

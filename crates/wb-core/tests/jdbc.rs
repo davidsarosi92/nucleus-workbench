@@ -61,6 +61,7 @@ fn postgresqls_driver() {
     let (user, password) =
         (var("WORKBENCH_TEST_USER").unwrap_or_default(), var("WORKBENCH_TEST_PASSWORD").unwrap_or_default());
     let limits = Limits { spill: std::env::temp_dir(), memory: 16 << 20 };
+    let (to_url, to_user, to_password) = (url.clone(), user.clone(), password.clone());
     let (at, id) = (data.clone(), d.id.clone());
     let c = Conn::open(
         Box::new(move || {
@@ -169,6 +170,48 @@ fn postgresqls_driver() {
     assert_eq!(wait(&r).phase, Phase::Cancelled);
     ok(&c, "SELECT 1"); // and none after it
     ok(&c, "DROP TABLE wb_b, wb_a");
+
+    // To PostgreSQL and back: the same rows, keys and types.
+    {
+        use wb_core::migrate::{Plan, State, migrate};
+        let mut here = wb_core::nucleus::Nucleus::local(":memory:", "cache=32MB").unwrap();
+        let mut back = wb_core::nucleus::Nucleus::local(":memory:", "cache=32MB").unwrap();
+        for sql in [
+            "CREATE TABLE wb_people (id int PRIMARY KEY, name text NOT NULL)",
+            "INSERT INTO wb_people SELECT i, 'Ő''s \\ \"' || i::text FROM generate_series(1, 100000) AS g(i)",
+            "CREATE TABLE wb_things (id bigint PRIMARY KEY, who int REFERENCES wb_people (id), n numeric(10,2), \
+             at timestamptz, d date, t time, raw bytea, u uuid, ok boolean, tags text[], f float8, i interval)",
+            "INSERT INTO wb_things VALUES (1, 7, 12.30, '2026-07-02 03:04:05.5+00', '2024-02-29', '01:02:03', \
+             '\\x00ff', '00000000-0000-0000-0000-0000000000ff', true, ARRAY['a,b', 'c', NULL, 'NULL', '', 'x\"y\\z', ' '], 0.1, \
+             INTERVAL '-12 mons 2 days -03:04:05.25'), \
+             (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Infinity', NULL)",
+        ] {
+            here.client().execute(sql, &[]).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+        let library = Library::open(&data).unwrap();
+        let mut pg = Jdbc::connect(&library, &d.id, &to_url, &to_user, &to_password).unwrap();
+        let plan = Plan {
+            tables: ["wb_people", "wb_things"].map(|t| (String::new(), t.to_string())).to_vec(),
+            append: false,
+        };
+        let start = Instant::now();
+        let r = migrate(&mut here, &mut pg, &plan, &Default::default()).unwrap();
+        eprintln!("there in {:?}", start.elapsed());
+        assert!(r.iter().all(|r| r.state == State::Copied && r.notes.is_empty()), "{r:?}");
+        let start = Instant::now();
+        let r = migrate(&mut pg, &mut back, &plan, &Default::default()).unwrap();
+        eprintln!("back in {:?}", start.elapsed());
+        assert!(r.iter().all(|r| r.state == State::Copied && r.notes.is_empty()), "{r:?}");
+        for sql in [
+            "SELECT * FROM wb_things ORDER BY id",
+            "SELECT count(*), md5(string_agg(id::text || name, ',' ORDER BY id)) FROM wb_people",
+            "SELECT table_name, name, nullable, in_primary_key FROM nc_catalog.columns ORDER BY table_name, position",
+            "SELECT table_name, columns, referenced_table FROM nc_catalog.foreign_keys",
+        ] {
+            assert_eq!(here.client().rows(sql, &[]).unwrap(), back.client().rows(sql, &[]).unwrap(), "{sql}");
+        }
+    }
+    ok(&c, "DROP TABLE wb_things, wb_people");
 
     // A jar changed on the disk is not run.
     let stored = library.files(&d.id).unwrap().1.remove(0);

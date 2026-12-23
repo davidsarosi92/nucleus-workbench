@@ -12,7 +12,9 @@ import 'package:material_ui/material_ui.dart';
 import 'connections.dart';
 import 'export.dart';
 import 'main.dart';
+import 'migrate.dart';
 import 'model.dart';
+import 'tour.dart';
 
 typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});
 
@@ -37,22 +39,37 @@ class Menus extends StatelessWidget {
           item(
             'Another page on this connection',
             () => app.another(w!),
-            on: w != null && w.canRepeat,
+            on: w != null,
             keys: _keys(LogicalKeyboardKey.keyT),
           ),
           item('Close this page', () => app.close(w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyW)),
         ],
+        [item('Copy tables to another database…', () => showMigrate(context, app, w!), on: w != null)],
         [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
       ],
       'Query': [
         [
           item('Run', () => w!.executeEditor(), on: idle),
+          item('Run all', () => w!.executeAll(), on: idle),
+          item('Keep up to date', () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
           item('Stop', () => w!.stop(), on: w != null && (w.running || w.job != null)),
         ],
         [
           item('Explain', () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
           item('Run and measure', () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
+          item('Examine', () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
         ],
+      ],
+      'View': [
+        [
+          for (final (m, name) in const [
+            (ThemeMode.system, 'As the system'),
+            (ThemeMode.light, 'Light'),
+            (ThemeMode.dark, 'Dark'),
+          ])
+            item(themeMode.value == m ? '✓ $name' : name, () => app.setTheme(m)),
+        ],
+        [item('Tour of nucleus', () => Tour.start(app))],
       ],
       'Result': [
         [

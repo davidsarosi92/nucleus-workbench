@@ -5,11 +5,14 @@
 library;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'export.dart';
+import 'marks.dart';
 import 'model.dart';
+import 'tour.dart';
 
 class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage(this.app, {super.key});
@@ -34,7 +37,7 @@ class ConnectionsPage extends StatelessWidget {
 
   Widget _tile(BuildContext context, SavedConnection c) => ListTile(
     onTap: () => _open(c),
-    leading: Icon(c.target['driver'] == 'jdbc' ? Icons.extension_outlined : Icons.storage_outlined),
+    leading: DbMark(c.target, size: 26),
     title: Text(c.name),
     subtitle: Text(c.address, maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: Row(
@@ -74,6 +77,16 @@ class ConnectionsPage extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
           children: [
             Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Row(
+                children: [
+                  SvgPicture.asset('assets/workbench.svg', width: 44, height: 44),
+                  const SizedBox(width: 14),
+                  Expanded(child: Text('nucleus workbench', style: t.textTheme.headlineSmall)),
+                ],
+              ),
+            ),
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Wrap(
                 spacing: 8,
@@ -86,9 +99,10 @@ class ConnectionsPage extends StatelessWidget {
                     label: const Text('New connection'),
                   ),
                   OutlinedButton(
-                    onPressed: () => app.connect('Scratch database', target: {'driver': 'local', 'path': ':memory:'}),
+                    onPressed: () => app.scratch('Scratch database'),
                     child: const Text('Scratch database'),
                   ),
+                  OutlinedButton(onPressed: () => Tour.start(app), child: const Text('Tour of nucleus')),
                   IconButton(
                     tooltip: 'Settings',
                     icon: const Icon(Icons.settings_outlined),

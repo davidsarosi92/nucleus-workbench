@@ -5,9 +5,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'core.dart';
 import 'editor.dart';
+import 'tour.dart';
 
 /// Memory a result may take before its rows go to a file.
 final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 << 20;
@@ -29,8 +31,8 @@ class DbTable {
   final String name;
   final List<({String name, String type, bool key})> columns;
 
-  static String _quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
-  String get sql => schema.isEmpty ? _quoted(name) : '${_quoted(schema)}.${_quoted(name)}';
+  static String quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
+  String get sql => schema.isEmpty ? quoted(name) : '${quoted(schema)}.${quoted(name)}';
 }
 
 /// A connection the user keeps.
@@ -124,6 +126,9 @@ class LogEntry {
   bool matches(String search) => '$sql $connection $message'.toLowerCase().contains(search.toLowerCase());
 }
 
+/// Light, dark, or as the system is.
+final themeMode = ValueNotifier(ThemeMode.system);
+
 /// Everything open: the connections at work, those saved, the log.
 class AppState extends ChangeNotifier {
   final List<Workspace> open = [];
@@ -147,7 +152,9 @@ class AppState extends ChangeNotifier {
       final c = await Core.slow({'op': 'saved'}) as List;
       final l = await Core.slow({'op': 'entries', 'search': '', 'most': 1000}) as List;
       final e = await Core.slow({'op': 'setting', 'name': 'export'});
+      final m = await Core.slow({'op': 'setting', 'name': 'theme'});
       if (_disposed) return;
+      themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
       if (e is Map) export = ExportOptions(e.cast());
       saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
       log = [...log, for (final j in l) LogEntry.of(j as Map<String, dynamic>)];
@@ -197,6 +204,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     await Core.slow({'op': 'set_setting', 'name': 'export', 'value': o.values});
   }
+
+  Future<void> setTheme(ThemeMode m) async {
+    themeMode.value = m;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'theme', 'value': m.name});
+  }
+
+  /// A database in memory, there while a page of it is open.
+  Workspace scratch(String name) =>
+      connect(name, target: {'driver': 'local', 'path': ':memory:${DateTime.now().microsecondsSinceEpoch}'});
 
   Future<void> clearLog() async {
     await Core.slow({'op': 'clear_log'});
@@ -296,6 +313,15 @@ class Workspace extends ChangeNotifier {
   final String? _openedBranch;
   final String title;
   final int conn;
+
+  /// Being shown nucleus.
+  Tour? tour;
+
+  /// What it is connected to.
+  Map<String, Object?>? get target => _target ?? _app.saved.where((c) => c.id == _saved).firstOrNull?.target;
+
+  bool sameDatabase(Workspace o) =>
+      _saved == o._saved && mapEquals(_target, o._target) && branch == o.branch && schema == o.schema;
   final sql = SqlController();
   Map<String, dynamic>? link;
   List<DbTable> tables = [];
@@ -305,8 +331,15 @@ class Workspace extends ChangeNotifier {
   String branch = '';
   int? run;
 
+  /// The runs of the statements last started together, [run] among them.
+  List<({int run, String sql})> results = [];
+
+  /// Of them, those to come.
+  List<String> _queue = [];
+  final _orders = <int, (int, bool)>{};
+
   /// The column the result is shown ordered by, and whether downwards.
-  (int, bool)? order;
+  (int, bool)? get order => _orders[run];
 
   /// Changes when the rows shown do.
   int revision = 0;
@@ -315,6 +348,7 @@ class Workspace extends ChangeNotifier {
   List<ResultColumn> columns = [];
   Timer? _timer;
   int _catalog = 0;
+  int _change = 0;
   String _linked = '';
   String _sql = '';
   bool _logged = true;
@@ -323,7 +357,8 @@ class Workspace extends ChangeNotifier {
   int get rows => ((status?['usage'] as Map?)?['rows'] as int?) ?? 0;
   String get linkState => (link?['link'] as String?) ?? 'none';
   String get phase => (status?['phase'] as String?) ?? 'none';
-  bool get running => const {'queued', 'waiting', 'receiving'}.contains(phase);
+  bool get running => const {'queued', 'waiting', 'receiving', 'live'}.contains(phase);
+  bool get live => phase == 'live';
   Map<String, dynamic> get _caps => (link?['caps'] as Map<String, dynamic>?) ?? const {};
   bool get hasResult => run != null && columns.isNotEmpty && !running;
 
@@ -347,7 +382,7 @@ class Workspace extends ChangeNotifier {
         'temp': Directory.systemTemp.path,
       });
       if (run != of) return;
-      order = next;
+      next == null ? _orders.remove(of) : _orders[of!] = next;
       revision++;
     });
   }
@@ -381,6 +416,10 @@ class Workspace extends ChangeNotifier {
 
   bool get canExplain => _caps['explain'] != null;
   bool get canMeasure => _caps['measure'] != null;
+  bool get canCheck => _caps['check'] != null;
+  bool get canLive => _caps['live'] == true;
+  bool get canPast => _caps['as_of'] == true;
+  bool get canReceive => _caps['receives'] == true;
   bool get canBranch => _caps['branches'] == true;
 
   /// Queries about the database itself.
@@ -389,29 +428,77 @@ class Workspace extends ChangeNotifier {
       (name: (v as Map)['name'] as String, sql: v['sql'] as String),
   ];
 
-  /// A scratch database is this session's alone.
-  bool get canRepeat => _target?['driver'] != 'local';
-
   /// At work for long enough to show it.
   bool get working =>
       job != null ||
-      (running && (status!['elapsed_ms'] as int) > 150) ||
-      (const {'connecting', 'busy'}.contains(linkState) && (link!['for_ms'] as int) > 150);
+      (running && !live && (status!['elapsed_ms'] as int) > 150) ||
+      (!live && const {'connecting', 'busy'}.contains(linkState) && (link!['for_ms'] as int) > 150);
 
   bool get stalled => link?['stalled'] == true || status?['stalled'] == true;
   Map<String, dynamic>? get error => status?['error'] as Map<String, dynamic>?;
 
   void execute(String sql) {
     if (running || sql.trim().isEmpty) return;
+    _queue = [];
+    _clear();
+    _start(sql);
+  }
+
+  void _clear() {
     if (job case final j?) Core.stopJob(j.id);
-    if (run case final r?) Core.forget(r);
-    order = null;
+    for (final r in results) {
+      Core.forget(r.run);
+    }
+    results = [];
+    _orders.clear();
+  }
+
+  void _start(String sql, {bool live = false}) {
     revision++;
+    _change = 0;
     columns = [];
     _sql = sql;
     _logged = false;
-    run = Core.run(conn, sql);
+    final r = run = Core.run(conn, sql, live: live);
+    results = [...results, (run: r, sql: sql)];
     poll();
+  }
+
+  /// Runs all of the editor's statements in turn, to the first that fails.
+  void executeAll() {
+    if (running) return;
+    final all = Core.statements(sql.text);
+    if (all.isEmpty) return;
+    _clear();
+    _queue = all.sublist(1);
+    _start(all.first);
+  }
+
+  /// Shows one of [results].
+  void choose(int r) {
+    if (running || job != null || r == run) return;
+    run = r;
+    revision++;
+    columns = [];
+    poll();
+  }
+
+  /// Runs a query and keeps its result up to date; why not, if so.
+  String? follow([String? query]) {
+    final s = (query ?? _chosen())?.trim();
+    if (running) return 'The statement before it is still running.';
+    if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
+      return 'Put the cursor in a SELECT: its result can be kept up to date.';
+    }
+    _queue = [];
+    _clear();
+    _start(s, live: true);
+    return null;
+  }
+
+  void createBranch(String name) {
+    final from = branch == 'main' ? '' : ' FROM ${DbTable.quoted(branch)}';
+    execute('CREATE BRANCH ${DbTable.quoted(name)}$from');
   }
 
   /// Runs the selection, else the statement at the caret.
@@ -438,7 +525,18 @@ class Workspace extends ChangeNotifier {
     return null;
   }
 
+  /// Has the server look for what would make the query better.
+  String? examine() {
+    final s = _chosen()?.trim();
+    if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
+      return 'Put the cursor in a SELECT to have it examined.';
+    }
+    execute('${_caps['check']} $s');
+    return null;
+  }
+
   void stop() {
+    _queue = [];
     if (job case final j?) {
       j.stopping = true;
       Core.stopJob(j.id);
@@ -467,6 +565,11 @@ class Workspace extends ChangeNotifier {
       if (columns.isEmpty && status!['columns'] is List) {
         columns = [for (final j in status!['columns'] as List) ResultColumn(j as Map<String, dynamic>)];
       }
+      final change = (status!['changes'] as List)[0] as int;
+      if (change != _change) {
+        _change = change;
+        revision++;
+      }
     }
     final version = link!['catalog_version'] as int;
     if (version != _catalog) {
@@ -479,6 +582,10 @@ class Workspace extends ChangeNotifier {
       branch = c['branch'] as String;
     }
     _record();
+    if (_queue.isNotEmpty && !running) {
+      if (phase == 'done') return _start(_queue.removeAt(0));
+      _queue = [];
+    }
     notifyListeners();
     final busy = running || job != null || linkState == 'connecting' || linkState == 'busy';
     _timer = Timer(Duration(milliseconds: busy ? 100 : 1000), poll);
@@ -521,7 +628,9 @@ class Workspace extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     if (job case final j?) Core.stopJob(j.id);
-    if (run case final r?) Core.forget(r);
+    for (final r in results) {
+      Core.forget(r.run);
+    }
     Core.disconnect(conn);
     sql.dispose();
     super.dispose();

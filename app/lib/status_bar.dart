@@ -85,6 +85,11 @@ class StatusBar extends StatelessWidget {
     }
     if (w.running && s != null) {
       final time = duration(s['elapsed_ms'] as int);
+      if (w.live && s['cancelling'] != true) {
+        final [times as int, came, went] = s['changes'] as List;
+        final news = times < 2 ? 'no change yet' : 'changed ${times - 1}×, the last time +$came −$went';
+        return 'Live · ${count(w.rows)} rows · $news';
+      }
       if (s['cancelling'] == true) return 'Stopping · $time';
       if (s['stalled'] == true) {
         final where = w.phase == 'waiting' ? 'No answer from the server yet' : 'Rows stopped coming';

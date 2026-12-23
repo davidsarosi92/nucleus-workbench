@@ -24,7 +24,7 @@ fn report(what: &str, mut t: Vec<Duration>) {
 
 fn main() {
     let rows: u64 = std::env::args().nth(1).map_or(10_000_000, |a| a.parse().unwrap());
-    let t = Target::Local { path: ":memory:".into() };
+    let t = Target::Local { path: ":memory:".into(), database: None };
     let limits = Limits { spill: std::env::temp_dir(), memory: 64 << 20 };
     let c = Conn::open(Box::new(move || wb_core::connect(&t, &std::env::temp_dir())), limits);
     let sql = format!(
@@ -75,14 +75,14 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     for (what, column) in [("a number", 2), ("a text", 1)] {
         let from = Instant::now();
-        let s = wb_core::sort::sorted(set, column, true, 96 << 20, dir.join("sort"), &Default::default())
+        let s = wb_core::sort::sorted(&set, column, true, 96 << 20, dir.join("sort"), &Default::default())
             .unwrap();
         println!("sorted by {what} in {:?}, {} MB, {:?}", from.elapsed(), rss_mb(), s.usage());
     }
     for kind in [wb_core::export::Kind::Csv, wb_core::export::Kind::Json, wb_core::export::Kind::Xlsx] {
         let o = wb_core::export::Options { kind, ..Default::default() };
         let from = Instant::now();
-        let w = wb_core::export::export(set, &o, &dir.join("out"), &Default::default()).unwrap();
+        let w = wb_core::export::export(&set, &o, &dir.join("out"), &Default::default()).unwrap();
         println!("{kind:?} in {:?}, {} MB, {w:?}", from.elapsed(), rss_mb());
     }
     std::fs::remove_dir_all(&dir).unwrap();

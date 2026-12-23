@@ -16,7 +16,7 @@ fn limits() -> Limits {
 }
 
 fn local() -> Conn {
-    let t = Target::Local { path: ":memory:".into() };
+    let t = Target::Local { path: ":memory:".into(), database: None };
     Conn::open(Box::new(move || wb_core::connect(&t, &std::env::temp_dir())), limits())
 }
 
@@ -181,4 +181,36 @@ fn a_driver_that_panics_loses_its_connection_only() {
     let s = wait(&c.run("PANIC", 0));
     assert!(s.error.unwrap().message.contains("a bug"));
     assert_eq!(c.status().link, Link::Lost);
+}
+
+#[test]
+fn a_live_query_follows_another_session() {
+    let open = || {
+        let limits = Limits { spill: std::env::temp_dir(), memory: 4 << 20 };
+        let opener = || {
+            let t = Target::Local { path: ":memory:live".into(), database: None };
+            wb_core::connect(&t, &std::env::temp_dir())
+        };
+        Conn::open(Box::new(opener), limits)
+    };
+    let (watcher, writer) = (open(), open());
+    ok(&writer, "CREATE TABLE t (id int PRIMARY KEY, n numeric)");
+    ok(&writer, "INSERT INTO t VALUES (1, 1.5)");
+    let live = watcher.live("SELECT id, n FROM t WHERE n > 1;");
+    until("the first result", || live.status().phase == Phase::Live);
+    assert_eq!(live.status().changes, (1, 1, 0));
+    ok(&writer, "INSERT INTO t VALUES (2, 7), (3, 0)");
+    until("a change", || live.status().changes == (2, 1, 0));
+    ok(&writer, "UPDATE t SET n = n + 1 WHERE id = 1");
+    until("another", || live.status().changes == (3, 1, 1));
+    let set = live.result().unwrap();
+    assert_eq!((set.usage().rows, set.value(1, 1).unwrap().as_deref()), (2, Some("2.5")));
+    watcher.cancel(&live);
+    assert_eq!(wait(&live).phase, Phase::Done);
+    // The connection is free again, and what cannot be live says why.
+    ok(&watcher, "SELECT 1");
+    assert_eq!(wait(&watcher.live("SELECT * FROM nowhere")).error.unwrap().code, "42P01");
+    ok(&writer, "CREATE BRANCH side");
+    let t = Target::Local { path: ":memory:live".into(), database: Some("side".into()) };
+    assert_eq!(wb_core::connect(&t, &std::env::temp_dir()).unwrap().catalog().unwrap().branch, "side");
 }
