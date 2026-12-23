@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
 use arrow_array::RecordBatch;
@@ -66,6 +67,12 @@ struct Spill {
 
 /// Makes the file gone with its handle: a crash leaves no rows behind.
 fn temporary(path: &std::path::Path) -> io::Result<File> {
+    // Two results may be given one name (a sorted one and its pieces): where
+    // an open file keeps its name, as on Windows, they would meet.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let path = std::path::Path::new(&name);
     let mut o = File::options();
     o.read(true).write(true).create_new(true);
     #[cfg(unix)]
