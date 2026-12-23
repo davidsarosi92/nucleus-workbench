@@ -24,18 +24,11 @@ pub struct Failure {
 
 impl Failure {
     pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            ..Self::default()
-        }
+        Self { message: message.into(), ..Self::default() }
     }
 
     pub fn lost(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            lost: true,
-            ..Self::default()
-        }
+        Self { message: message.into(), lost: true, ..Self::default() }
     }
 }
 
@@ -124,6 +117,15 @@ pub enum Target {
     },
     /// The engine in this process: a directory, or `:memory:`.
     Local { path: String },
+    /// A driver the user added ([`crate::library`]).
+    Jdbc {
+        id: String,
+        url: String,
+        #[serde(default)]
+        user: String,
+        #[serde(default)]
+        password: String,
+    },
 }
 
 fn main_database() -> String {
@@ -134,16 +136,12 @@ fn main_database() -> String {
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Nucleus {
-                host,
-                port,
-                user,
-                database,
-                ..
-            } => {
+            Self::Nucleus { host, port, user, database, .. } => {
                 write!(f, "nucleus://{user}@{host}:{port}/{database}")
             }
             Self::Local { path } => write!(f, "file:{path}"),
+            // What follows may hold a password too.
+            Self::Jdbc { url, .. } => f.write_str(url.split(['?', ';']).next().unwrap_or_default()),
         }
     }
 }

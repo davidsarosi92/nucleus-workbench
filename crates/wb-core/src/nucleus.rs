@@ -31,12 +31,7 @@ pub struct Nucleus {
 
 fn failure(e: Error) -> Failure {
     match e {
-        Error::Server(s) => Failure {
-            code: s.code,
-            message: s.message,
-            hint: s.hint,
-            lost: false,
-        },
+        Error::Server(s) => Failure { code: s.code, message: s.message, hint: s.hint, lost: false },
         Error::Io(e) => Failure::lost(e.to_string()),
         Error::Protocol(m) => Failure::lost(m),
         Error::Value(m) => Failure::new(m),
@@ -57,9 +52,7 @@ impl Nucleus {
         tls: Option<bool>,
     ) -> Result<Self, Failure> {
         let mut last = Failure::lost(format!("{host}: no address"));
-        let addresses = (host, port)
-            .to_socket_addrs()
-            .map_err(|e| Failure::lost(format!("{host}: {e}")))?;
+        let addresses = (host, port).to_socket_addrs().map_err(|e| Failure::lost(format!("{host}: {e}")))?;
         for a in addresses {
             let tcp = match TcpStream::connect_timeout(&a, CONNECT) {
                 Ok(t) => t,
@@ -109,16 +102,9 @@ impl Nucleus {
     pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
         let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
         let pipe = db.connect().map_err(Failure::new)?;
-        let config = Config {
-            client_name: "nucleus workbench".into(),
-            ..Config::default()
-        };
+        let config = Config { client_name: "nucleus workbench".into(), ..Config::default() };
         let client = Client::over(Box::new(pipe), config).map_err(failure)?;
-        Ok(Self {
-            client,
-            breaker: None,
-            _local: Some(db),
-        })
+        Ok(Self { client, breaker: None, _local: Some(db) })
     }
 
     pub fn client(&mut self) -> &mut Client {
@@ -143,12 +129,7 @@ impl Session for Nucleus {
                 type_name: type_name(&c.ty),
                 numeric: matches!(
                     c.ty,
-                    Type::SmallInt
-                        | Type::Integer
-                        | Type::Int
-                        | Type::Real
-                        | Type::Float
-                        | Type::Numeric
+                    Type::SmallInt | Type::Integer | Type::Int | Type::Real | Type::Float | Type::Numeric
                 ),
             });
             sink.columns(schema.clone(), info.collect())?;
@@ -159,17 +140,11 @@ impl Session for Nucleus {
             rows += b.rows() as u64;
             if sink.batch(arrow_batch(&schema, &types, &b)?)? == Flow::Stop {
                 let (command, _) = batches.close().map_err(failure)?;
-                return Ok(Done {
-                    command,
-                    count: rows,
-                });
+                return Ok(Done { command, count: rows });
             }
         }
         let (command, count) = batches.command().unwrap_or(("", rows));
-        Ok(Done {
-            command: command.into(),
-            count,
-        })
+        Ok(Done { command: command.into(), count })
     }
 
     fn catalog(&mut self) -> Result<Catalog, Failure> {
@@ -185,29 +160,18 @@ impl Session for Nucleus {
         for r in rows {
             let name = r[0].to_string();
             if c.tables.last().is_none_or(|t| t.name != name) {
-                c.tables.push(Table {
-                    name,
-                    ..Table::default()
-                });
+                c.tables.push(Table { name, ..Table::default() });
             }
-            c.tables
-                .last_mut()
-                .expect("just made")
-                .columns
-                .push(TableColumn {
-                    name: r[1].to_string(),
-                    type_name: r[2].to_string(),
-                    nullable: r[3] == Value::Bool(true),
-                    primary_key: r[4] == Value::Bool(true),
-                });
+            c.tables.last_mut().expect("just made").columns.push(TableColumn {
+                name: r[1].to_string(),
+                type_name: r[2].to_string(),
+                nullable: r[3] == Value::Bool(true),
+                primary_key: r[4] == Value::Bool(true),
+            });
         }
         let texts = |v: &Value| match v {
             Value::Array(a) => a.iter().map(ToString::to_string).collect(),
-            v => v
-                .to_string()
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .collect(),
+            v => v.to_string().split(',').map(|s| s.trim().to_string()).collect(),
         };
         for r in self
             .client
@@ -238,11 +202,7 @@ impl Session for Nucleus {
 
     fn caps(&self) -> Caps {
         // `cancel` waits for the protocol's message (after 0.4.7).
-        Caps {
-            cancel: false,
-            as_of: true,
-            live: true,
-        }
+        Caps { cancel: false, as_of: true, live: true }
     }
 
     fn server(&self) -> String {
@@ -291,63 +251,29 @@ fn arrow_batch(schema: &Arc<Schema>, types: &[Type], b: &Batch) -> Result<Record
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(types.len());
     for (i, t) in types.iter().enumerate() {
         let c = b.column(i);
-        let nulls = c
-            .valid
-            .as_ref()
-            .map(|v| NullBuffer::new(BooleanBuffer::new(Buffer::from_slice_ref(v), 0, rows)));
+        let nulls =
+            c.valid.as_ref().map(|v| NullBuffer::new(BooleanBuffer::new(Buffer::from_slice_ref(v), 0, rows)));
         let a: ArrayRef = match (&c.data, t) {
-            (ColumnData::Bool(v), _) => {
-                Arc::new(BooleanArray::new(BooleanBuffer::from(v.as_slice()), nulls))
-            }
-            (ColumnData::I16(v), _) => {
-                Arc::new(Int16Array::try_new(v.clone().into(), nulls).map_err(bad)?)
-            }
+            (ColumnData::Bool(v), _) => Arc::new(BooleanArray::new(BooleanBuffer::from(v.as_slice()), nulls)),
+            (ColumnData::I16(v), _) => Arc::new(Int16Array::try_new(v.clone().into(), nulls).map_err(bad)?),
             (ColumnData::I32(v), Type::Date) => {
-                let days: ScalarBuffer<i32> = v
-                    .iter()
-                    .map(|&d| {
-                        if d == i32::MIN {
-                            d
-                        } else {
-                            d.saturating_add(EPOCH_DAYS)
-                        }
-                    })
-                    .collect();
+                let days: ScalarBuffer<i32> =
+                    v.iter().map(|&d| if d == i32::MIN { d } else { d.saturating_add(EPOCH_DAYS) }).collect();
                 Arc::new(Date32Array::try_new(days, nulls).map_err(bad)?)
             }
-            (ColumnData::I32(v), _) => {
-                Arc::new(Int32Array::try_new(v.clone().into(), nulls).map_err(bad)?)
-            }
+            (ColumnData::I32(v), _) => Arc::new(Int32Array::try_new(v.clone().into(), nulls).map_err(bad)?),
             (ColumnData::I64(v), Type::Timestamp | Type::TimestampTz) => {
-                let us: ScalarBuffer<i64> = v
-                    .iter()
-                    .map(|&u| {
-                        if u == i64::MIN {
-                            u
-                        } else {
-                            u.saturating_add(EPOCH_US)
-                        }
-                    })
-                    .collect();
+                let us: ScalarBuffer<i64> =
+                    v.iter().map(|&u| if u == i64::MIN { u } else { u.saturating_add(EPOCH_US) }).collect();
                 let a = TimestampMicrosecondArray::try_new(us, nulls).map_err(bad)?;
-                Arc::new(if *t == Type::TimestampTz {
-                    a.with_timezone("UTC")
-                } else {
-                    a
-                })
+                Arc::new(if *t == Type::TimestampTz { a.with_timezone("UTC") } else { a })
             }
             (ColumnData::I64(v), Type::Time) => {
                 Arc::new(Time64MicrosecondArray::try_new(v.clone().into(), nulls).map_err(bad)?)
             }
-            (ColumnData::I64(v), _) => {
-                Arc::new(Int64Array::try_new(v.clone().into(), nulls).map_err(bad)?)
-            }
-            (ColumnData::F32(v), _) => {
-                Arc::new(Float32Array::try_new(v.clone().into(), nulls).map_err(bad)?)
-            }
-            (ColumnData::F64(v), _) => {
-                Arc::new(Float64Array::try_new(v.clone().into(), nulls).map_err(bad)?)
-            }
+            (ColumnData::I64(v), _) => Arc::new(Int64Array::try_new(v.clone().into(), nulls).map_err(bad)?),
+            (ColumnData::F32(v), _) => Arc::new(Float32Array::try_new(v.clone().into(), nulls).map_err(bad)?),
+            (ColumnData::F64(v), _) => Arc::new(Float64Array::try_new(v.clone().into(), nulls).map_err(bad)?),
             (ColumnData::Fixed16(v), Type::Uuid) => Arc::new(
                 FixedSizeBinaryArray::try_new(16, Buffer::from_slice_ref(v.as_flattened()), nulls)
                     .map_err(bad)?,

@@ -28,9 +28,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
     let b = sql.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
     let find = |from: usize, what: &str| {
-        sql.get(from..)
-            .and_then(|s| s.find(what))
-            .map_or(b.len(), |i| from + i + what.len())
+        sql.get(from..).and_then(|s| s.find(what)).map_or(b.len(), |i| from + i + what.len())
     };
     let mut out = Vec::new();
     let mut i = 0;
@@ -87,9 +85,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                     Kind::Parameter
                 }
             }
-            b':' if b
-                .get(i + 1)
-                .is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_')
+            b':' if b.get(i + 1).is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_')
                 && (i == 0 || b[i - 1] != b':') =>
             {
                 i += 1;
@@ -115,10 +111,7 @@ pub fn tokens(sql: &str) -> Vec<Token> {
                 Kind::Symbol
             }
         };
-        out.push(Token {
-            kind,
-            span: start..i,
-        });
+        out.push(Token { kind, span: start..i });
     }
     out
 }
@@ -168,18 +161,9 @@ mod tests {
     #[test]
     fn scripts() {
         assert_eq!(split("SELECT 1; SELECT 2 ;;"), ["SELECT 1", "SELECT 2"]);
-        assert_eq!(
-            split("SELECT ';', \"a;b\"; x"),
-            ["SELECT ';', \"a;b\"", "x"]
-        );
-        assert_eq!(
-            split("a -- ; no\n; b /* ; /* ; */ ; */ c"),
-            ["a", "b /* ; /* ; */ ; */ c"]
-        );
-        assert_eq!(
-            split("DO $x$ a; $$ b; $x$; c"),
-            ["DO $x$ a; $$ b; $x$", "c"]
-        );
+        assert_eq!(split("SELECT ';', \"a;b\"; x"), ["SELECT ';', \"a;b\"", "x"]);
+        assert_eq!(split("a -- ; no\n; b /* ; /* ; */ ; */ c"), ["a", "b /* ; /* ; */ ; */ c"]);
+        assert_eq!(split("DO $x$ a; $$ b; $x$; c"), ["DO $x$ a; $$ b; $x$", "c"]);
         assert_eq!(split("SELECT 'it''s; ok'; é"), ["SELECT 'it''s; ok'", "é"]);
         assert_eq!(split("SELECT 'open; "), ["SELECT 'open; "]);
         assert!(split(" -- nothing\n").is_empty());
@@ -188,11 +172,8 @@ mod tests {
     #[test]
     fn parameters_are_not_casts() {
         let sql = "a::int = :id AND b = $1";
-        let p: Vec<_> = tokens(sql)
-            .into_iter()
-            .filter(|t| t.kind == Kind::Parameter)
-            .map(|t| &sql[t.span])
-            .collect();
+        let p: Vec<_> =
+            tokens(sql).into_iter().filter(|t| t.kind == Kind::Parameter).map(|t| &sql[t.span]).collect();
         assert_eq!(p, [":id", "$1"]);
     }
 

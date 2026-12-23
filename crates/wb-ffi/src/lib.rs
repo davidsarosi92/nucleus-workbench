@@ -3,8 +3,8 @@
 
 //! The core's C interface. Requests and answers are JSON, windows of rows
 //! are binary ([`wb_core::store::ResultSet::window`]). Everything returns
-//! at once but `value`, which may read the disk and is called off the UI's
-//! thread. Text positions are UTF-16 units, as Dart's.
+//! at once but `value` and the drivers' library, which may use the disk and
+//! are called off the UI's thread. Text positions are UTF-16 units, as Dart's.
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,9 +25,7 @@ struct App {
 
 fn app() -> MutexGuard<'static, App> {
     static A: OnceLock<Mutex<App>> = OnceLock::new();
-    A.get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    A.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn next() -> u64 {
@@ -50,40 +48,26 @@ fn to_utf16(s: &str, byte: usize) -> usize {
     s[..byte].encode_utf16().count()
 }
 
+fn library() -> Result<wb_core::library::Library, String> {
+    wb_core::library::Library::open(&wb_core::library::data_dir()?)
+}
+
 fn answer(q: &Value) -> Result<Value, String> {
-    let text = |k: &str| {
-        q[k].as_str()
-            .ok_or_else(|| format!("{k}: a text is needed"))
-    };
-    let number = |k: &str| {
-        q[k].as_u64()
-            .ok_or_else(|| format!("{k}: a number is needed"))
-    };
+    let text = |k: &str| q[k].as_str().ok_or_else(|| format!("{k}: a text is needed"));
+    let number = |k: &str| q[k].as_u64().ok_or_else(|| format!("{k}: a number is needed"));
     let conn = || {
         let id = number("conn")?;
-        app()
-            .conns
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "no such connection".to_string())
+        app().conns.get(&id).cloned().ok_or_else(|| "no such connection".to_string())
     };
     let run = || {
         let id = number("run")?;
-        app()
-            .runs
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| "no such run".to_string())
+        app().runs.get(&id).cloned().ok_or_else(|| "no such run".to_string())
     };
     let json = |v: &dyn erased::Json| v.json();
     Ok(match text("op")? {
         "connect" => {
-            let target: Target =
-                serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
-            let limits = Limits {
-                spill: PathBuf::from(text("temp")?),
-                memory: number("memory")? as usize,
-            };
+            let target: Target = serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
+            let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
             let id = next();
             let c = Conn::open(Box::new(move || wb_core::connect(&target)), limits);
             app().conns.insert(id, Arc::new(c));
@@ -135,10 +119,23 @@ fn answer(q: &Value) -> Result<Value, String> {
             let v = set.value(number("row")?, number("column")? as usize);
             json!(v.map_err(|e| e.to_string())?)
         }
+        // The drivers' library: these read files, and are called off the UI's thread.
+        "drivers" => json!({
+            "installed": json(&library()?.list()),
+            "profiles": json(&wb_core::jdbc::profiles()),
+        }),
+        "driver_add" => {
+            let files: Vec<PathBuf> =
+                serde_json::from_value(q["files"].clone()).map_err(|e| e.to_string())?;
+            json(&library()?.add(&files, q["class"].as_str())?)
+        }
+        "driver_remove" => {
+            library()?.remove(text("id")?)?;
+            Value::Null
+        }
         "complete" => {
             let s = text("sql")?;
-            let c =
-                complete::complete(s, to_byte(s, number("caret")? as usize), &conn()?.catalog());
+            let c = complete::complete(s, to_byte(s, number("caret")? as usize), &conn()?.catalog());
             json!({ "from": to_utf16(s, c.from), "items": json(&c.items) })
         }
         "statement" => {
@@ -192,11 +189,7 @@ fn give(bytes: Vec<u8>, len: *mut usize) -> *mut u8 {
 /// # Safety
 /// `request` points to `request_len` readable bytes, `len` to a writable one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wb_call(
-    request: *const u8,
-    request_len: usize,
-    len: *mut usize,
-) -> *mut u8 {
+pub unsafe extern "C" fn wb_call(request: *const u8, request_len: usize, len: *mut usize) -> *mut u8 {
     // SAFETY: as the caller promises.
     let request = unsafe { std::slice::from_raw_parts(request, request_len) };
     let r = catch_unwind(AssertUnwindSafe(|| {
@@ -230,10 +223,7 @@ pub unsafe extern "C" fn wb_window(
     let set = app().runs.get(&run).and_then(|(_, r)| r.result().cloned());
     let w = set.and_then(|set| {
         let columns: Vec<usize> = columns.iter().map(|&c| c as usize).collect();
-        catch_unwind(AssertUnwindSafe(|| {
-            set.window(first, count as usize, &columns)
-        }))
-        .ok()
+        catch_unwind(AssertUnwindSafe(|| set.window(first, count as usize, &columns))).ok()
     });
     match w {
         Some(w) => give(w, len),
@@ -272,10 +262,8 @@ mod tests {
 
     #[test]
     fn a_statement_from_end_to_end() {
-        let c = call(
-            json!({"op": "connect", "target": {"driver": "local", "path": ":memory:"},
-            "temp": std::env::temp_dir(), "memory": 1 << 20}),
-        );
+        let c = call(json!({"op": "connect", "target": {"driver": "local", "path": ":memory:"},
+            "temp": std::env::temp_dir(), "memory": 1 << 20}));
         let r = call(json!({"op": "run", "conn": c, "sql": "SELECT 7 AS n", "limit": 0}));
         let s = loop {
             let s = call(json!({"op": "status", "run": r}));

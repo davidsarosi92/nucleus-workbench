@@ -1,0 +1,506 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package wb;
+
+import java.io.*;
+import java.net.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.sql.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.jar.*;
+
+/**
+ * Runs a vendor's JDBC driver in a process of its own, one connection each:
+ * requests on standard input, frames on standard output (kind, length,
+ * body). A batch is sent when it is asked for, so a slow reader holds the
+ * database back and not this process's memory.
+ */
+public final class Host {
+    /** A batch ends at this many bytes though it has fewer rows. */
+    private static final int BATCH_BYTES = 4 << 20;
+
+    private static final int TEXT = 0, BOOL = 1, INT = 2, LONG = 3, FLOAT = 4, DOUBLE = 5, BYTES = 6;
+
+    private final DataInputStream in;
+    private final DataOutputStream out;
+    private final BlockingQueue<Object[]> work = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Character> steps = new LinkedBlockingQueue<>();
+
+    private Connection connection;
+    private int fetch;
+    /** The driver streams only outside autocommit (PostgreSQL's). */
+    private boolean readsInTransaction;
+    private boolean inBlock, failed;
+
+    /** What a cancel is for: never a later statement. */
+    private final Object running = new Object();
+    private Statement statement;
+    private long number = -1;
+    private long cancelled = -1;
+
+    private Host(InputStream in, OutputStream out) {
+        this.in = new DataInputStream(new BufferedInputStream(in));
+        this.out = new DataOutputStream(new BufferedOutputStream(out, 1 << 16));
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("--inspect")) {
+            inspect(args);
+            return;
+        }
+        PrintStream out = System.out;
+        System.setOut(System.err); // a driver that prints must not break the frames
+        new Host(System.in, out).serve();
+    }
+
+    /** The driver classes the jars declare, and their title and version; runs none of their code. */
+    private static void inspect(String[] args) throws IOException {
+        PrintStream out = new PrintStream(System.out, true, "UTF-8");
+        for (int i = 1; i < args.length; i++) {
+            try (JarFile jar = new JarFile(args[i])) {
+                JarEntry e = jar.getJarEntry("META-INF/services/java.sql.Driver");
+                if (e == null) continue;
+                BufferedReader r = new BufferedReader(
+                    new InputStreamReader(jar.getInputStream(e), StandardCharsets.UTF_8));
+                for (String line; (line = r.readLine()) != null; ) {
+                    line = line.replaceFirst("#.*", "").trim();
+                    if (!line.isEmpty()) out.println("class\t" + line);
+                }
+                Manifest m = jar.getManifest();
+                if (m == null) continue;
+                Attributes a = m.getMainAttributes();
+                String[][] names = {
+                    {"title", "Implementation-Title", "Bundle-Name", "Specification-Title"},
+                    {"version", "Implementation-Version", "Bundle-Version"},
+                };
+                for (String[] n : names) {
+                    for (int k = 1; k < n.length; k++) {
+                        String v = a.getValue(n[k]);
+                        if (v != null && !v.isBlank()) {
+                            out.println(n[0] + "\t" + v.replaceAll("\\s+", " ").trim());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- requests
+
+    private String text() throws IOException {
+        byte[] b = new byte[in.readInt()];
+        in.readFully(b);
+        return new String(b, StandardCharsets.UTF_8);
+    }
+
+    /** Reads requests; the work is another thread's, so a cancel is heard while it goes on. */
+    private void serve() throws Exception {
+        Thread worker = new Thread(this::work, "work");
+        worker.setDaemon(true);
+        worker.start();
+        for (;;) {
+            int op = in.read();
+            switch (op) {
+                case -1 -> System.exit(0); // the workbench is gone: so is its connection
+                case 'C' -> {
+                    String[] jars = new String[in.readInt()];
+                    for (int i = 0; i < jars.length; i++) jars[i] = text();
+                    String name = text(), url = text();
+                    fetch = in.readInt();
+                    readsInTransaction = in.readBoolean();
+                    Properties p = new Properties();
+                    for (int n = in.readInt(); n > 0; n--) p.setProperty(text(), text());
+                    work.add(new Object[] {'C', jars, name, url, p});
+                }
+                case 'Q' -> work.add(new Object[] {'Q', in.readLong(), text()});
+                case 'T' -> work.add(new Object[] {'T'});
+                case 'F', 'X' -> steps.add((char) op);
+                case 'K' -> {
+                    long n = in.readLong();
+                    Statement s = null;
+                    synchronized (running) {
+                        cancelled = Math.max(cancelled, n);
+                        if (number == n) s = statement;
+                    }
+                    if (s != null) {
+                        try {
+                            s.cancel();
+                        } catch (Throwable t) {
+                            System.err.println("cancel: " + t);
+                        }
+                    }
+                }
+                default -> throw new IOException("request " + op);
+            }
+        }
+    }
+
+    private void work() {
+        try {
+            for (;;) {
+                Object[] w = work.take();
+                try {
+                    switch ((char) w[0]) {
+                        case 'C' -> connect((String[]) w[1], (String) w[2], (String) w[3], (Properties) w[4]);
+                        case 'Q' -> run((long) w[1], (String) w[2]);
+                        default -> catalog();
+                    }
+                } catch (IOException e) {
+                    throw e;
+                } catch (Throwable t) { // a driver's errors, NoClassDefFound and OutOfMemory too
+                    if (inBlock && readsInTransaction) failed = true;
+                    fail(t);
+                }
+            }
+        } catch (Throwable t) {
+            System.err.println(t);
+            System.exit(1);
+        }
+    }
+
+    private void connect(String[] jars, String name, String url, Properties p) throws Exception {
+        URL[] urls = new URL[jars.length];
+        for (int i = 0; i < jars.length; i++) urls[i] = new File(jars[i]).toURI().toURL();
+        ClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+        Thread.currentThread().setContextClassLoader(loader);
+        Driver d = (Driver) Class.forName(name, true, loader).getDeclaredConstructor().newInstance();
+        connection = d.connect(url, p);
+        if (connection == null) {
+            throw new SQLException("The driver does not take this address: " + url.replaceFirst("[?;].*", ""));
+        }
+        DatabaseMetaData m = connection.getMetaData();
+        Frame f = new Frame();
+        f.text(m.getDatabaseProductName() + " " + m.getDatabaseProductVersion());
+        f.send('W');
+    }
+
+    private static String firstWord(String sql) {
+        String s = sql.replaceFirst("^(\\s+|--[^\\n]*(\\n|$)|/\\*(?s:.*?)\\*/|\\()+", "");
+        int n = 0;
+        while (n < s.length() && Character.isLetter(s.charAt(n))) n++;
+        return s.substring(0, n).toUpperCase(Locale.ROOT);
+    }
+
+    private void run(long n, String sql) throws Exception {
+        String word = firstWord(sql);
+        // The driver's own way with transactions: it keeps count of them.
+        boolean savepoint = sql.toUpperCase(Locale.ROOT).matches("(?s).*\\bTO\\b.*");
+        if ((word.equals("BEGIN") || word.equals("START")) && !inBlock) {
+            connection.setAutoCommit(false);
+            inBlock = true;
+            done("BEGIN", 0);
+            return;
+        }
+        if (inBlock && (word.equals("COMMIT") || word.equals("END") || word.equals("ROLLBACK") && !savepoint)) {
+            boolean commit = !word.equals("ROLLBACK") && !failed;
+            try {
+                if (commit) connection.commit();
+                else connection.rollback();
+            } finally {
+                inBlock = failed = false;
+                connection.setAutoCommit(true);
+            }
+            done(commit ? "COMMIT" : "ROLLBACK", 0);
+            return;
+        }
+        boolean reads = Set.of("SELECT", "WITH", "VALUES", "TABLE", "SHOW").contains(word);
+        boolean own = !inBlock && reads && readsInTransaction;
+        if (own) connection.setAutoCommit(false);
+        boolean good = false;
+        try (Statement s = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
+            if (reads) s.setFetchSize(fetch);
+            synchronized (running) {
+                statement = s;
+                number = n;
+                if (cancelled >= n) throw new SQLException("cancelled", "57014");
+            }
+            long count;
+            try {
+                if (s.execute(sql)) {
+                    try (ResultSet r = s.getResultSet()) {
+                        count = rows(r);
+                    }
+                } else {
+                    count = Math.max(0, s.getUpdateCount());
+                }
+            } finally {
+                synchronized (running) {
+                    statement = null;
+                    number = -1;
+                }
+            }
+            good = true;
+            if (own) {
+                connection.commit();
+                own = false;
+                connection.setAutoCommit(true);
+            }
+            done(word, count);
+        } finally {
+            if (own) {
+                if (!good) connection.rollback();
+                connection.setAutoCommit(true);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- results
+
+    private static int layout(ResultSetMetaData m, int c) throws SQLException {
+        return switch (m.getColumnType(c)) {
+            case Types.BOOLEAN -> BOOL;
+            // A truth value in most databases, a string of bits in PostgreSQL's `bit`.
+            case Types.BIT -> m.getColumnTypeName(c).toLowerCase(Locale.ROOT).startsWith("bool")
+                || m.getPrecision(c) == 1 ? BOOL : TEXT;
+            case Types.TINYINT, Types.SMALLINT -> INT;
+            case Types.INTEGER -> m.isSigned(c) ? INT : LONG;
+            case Types.BIGINT -> m.isSigned(c) ? LONG : TEXT;
+            case Types.REAL -> FLOAT;
+            case Types.FLOAT, Types.DOUBLE -> DOUBLE;
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> BYTES;
+            // Decimals exact, dates and times as the database writes them.
+            default -> TEXT;
+        };
+    }
+
+    private static boolean numeric(int type) {
+        return switch (type) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT, Types.REAL, Types.FLOAT,
+                Types.DOUBLE, Types.NUMERIC, Types.DECIMAL -> true;
+            default -> false;
+        };
+    }
+
+    private long rows(ResultSet r) throws Exception {
+        ResultSetMetaData m = r.getMetaData();
+        int n = m.getColumnCount();
+        int[] layout = new int[n];
+        Frame head = new Frame();
+        head.number(n);
+        for (int c = 0; c < n; c++) {
+            layout[c] = layout(m, c + 1);
+            head.text(m.getColumnLabel(c + 1));
+            head.text(m.getColumnTypeName(c + 1));
+            head.write(layout[c]);
+            head.write(numeric(m.getColumnType(c + 1)) ? 1 : 0);
+        }
+        steps.clear();
+        head.send('H');
+        Column[] columns = new Column[n];
+        for (int c = 0; c < n; c++) columns[c] = new Column(layout[c]);
+        long total = 0;
+        boolean more = true;
+        while (more) {
+            int rows = 0, bytes = 0;
+            while (rows < 16384 && bytes < BATCH_BYTES && (more = r.next())) {
+                for (int c = 0; c < n; c++) bytes += columns[c].add(r, c + 1, rows);
+                rows++;
+            }
+            total += rows;
+            if (steps.take() == 'X') return total;
+            if (rows == 0) break;
+            Frame b = new Frame();
+            b.number(rows);
+            for (Column c : columns) c.write(b, rows);
+            b.send('B');
+        }
+        return total;
+    }
+
+    /** A column of a batch: a bit a row (set for a value), then the values, little-endian. */
+    private static final class Column {
+        final int layout;
+        final int width;
+        byte[] valid = new byte[2048];
+        ByteBuffer data = ByteBuffer.allocate(1 << 14).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer offsets = ByteBuffer.allocate(4 * 16385).order(ByteOrder.LITTLE_ENDIAN);
+
+        Column(int layout) {
+            this.layout = layout;
+            width = switch (layout) {
+                case BOOL -> 1;
+                case INT, FLOAT -> 4;
+                case LONG, DOUBLE -> 8;
+                default -> 0;
+            };
+            offsets.putInt(0);
+        }
+
+        int add(ResultSet r, int c, int row) throws SQLException {
+            byte[] bytes = null;
+            room(8);
+            switch (layout) {
+                case BOOL -> data.put((byte) (r.getBoolean(c) ? 1 : 0));
+                case INT -> data.putInt(r.getInt(c));
+                case LONG -> data.putLong(r.getLong(c));
+                case FLOAT -> data.putFloat(r.getFloat(c));
+                case DOUBLE -> data.putDouble(r.getDouble(c));
+                case BYTES -> bytes = r.getBytes(c);
+                default -> {
+                    String s = r.getString(c);
+                    if (s != null) bytes = s.getBytes(StandardCharsets.UTF_8);
+                }
+            }
+            if (!(width == 0 ? bytes == null : r.wasNull())) valid[row >> 3] |= (byte) (1 << (row & 7));
+            if (width > 0) return width;
+            if (bytes != null) {
+                room(bytes.length);
+                data.put(bytes);
+            }
+            offsets.putInt(data.position());
+            return bytes == null ? 4 : bytes.length + 4;
+        }
+
+        private void room(int n) {
+            if (data.remaining() >= n) return;
+            int size = Math.max(Math.addExact(data.position(), n), Math.min(data.capacity() * 2, 1 << 30));
+            data = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).put(data.flip());
+        }
+
+        void write(Frame f, int rows) {
+            f.write(valid, 0, (rows + 7) / 8);
+            Arrays.fill(valid, (byte) 0);
+            if (width == 0) {
+                f.write(offsets.array(), 0, offsets.position());
+                offsets.clear();
+                offsets.putInt(0);
+            }
+            f.write(data.array(), 0, data.position());
+            data.clear();
+        }
+    }
+
+    // -------------------------------------------------------------- catalog
+
+    private void catalog() throws Exception {
+        DatabaseMetaData m = connection.getMetaData();
+        String here = connection.getCatalog(), home = null;
+        try {
+            home = connection.getSchema();
+        } catch (SQLException | AbstractMethodError e) {
+            // an old driver
+        }
+        Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
+        Set<String> kinds = Set.of("TABLE", "BASE TABLE", "VIEW", "PARTITIONED TABLE", "MATERIALIZED VIEW", "FOREIGN TABLE");
+        try (ResultSet r = m.getTables(here, null, "%", null)) {
+            while (r.next()) {
+                String kind = r.getString("TABLE_TYPE");
+                if (kind == null || !kinds.contains(kind.toUpperCase(Locale.ROOT))) continue;
+                tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
+            }
+        }
+        try (ResultSet r = m.getColumns(here, null, "%", "%")) {
+            while (r.next()) {
+                List<String[]> t = tables.get(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")));
+                if (t == null) continue;
+                t.add(new String[] {
+                    r.getString("COLUMN_NAME"),
+                    r.getString("TYPE_NAME"),
+                    r.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls ? "" : "1",
+                });
+            }
+        }
+        Frame f = new Frame();
+        Frame keys = new Frame();
+        int foreign = 0, asked = 0;
+        f.number(tables.size());
+        for (var t : tables.entrySet()) {
+            String schema = t.getKey().get(0), name = t.getKey().get(1);
+            Set<String> primary = new HashSet<>();
+            // A question a table: not for thousands of them.
+            if (asked++ < 500) {
+                try (ResultSet r = m.getPrimaryKeys(here, schema, name)) {
+                    while (r.next()) primary.add(r.getString("COLUMN_NAME"));
+                }
+                try (ResultSet r = m.getImportedKeys(here, schema, name)) {
+                    while (r.next()) {
+                        keys.number(r.getInt("KEY_SEQ"));
+                        keys.text(name);
+                        keys.text(r.getString("FKCOLUMN_NAME"));
+                        keys.text(r.getString("PKTABLE_NAME"));
+                        keys.text(r.getString("PKCOLUMN_NAME"));
+                        foreign++;
+                    }
+                }
+            }
+            f.text(schema == null || schema.equals(home) ? "" : schema);
+            f.text(name);
+            f.number(t.getValue().size());
+            for (String[] c : t.getValue()) {
+                f.text(c[0]);
+                f.text(c[1]);
+                f.write(c[2].isEmpty() ? 0 : 1);
+                f.write(primary.contains(c[0]) ? 1 : 0);
+            }
+        }
+        f.number(foreign);
+        keys.writeTo(f);
+        f.send('T');
+    }
+
+    // --------------------------------------------------------------- frames
+
+    private void done(String command, long count) throws IOException {
+        Frame f = new Frame();
+        f.text(command);
+        f.number((int) (count >>> 32));
+        f.number((int) count);
+        f.write(txn());
+        f.send('D');
+    }
+
+    private int txn() {
+        return !inBlock ? 0 : failed ? 2 : 1;
+    }
+
+    private void fail(Throwable t) throws IOException {
+        String code = "", message = t.getMessage();
+        boolean lost = connection == null;
+        if (t instanceof SQLException e) {
+            code = e.getSQLState() == null ? "" : e.getSQLState();
+            lost |= code.startsWith("08");
+        } else {
+            message = t.getClass().getSimpleName() + (message == null ? "" : ": " + message);
+        }
+        if (!lost) {
+            try {
+                lost = connection.isClosed();
+            } catch (Throwable x) {
+                lost = true;
+            }
+        }
+        Frame f = new Frame();
+        f.text(code);
+        f.text(message == null ? t.toString() : message);
+        f.write(lost ? 1 : 0);
+        f.write(txn());
+        f.send('E');
+    }
+
+    private final class Frame extends ByteArrayOutputStream {
+        void number(int n) {
+            write(n >>> 24);
+            write(n >>> 16);
+            write(n >>> 8);
+            write(n);
+        }
+
+        void text(String s) {
+            byte[] b = (s == null ? "" : s).getBytes(StandardCharsets.UTF_8);
+            number(b.length);
+            write(b, 0, b.length);
+        }
+
+        void send(char kind) throws IOException {
+            out.writeByte(kind);
+            out.writeInt(count);
+            out.write(buf, 0, count);
+            out.flush();
+        }
+    }
+}

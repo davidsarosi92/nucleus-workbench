@@ -7,6 +7,8 @@
 pub mod complete;
 pub mod driver;
 pub mod format;
+pub mod jdbc;
+pub mod library;
 pub mod nucleus;
 pub mod session;
 pub mod sql;
@@ -20,21 +22,14 @@ const LOCAL: &str = "cache=32MB";
 /// Opens a session of `target`.
 pub fn connect(target: &Target) -> Result<Box<dyn Session>, Failure> {
     Ok(match target {
-        Target::Nucleus {
-            host,
-            port,
-            user,
-            password,
-            database,
-            tls,
-        } => Box::new(nucleus::Nucleus::connect(
-            host,
-            *port,
-            user,
-            password.clone(),
-            database,
-            *tls,
-        )?),
+        Target::Nucleus { host, port, user, password, database, tls } => {
+            Box::new(nucleus::Nucleus::connect(host, *port, user, password.clone(), database, *tls)?)
+        }
+        Target::Jdbc { id, url, user, password } => {
+            let data = library::data_dir().map_err(Failure::lost)?;
+            let library = library::Library::open(&data).map_err(Failure::lost)?;
+            Box::new(jdbc::Jdbc::connect(&library, id, url, user, password)?)
+        }
         Target::Local { path } => Box::new(nucleus::Nucleus::local(path, LOCAL)?),
     })
 }

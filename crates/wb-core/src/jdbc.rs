@@ -1,0 +1,384 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! A vendor's JDBC driver, run in a Java process of its own
+//! (`java/wb/Host.java`): its crash is a lost connection, no more.
+
+use std::collections::HashMap;
+use std::io::{self, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use arrow_array::*;
+use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
+use arrow_schema::{ArrowError, DataType, Field, Schema};
+use serde::{Deserialize, Serialize};
+
+use crate::driver::*;
+use crate::library::{Library, java};
+use crate::store::{ColumnInfo, lock};
+
+/// What JDBC leaves to each database, by the address's start.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Profile {
+    pub url: String,
+    pub name: String,
+    pub example: String,
+    /// Rows are streamed only inside a transaction, and an error ends one.
+    #[serde(default)]
+    pub reads_in_transaction: bool,
+    #[serde(default)]
+    pub properties: HashMap<String, String>,
+}
+
+pub fn profiles() -> Vec<Profile> {
+    serde_json::from_str(include_str!("profiles.json")).expect("the profiles are well formed")
+}
+
+const FETCH: u32 = 5_000;
+const LARGEST_FRAME: usize = 1 << 30;
+
+pub struct Jdbc {
+    child: Arc<Mutex<Child>>,
+    input: Arc<Mutex<ChildStdin>>,
+    output: BufReader<ChildStdout>,
+    /// The last lines the driver wrote about itself.
+    log: Arc<Mutex<String>>,
+    server: String,
+    txn: Txn,
+    number: Arc<AtomicU64>,
+}
+
+fn put(b: &mut Vec<u8>, s: &str) {
+    b.extend((s.len() as u32).to_be_bytes());
+    b.extend(s.as_bytes());
+}
+
+/// Reads a frame's body.
+struct Body<'a>(&'a [u8]);
+
+impl<'a> Body<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Failure> {
+        if n > self.0.len() {
+            return Err(Failure::lost("a malformed answer from the driver's process"));
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+    fn number(&mut self) -> Result<usize, Failure> {
+        Ok(u32::from_be_bytes(self.take(4)?.try_into().expect("4 bytes")) as usize)
+    }
+    fn byte(&mut self) -> Result<u8, Failure> {
+        Ok(self.take(1)?[0])
+    }
+    fn text(&mut self) -> Result<String, Failure> {
+        let n = self.number()?;
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
+    }
+}
+
+fn txn(b: u8) -> Txn {
+    match b {
+        0 => Txn::Idle,
+        1 => Txn::Open,
+        _ => Txn::Failed,
+    }
+}
+
+impl Jdbc {
+    pub fn connect(
+        library: &Library,
+        id: &str,
+        url: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<Self, Failure> {
+        let (driver, jars) = library.files(id).map_err(Failure::lost)?;
+        let host = library.host().map_err(Failure::lost)?;
+        let mut child = Command::new(java().map_err(Failure::lost)?)
+            .args(["-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=4", "-Dfile.encoding=UTF-8", "-cp"])
+            .arg(host)
+            .arg("wb.Host")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Failure::lost(format!("starting Java: {e}")))?;
+        let log = Arc::<Mutex<String>>::default();
+        let (mut errors, l) = (child.stderr.take().expect("piped"), Arc::clone(&log));
+        std::thread::spawn(move || {
+            let mut b = [0; 1024];
+            while let Ok(n @ 1..) = errors.read(&mut b) {
+                let mut l = lock(&l);
+                l.push_str(&String::from_utf8_lossy(&b[..n]));
+                if l.len() > 8192 {
+                    let mut cut = l.len() - 4096;
+                    while !l.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    l.drain(..cut);
+                }
+            }
+        });
+        let mut s = Self {
+            input: Arc::new(Mutex::new(child.stdin.take().expect("piped"))),
+            output: BufReader::with_capacity(1 << 16, child.stdout.take().expect("piped")),
+            child: Arc::new(Mutex::new(child)),
+            log,
+            server: String::new(),
+            txn: Txn::Idle,
+            number: Arc::default(),
+        };
+        let profile = profiles().into_iter().find(|p| url.starts_with(&p.url)).unwrap_or_default();
+        let mut properties = profile.properties;
+        for (k, v) in [("user", user), ("password", password)] {
+            if !v.is_empty() {
+                properties.insert(k.into(), v.into());
+            }
+        }
+        // On standard input: other programs can see a command line.
+        let mut b = vec![b'C'];
+        b.extend((jars.len() as u32).to_be_bytes());
+        for j in &jars {
+            put(&mut b, &j.to_string_lossy());
+        }
+        put(&mut b, &driver.class);
+        put(&mut b, url);
+        b.extend(FETCH.to_be_bytes());
+        b.push(profile.reads_in_transaction.into());
+        b.extend((properties.len() as u32).to_be_bytes());
+        for (k, v) in &properties {
+            put(&mut b, k);
+            put(&mut b, v);
+        }
+        s.send(&b)?;
+        let (_, body) = s.expect(b'W')?;
+        s.server = Body(&body).text()?;
+        Ok(s)
+    }
+
+    fn gone(&self, e: &io::Error) -> Failure {
+        let log = lock(&self.log);
+        let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+        Failure::lost(format!("the driver's process ended ({e}) {last}").trim().to_string())
+    }
+
+    fn send(&self, b: &[u8]) -> Result<(), Failure> {
+        let mut i = lock(&self.input);
+        i.write_all(b).and_then(|()| i.flush()).map_err(|e| self.gone(&e))
+    }
+
+    /// The next frame; an error the driver reports is the call's.
+    fn frame(&mut self) -> Result<(u8, Vec<u8>), Failure> {
+        let mut head = [0; 5];
+        self.output.read_exact(&mut head).map_err(|e| self.gone(&e))?;
+        let n = u32::from_be_bytes(head[1..].try_into().expect("4 bytes")) as usize;
+        if n > LARGEST_FRAME {
+            return Err(Failure::lost("a malformed answer from the driver's process"));
+        }
+        let mut body = vec![0; n];
+        self.output.read_exact(&mut body).map_err(|e| self.gone(&e))?;
+        if head[0] == b'E' {
+            let mut b = Body(&body);
+            let (code, message, lost) = (b.text()?, b.text()?, b.byte()? != 0);
+            self.txn = txn(b.byte()?);
+            return Err(Failure { code, message, hint: None, lost });
+        }
+        Ok((head[0], body))
+    }
+
+    fn expect(&mut self, kind: u8) -> Result<(u8, Vec<u8>), Failure> {
+        let f = self.frame()?;
+        if f.0 == kind {
+            Ok(f)
+        } else {
+            Err(Failure::lost("an answer out of turn from the driver's process"))
+        }
+    }
+
+    fn done(&mut self, body: &[u8]) -> Result<Done, Failure> {
+        let mut b = Body(body);
+        let command = b.text()?;
+        let count = u64::from_be_bytes(b.take(8)?.try_into().expect("8 bytes"));
+        self.txn = txn(b.byte()?);
+        Ok(Done { command, count })
+    }
+}
+
+impl Drop for Jdbc {
+    fn drop(&mut self) {
+        let mut c = lock(&self.child);
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+impl Session for Jdbc {
+    fn run(&mut self, sql: &str, sink: &mut dyn Sink) -> Result<Done, Failure> {
+        let n = self.number.load(Ordering::SeqCst);
+        let mut q = vec![b'Q'];
+        q.extend(n.to_be_bytes());
+        put(&mut q, sql);
+        let sent = self.send(&q);
+        let r = sent.and_then(|()| {
+            let (kind, body) = self.frame()?;
+            if kind == b'D' {
+                return self.done(&body);
+            }
+            let mut b = Body(&body);
+            let (mut info, mut fields, mut layouts) = (Vec::new(), Vec::new(), Vec::new());
+            for _ in 0..b.number()? {
+                let (name, type_name, layout, numeric) = (b.text()?, b.text()?, b.byte()?, b.byte()? != 0);
+                let t = match layout {
+                    1 => DataType::Boolean,
+                    2 => DataType::Int32,
+                    3 => DataType::Int64,
+                    4 => DataType::Float32,
+                    5 => DataType::Float64,
+                    6 => DataType::Binary,
+                    _ => DataType::Utf8,
+                };
+                fields.push(Field::new(&name, t, true));
+                info.push(ColumnInfo { name, type_name, numeric });
+                layouts.push(layout);
+            }
+            let schema = Arc::new(Schema::new(fields));
+            sink.columns(schema.clone(), info)?;
+            self.send(b"F")?;
+            loop {
+                let (kind, body) = self.frame()?;
+                if kind == b'D' {
+                    return self.done(&body);
+                }
+                // The next batch is made while this one is kept.
+                let batch = batch(&schema, &layouts, &body)?;
+                let flow = sink.batch(batch);
+                self.send(if matches!(flow, Ok(Flow::More)) { b"F" } else { b"X" })?;
+                if flow.as_ref().map_or(true, |f| *f == Flow::Stop) {
+                    let (_, body) = self.expect(b'D')?;
+                    let done = self.done(&body)?;
+                    return flow.map(|_| done);
+                }
+            }
+        });
+        // From here a cancel for this statement is too late.
+        self.number.fetch_add(1, Ordering::SeqCst);
+        r
+    }
+
+    fn catalog(&mut self) -> Result<Catalog, Failure> {
+        self.send(b"T")?;
+        let (_, body) = self.expect(b'T')?;
+        let mut b = Body(&body);
+        let mut c = Catalog::default();
+        for _ in 0..b.number()? {
+            let mut t = Table { schema: b.text()?, name: b.text()?, columns: Vec::new() };
+            for _ in 0..b.number()? {
+                t.columns.push(TableColumn {
+                    name: b.text()?,
+                    type_name: b.text()?,
+                    nullable: b.byte()? != 0,
+                    primary_key: b.byte()? != 0,
+                });
+            }
+            c.tables.push(t);
+        }
+        for _ in 0..b.number()? {
+            let (seq, table, column, references, referenced) =
+                (b.number()?, b.text()?, b.text()?, b.text()?, b.text()?);
+            // A key's columns follow each other, counted from 1.
+            match c.foreign_keys.last_mut() {
+                Some(k) if seq > 1 => {
+                    k.columns.push(column);
+                    k.referenced_columns.push(referenced);
+                }
+                _ => c.foreign_keys.push(ForeignKey {
+                    table,
+                    columns: vec![column],
+                    references,
+                    referenced_columns: vec![referenced],
+                }),
+            }
+        }
+        Ok(c)
+    }
+
+    fn txn(&self) -> Txn {
+        self.txn
+    }
+
+    fn caps(&self) -> Caps {
+        Caps { cancel: true, ..Caps::default() }
+    }
+
+    fn server(&self) -> String {
+        self.server.clone()
+    }
+
+    fn canceller(&self) -> Option<Signal> {
+        let (input, number) = (Arc::clone(&self.input), Arc::clone(&self.number));
+        Some(Arc::new(move || {
+            let mut b = vec![b'K'];
+            b.extend(number.load(Ordering::SeqCst).to_be_bytes());
+            let mut i = lock(&input);
+            let _ = i.write_all(&b).and_then(|()| i.flush());
+        }))
+    }
+
+    fn breaker(&self) -> Option<Signal> {
+        let child = Arc::clone(&self.child);
+        Some(Arc::new(move || _ = lock(&child).kill()))
+    }
+}
+
+fn batch(schema: &Arc<Schema>, layouts: &[u8], body: &[u8]) -> Result<RecordBatch, Failure> {
+    let bad = |e: ArrowError| Failure::lost(format!("a malformed batch: {e}"));
+    fn numbers<const N: usize, T: arrow_buffer::ArrowNativeType>(
+        b: &[u8],
+        f: fn([u8; N]) -> T,
+    ) -> ScalarBuffer<T> {
+        b.as_chunks::<N>().0.iter().map(|c| f(*c)).collect()
+    }
+    let mut b = Body(body);
+    let rows = b.number()?;
+    let mut arrays: Vec<ArrayRef> = Vec::new();
+    for l in layouts {
+        let valid = Buffer::from_slice_ref(b.take(rows.div_ceil(8))?);
+        let nulls = Some(NullBuffer::new(BooleanBuffer::new(valid, 0, rows))).filter(|n| n.null_count() > 0);
+        arrays.push(match l {
+            1 => {
+                let v = b.take(rows)?;
+                Arc::new(BooleanArray::new(BooleanBuffer::collect_bool(rows, |i| v[i] != 0), nulls))
+            }
+            2 => Arc::new(
+                Int32Array::try_new(numbers(b.take(rows * 4)?, i32::from_le_bytes), nulls).map_err(bad)?,
+            ),
+            3 => Arc::new(
+                Int64Array::try_new(numbers(b.take(rows * 8)?, i64::from_le_bytes), nulls).map_err(bad)?,
+            ),
+            4 => Arc::new(
+                Float32Array::try_new(numbers(b.take(rows * 4)?, f32::from_le_bytes), nulls).map_err(bad)?,
+            ),
+            5 => Arc::new(
+                Float64Array::try_new(numbers(b.take(rows * 8)?, f64::from_le_bytes), nulls).map_err(bad)?,
+            ),
+            _ => {
+                let offsets: ScalarBuffer<i32> = numbers(b.take((rows + 1) * 4)?, i32::from_le_bytes);
+                if offsets[0] != 0 || offsets.windows(2).any(|w| w[0] > w[1]) {
+                    return Err(Failure::lost("a malformed batch"));
+                }
+                let data = Buffer::from_slice_ref(b.take(offsets[rows] as usize)?);
+                let offsets = OffsetBuffer::new(offsets);
+                if *l == 6 {
+                    Arc::new(BinaryArray::try_new(offsets, data, nulls).map_err(bad)?)
+                } else {
+                    Arc::new(StringArray::try_new(offsets, data, nulls).map_err(bad)?)
+                }
+            }
+        });
+    }
+    let options = RecordBatchOptions::new().with_row_count(Some(rows));
+    RecordBatch::try_new_with_options(schema.clone(), arrays, &options).map_err(bad)
+}

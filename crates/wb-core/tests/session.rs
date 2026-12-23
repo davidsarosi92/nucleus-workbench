@@ -12,16 +12,11 @@ use wb_core::driver::*;
 use wb_core::session::*;
 
 fn limits() -> Limits {
-    Limits {
-        spill: std::env::temp_dir(),
-        memory: 4 << 20,
-    }
+    Limits { spill: std::env::temp_dir(), memory: 4 << 20 }
 }
 
 fn local() -> Conn {
-    let t = Target::Local {
-        path: ":memory:".into(),
-    };
+    let t = Target::Local { path: ":memory:".into() };
     Conn::open(Box::new(move || wb_core::connect(&t)), limits())
 }
 
@@ -79,27 +74,18 @@ fn values_and_types() {
 #[test]
 fn a_large_result_stays_in_its_budget() {
     let c = local();
-    let r = ok(
-        &c,
-        "SELECT i, 'row ' || i::text AS t FROM generate_series(1, 1000000) AS g(i)",
-    );
+    let r = ok(&c, "SELECT i, 'row ' || i::text AS t FROM generate_series(1, 1000000) AS g(i)");
     let u = r.status().usage.unwrap();
     assert_eq!(u.rows, 1_000_000);
     assert!(u.memory <= 4 << 20, "{u:?}");
-    assert_eq!(
-        r.result().unwrap().value(999_999, 1).unwrap().unwrap(),
-        "row 1000000"
-    );
+    assert_eq!(r.result().unwrap().value(999_999, 1).unwrap().unwrap(), "row 1000000");
 }
 
 #[test]
 fn errors_limits_and_transactions() {
     let c = local();
     let s = wait(&c.run("SELECT * FROM nowhere", 0));
-    assert_eq!(
-        (s.phase, s.error.unwrap().code.as_str()),
-        (Phase::Failed, "42P01")
-    );
+    assert_eq!((s.phase, s.error.unwrap().code.as_str()), (Phase::Failed, "42P01"));
     let s = wait(&c.run("SELECT * FROM generate_series(1, 1000000)", 100));
     assert_eq!((s.phase, s.count, s.truncated), (Phase::Done, 100, true));
     assert_eq!(s.usage.unwrap().rows, 100);
@@ -113,20 +99,14 @@ fn errors_limits_and_transactions() {
 fn the_catalog_follows_the_schema() {
     let c = local();
     ok(&c, "CREATE TABLE a (id int PRIMARY KEY, n text NOT NULL)");
-    ok(
-        &c,
-        "CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES a(id))",
-    );
+    ok(&c, "CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES a(id))");
     until("the catalog", || c.catalog().foreign_keys.len() == 1);
     let k = c.catalog();
     assert_eq!(k.tables.len(), 2);
     let a = &k.tables[0];
     assert!(a.columns[0].primary_key && !a.columns[1].nullable, "{a:?}");
     let f = &k.foreign_keys[0];
-    assert_eq!(
-        (&*f.table, &*f.columns[0], &*f.references),
-        ("b", "a_id", "a")
-    );
+    assert_eq!((&*f.table, &*f.columns[0], &*f.references), ("b", "a_id", "a"));
     assert_eq!(f.referenced_columns, ["id"]);
 }
 
@@ -177,10 +157,7 @@ impl Session for Stuck {
 fn a_stuck_driver_is_seen_and_left_without_waiting() {
     let broken = Arc::new(AtomicBool::new(false));
     let b = Arc::clone(&broken);
-    let c = Conn::open(
-        Box::new(move || Ok(Box::new(Stuck(Arc::clone(&b))))),
-        limits(),
-    );
+    let c = Conn::open(Box::new(move || Ok(Box::new(Stuck(Arc::clone(&b))))), limits());
     let r = c.run("UPDATE t SET x = 1", 0);
     let queued = c.run("SELECT 1", 0);
     until("stalled", || c.status().stalled);
@@ -192,15 +169,8 @@ fn a_stuck_driver_is_seen_and_left_without_waiting() {
     assert!(r.status().cancelling);
     c.abandon();
     let e = r.status().error.unwrap();
-    assert!(
-        from.elapsed() < Duration::from_millis(200),
-        "the caller waited"
-    );
-    assert!(
-        e.message
-            .contains("whether its changes were made is not known"),
-        "{e:?}"
-    );
+    assert!(from.elapsed() < Duration::from_millis(200), "the caller waited");
+    assert!(e.message.contains("whether its changes were made is not known"), "{e:?}");
     until("the break", || broken.load(Ordering::Relaxed));
     assert_eq!(c.run("SELECT 1", 0).status().phase, Phase::Failed);
 }

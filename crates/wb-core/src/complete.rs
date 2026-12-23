@@ -126,23 +126,13 @@ struct Named<'a> {
 
 fn quoted(name: &str) -> String {
     let plain = !name.starts_with(|c: char| c.is_ascii_digit())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if plain {
-        name.into()
-    } else {
-        format!("\"{}\"", name.replace('"', "\"\""))
-    }
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if plain { name.into() } else { format!("\"{}\"", name.replace('"', "\"\"")) }
 }
 
 fn plain(sql: &str, t: &Token) -> String {
     let s = &sql[t.span.clone()];
-    if t.kind == Kind::Quoted {
-        s.trim_matches(['"', '`']).replace("\"\"", "\"")
-    } else {
-        s.to_lowercase()
-    }
+    if t.kind == Kind::Quoted { s.trim_matches(['"', '`']).replace("\"\"", "\"") } else { s.to_lowercase() }
 }
 
 fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>> {
@@ -161,8 +151,7 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>
             in_from = upper == "FROM";
             continue;
         }
-        if t.kind == Kind::Word && matches!(&*upper, "WHERE" | "GROUP" | "ORDER" | "SELECT" | "SET")
-        {
+        if t.kind == Kind::Word && matches!(&*upper, "WHERE" | "GROUP" | "ORDER" | "SELECT" | "SET") {
             in_from = false;
         }
         if text == "," && in_from {
@@ -175,8 +164,7 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>
         }
         expects = false;
         let mut name = plain(sql, t);
-        while i + 1 < tokens.len() && &sql[tokens[i].span.clone()] == "." && is_name(&tokens[i + 1])
-        {
+        while i + 1 < tokens.len() && &sql[tokens[i].span.clone()] == "." && is_name(&tokens[i + 1]) {
             name = plain(sql, &tokens[i + 1]);
             i += 2;
         }
@@ -184,10 +172,7 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog) -> Vec<Named<'a>
             continue;
         };
         let mut alias = quoted(&name);
-        if tokens
-            .get(i)
-            .is_some_and(|t| sql[t.span.clone()].eq_ignore_ascii_case("AS"))
-        {
+        if tokens.get(i).is_some_and(|t| sql[t.span.clone()].eq_ignore_ascii_case("AS")) {
             i += 1;
         }
         if let Some(a) = tokens.get(i).filter(|t| is_name(t)) {
@@ -231,16 +216,11 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         return Completion::default();
     }
     // The caret's statement: other statements' tables are none of its own.
-    let start = statement_at(script, caret)
-        .filter(|s| s.start <= caret)
-        .map_or(caret, |s| s.start);
+    let start = statement_at(script, caret).filter(|s| s.start <= caret).map_or(caret, |s| s.start);
     let end = statement_at(script, caret).map_or(caret, |s| s.end.max(caret));
     let sql = &script[start..end];
     let at = caret - start;
-    let all: Vec<_> = tokens(sql)
-        .into_iter()
-        .filter(|t| t.kind != Kind::Comment)
-        .collect();
+    let all: Vec<_> = tokens(sql).into_iter().filter(|t| t.kind != Kind::Comment).collect();
     let mut before: Vec<_> = all.iter().filter(|t| t.span.start < at).cloned().collect();
     let mut from = at;
     if let Some(last) = before.last()
@@ -282,15 +262,8 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         detail: format!("{} · {}", c.type_name, t.name),
     };
     if word(1) == "." {
-        let q = before
-            .len()
-            .checked_sub(2)
-            .map(|i| plain(sql, &before[i]))
-            .unwrap_or_default();
-        let table = here
-            .iter()
-            .find(|n| n.alias.trim_matches('"').eq_ignore_ascii_case(&q))
-            .map(|n| n.table);
+        let q = before.len().checked_sub(2).map(|i| plain(sql, &before[i])).unwrap_or_default();
+        let table = here.iter().find(|n| n.alias.trim_matches('"').eq_ignore_ascii_case(&q)).map(|n| n.table);
         if let Some(t) = table.or_else(|| catalog.tables.iter().find(|t| t.name == q)) {
             items.extend(t.columns.iter().map(|c| column(t, c, quoted(&c.name))));
         } else {
@@ -299,7 +272,7 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
                     .tables
                     .iter()
                     .filter(|t| t.schema == q)
-                    .map(table_item),
+                    .map(|t| Item { insert: quoted(&t.name), ..table_item(t) }),
             );
         }
     } else if matches!(&*word(1), "FROM" | "JOIN" | "UPDATE" | "INTO" | "TABLE") {
@@ -334,17 +307,10 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         }
         for n in &here {
             for c in &n.table.columns {
-                let twice = here
-                    .iter()
-                    .filter(|o| o.table.columns.iter().any(|x| x.name == c.name))
-                    .count()
-                    > 1;
+                let twice =
+                    here.iter().filter(|o| o.table.columns.iter().any(|x| x.name == c.name)).count() > 1;
                 let name = quoted(&c.name);
-                let insert = if twice {
-                    format!("{}.{name}", n.alias)
-                } else {
-                    name
-                };
+                let insert = if twice { format!("{}.{name}", n.alias) } else { name };
                 items.push(column(n.table, c, insert));
             }
         }
@@ -371,16 +337,18 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog) -> Completion {
         .collect();
     ranked.sort_by_key(|(rank, _)| *rank); // stable: the order above otherwise
     ranked.truncate(MOST);
-    Completion {
-        from: start + from,
-        items: ranked.into_iter().map(|(_, i)| i).collect(),
-    }
+    Completion { from: start + from, items: ranked.into_iter().map(|(_, i)| i).collect() }
 }
 
 fn table_item(t: &Table) -> Item {
     Item {
         label: t.name.clone(),
-        insert: quoted(&t.name),
+        // Another schema's table is said with it.
+        insert: if t.schema.is_empty() {
+            quoted(&t.name)
+        } else {
+            format!("{}.{}", quoted(&t.schema), quoted(&t.name))
+        },
         kind: ItemKind::Table,
         detail: format!("{} columns", t.columns.len()),
     }
@@ -397,11 +365,7 @@ mod tests {
             name: name.into(),
             columns: columns
                 .iter()
-                .map(|c| TableColumn {
-                    name: (*c).into(),
-                    type_name: "int".into(),
-                    ..Default::default()
-                })
+                .map(|c| TableColumn { name: (*c).into(), type_name: "int".into(), ..Default::default() })
                 .collect(),
         };
         Catalog {
@@ -429,10 +393,7 @@ mod tests {
     fn tables_and_columns() {
         assert_eq!(at("SELECT * FROM |"), ["customers", "orders"]);
         assert_eq!(at("SELECT * FROM or|"), ["orders"]);
-        assert_eq!(
-            at("SELECT o.| FROM orders o"),
-            ["id", "customer_id", "\"Total\""]
-        );
+        assert_eq!(at("SELECT o.| FROM orders o"), ["id", "customer_id", "\"Total\""]);
         assert_eq!(at("SELECT na| FROM customers")[0], "name");
         assert_eq!(at("SELECT 1; SELECT * FROM cu|; SELECT 2"), ["customers"]);
         // In both tables: said whose.
@@ -442,18 +403,9 @@ mod tests {
 
     #[test]
     fn joins_come_whole() {
-        assert_eq!(
-            at("SELECT * FROM customers c JOIN |")[0],
-            "orders ON orders.customer_id = c.id"
-        );
-        assert_eq!(
-            at("SELECT * FROM orders JOIN cu|")[0],
-            "customers ON customers.id = orders.customer_id"
-        );
-        assert_eq!(
-            at("SELECT * FROM customers c JOIN orders o ON |")[0],
-            "o.customer_id = c.id"
-        );
+        assert_eq!(at("SELECT * FROM customers c JOIN |")[0], "orders ON orders.customer_id = c.id");
+        assert_eq!(at("SELECT * FROM orders JOIN cu|")[0], "customers ON customers.id = orders.customer_id");
+        assert_eq!(at("SELECT * FROM customers c JOIN orders o ON |")[0], "o.customer_id = c.id");
     }
 
     #[test]

@@ -12,41 +12,20 @@ use wb_core::session::{Conn, Limits};
 
 fn rss_mb() -> u64 {
     let pid = std::process::id().to_string();
-    let o = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .unwrap();
-    String::from_utf8(o.stdout)
-        .unwrap()
-        .trim()
-        .parse::<u64>()
-        .unwrap()
-        / 1024
+    let o = std::process::Command::new("ps").args(["-o", "rss=", "-p", &pid]).output().unwrap();
+    String::from_utf8(o.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
 }
 
 fn report(what: &str, mut t: Vec<Duration>) {
     t.sort();
     let at = |p: f64| t[((t.len() - 1) as f64 * p) as usize].as_micros();
-    println!(
-        "{what}: {} windows, µs p50 {} p99 {} max {}",
-        t.len(),
-        at(0.5),
-        at(0.99),
-        at(1.0)
-    );
+    println!("{what}: {} windows, µs p50 {} p99 {} max {}", t.len(), at(0.5), at(0.99), at(1.0));
 }
 
 fn main() {
-    let rows: u64 = std::env::args()
-        .nth(1)
-        .map_or(10_000_000, |a| a.parse().unwrap());
-    let t = Target::Local {
-        path: ":memory:".into(),
-    };
-    let limits = Limits {
-        spill: std::env::temp_dir(),
-        memory: 64 << 20,
-    };
+    let rows: u64 = std::env::args().nth(1).map_or(10_000_000, |a| a.parse().unwrap());
+    let t = Target::Local { path: ":memory:".into() };
+    let limits = Limits { spill: std::env::temp_dir(), memory: 64 << 20 };
     let c = Conn::open(Box::new(move || wb_core::connect(&t)), limits);
     let sql = format!(
         "SELECT i AS id, 'Customer ' || i::text AS name, i % 97 AS region, i * 1.5::float8 AS total, \
@@ -71,18 +50,13 @@ fn main() {
     }
     let s = run.status();
     println!("{s:#?}");
-    println!(
-        "memory: {base} MB before, {peak} MB at most, {} MB after",
-        rss_mb()
-    );
+    println!("memory: {base} MB before, {peak} MB at most, {} MB after", rss_mb());
     report("while it arrives", live);
     let set = run.result().unwrap();
     let (mut asked, mut loaded) = (Vec::new(), Vec::new());
     let mut at = 1u64;
     for _ in 0..500 {
-        at = at
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
+        at = at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let first = at % (rows - 60);
         let from = Instant::now();
         let mut w = set.window(first, 60, &columns);

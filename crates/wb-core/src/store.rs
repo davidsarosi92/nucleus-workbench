@@ -104,12 +104,7 @@ pub struct ResultSet {
 }
 
 impl ResultSet {
-    pub fn new(
-        schema: SchemaRef,
-        columns: Vec<ColumnInfo>,
-        budget: usize,
-        spill_path: PathBuf,
-    ) -> Arc<Self> {
+    pub fn new(schema: SchemaRef, columns: Vec<ColumnInfo>, budget: usize, spill_path: PathBuf) -> Arc<Self> {
         let set = Arc::new(Self {
             schema,
             columns,
@@ -160,11 +155,7 @@ impl ResultSet {
                 if i.memory <= self.budget {
                     return Ok(());
                 }
-                let mut held = i
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| s.memory.is_some());
+                let mut held = i.slots.iter().enumerate().filter(|(_, s)| s.memory.is_some());
                 let Some((at, _)) = held.by_ref().min_by_key(|(_, s)| s.used) else {
                     return Ok(());
                 };
@@ -196,10 +187,7 @@ impl ResultSet {
         drop(w);
         let mut spill = lock(&self.spill);
         if spill.is_none() {
-            *spill = Some(Spill {
-                file: temporary(&self.spill_path)?,
-                end: 0,
-            });
+            *spill = Some(Spill { file: temporary(&self.spill_path)?, end: 0 });
         }
         let s = spill.as_mut().expect("just made");
         s.file.seek(SeekFrom::Start(s.end))?;
@@ -213,9 +201,7 @@ impl ResultSet {
         let mut bytes = vec![0; len];
         {
             let mut spill = lock(&self.spill);
-            let s = spill
-                .as_mut()
-                .ok_or_else(|| io::Error::other("no spill file"))?;
+            let s = spill.as_mut().ok_or_else(|| io::Error::other("no spill file"))?;
             s.file.seek(SeekFrom::Start(at))?;
             s.file.read_exact(&mut bytes)?;
         }
@@ -294,12 +280,7 @@ impl ResultSet {
         Usage {
             rows: i.rows,
             memory: i.memory,
-            disk: i
-                .slots
-                .iter()
-                .filter_map(|s| s.disk)
-                .map(|d| d.1 as u64)
-                .sum(),
+            disk: i.slots.iter().filter_map(|s| s.disk).map(|d| d.1 as u64).sum(),
             problem: i.problem.clone(),
         }
     }
@@ -317,9 +298,7 @@ impl ResultSet {
             i.clock += 1;
             let clock = i.clock;
             let end = first.saturating_add(count as u64).min(i.rows);
-            let mut at = i
-                .slots
-                .partition_point(|s| s.start + s.rows as u64 <= first);
+            let mut at = i.slots.partition_point(|s| s.start + s.rows as u64 <= first);
             let mut row = first;
             let mut missing = BTreeSet::new();
             while row < end {
@@ -355,9 +334,7 @@ impl ResultSet {
                     flags.push(match batch {
                         None => 4,
                         Some(b) if c >= b.num_columns() || b.column(c).is_null(r) => 1,
-                        Some(b) => {
-                            u8::from(format::cell(&mut text, b.column(c), r, CELL_LIMIT)) * 2
-                        }
+                        Some(b) => u8::from(format::cell(&mut text, b.column(c), r, CELL_LIMIT)) * 2,
                     });
                     debug_assert!(text.len() >= start);
                     offsets.push(text.len() as u32);
@@ -416,24 +393,17 @@ mod tests {
             Field::new("id", DataType::Int64, true),
             Field::new("t", DataType::Utf8, true),
         ]));
-        let info = |n: &str| ColumnInfo {
-            name: n.into(),
-            type_name: String::new(),
-            numeric: false,
-        };
+        let info = |n: &str| ColumnInfo { name: n.into(), type_name: String::new(), numeric: false };
         let path = std::env::temp_dir().join(format!("wb-test-{}-{name}", std::process::id()));
         ResultSet::new(schema, vec![info("id"), info("t")], budget, path)
     }
 
     fn fill(s: &ResultSet, batches: i64) {
         for b in 0..batches {
-            let ids =
-                Int64Array::from_iter((0..1000).map(|i| (i % 10 != 3).then_some(b * 1000 + i)));
+            let ids = Int64Array::from_iter((0..1000).map(|i| (i % 10 != 3).then_some(b * 1000 + i)));
             let t = StringArray::from_iter_values((0..1000).map(|i| format!("é{}", b * 1000 + i)));
-            s.push(
-                RecordBatch::try_new(s.schema.clone(), vec![Arc::new(ids), Arc::new(t)]).unwrap(),
-            )
-            .unwrap();
+            s.push(RecordBatch::try_new(s.schema.clone(), vec![Arc::new(ids), Arc::new(t)]).unwrap())
+                .unwrap();
         }
     }
 
@@ -455,15 +425,7 @@ mod tests {
         let s = set(usize::MAX, "cross");
         fill(&s, 3);
         let c = cells(&s.window(999, 2, &[0, 1]));
-        assert_eq!(
-            c,
-            [
-                (0, "999".into()),
-                (0, "é999".into()),
-                (0, "1000".into()),
-                (0, "é1000".into())
-            ]
-        );
+        assert_eq!(c, [(0, "999".into()), (0, "é999".into()), (0, "1000".into()), (0, "é1000".into())]);
         assert_eq!(cells(&s.window(3, 1, &[0]))[0].0, 1, "NULL");
         assert!(cells(&s.window(3000, 10, &[0])).is_empty());
     }

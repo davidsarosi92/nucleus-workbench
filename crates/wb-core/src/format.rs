@@ -65,11 +65,7 @@ fn time(out: &mut String, us: i64) {
 pub fn cell(out: &mut String, a: &ArrayRef, row: usize, limit: usize) -> bool {
     match a.data_type() {
         DataType::Boolean => {
-            out.push_str(if a.as_boolean().value(row) {
-                "true"
-            } else {
-                "false"
-            });
+            out.push_str(if a.as_boolean().value(row) { "true" } else { "false" });
         }
         DataType::Int16 => _ = write!(out, "{}", a.as_primitive::<Int16Type>().value(row)),
         DataType::Int32 => _ = write!(out, "{}", a.as_primitive::<Int32Type>().value(row)),
@@ -136,29 +132,15 @@ mod tests {
     fn values() {
         use arrow_array::*;
         assert_eq!(shown(Arc::new(Date32Array::from(vec![0]))), "1970-01-01");
-        assert_eq!(
-            shown(Arc::new(Date32Array::from(vec![11_016]))),
-            "2000-02-29"
-        );
+        assert_eq!(shown(Arc::new(Date32Array::from(vec![11_016]))), "2000-02-29");
         assert_eq!(shown(Arc::new(Date32Array::from(vec![-1]))), "1969-12-31");
+        assert_eq!(shown(Arc::new(TimestampMicrosecondArray::from(vec![-1]))), "1969-12-31 23:59:59.999999");
         assert_eq!(
-            shown(Arc::new(TimestampMicrosecondArray::from(vec![-1]))),
-            "1969-12-31 23:59:59.999999"
-        );
-        assert_eq!(
-            shown(Arc::new(
-                TimestampMicrosecondArray::from(vec![1_500_000]).with_timezone("UTC")
-            )),
+            shown(Arc::new(TimestampMicrosecondArray::from(vec![1_500_000]).with_timezone("UTC"))),
             "1970-01-01 00:00:01.5+00"
         );
         // Cut on a character's edge: `é` is two bytes.
-        assert_eq!(
-            shown(Arc::new(StringArray::from(vec!["1234567é"]))),
-            "1234567"
-        );
-        assert_eq!(
-            shown(Arc::new(BinaryArray::from(vec![&[1u8, 255, 3, 4][..]]))),
-            "\\x01ff03"
-        );
+        assert_eq!(shown(Arc::new(StringArray::from(vec!["1234567é"]))), "1234567");
+        assert_eq!(shown(Arc::new(BinaryArray::from(vec![&[1u8, 255, 3, 4][..]]))), "\\x01ff03");
     }
 }

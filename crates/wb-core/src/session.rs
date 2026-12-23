@@ -109,8 +109,7 @@ impl Run {
     }
 
     fn sign(&self) {
-        self.beat
-            .store(self.born.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.beat.store(self.born.elapsed().as_millis() as u64, Ordering::Relaxed);
     }
 
     pub fn result(&self) -> Option<&Arc<ResultSet>> {
@@ -119,8 +118,8 @@ impl Run {
 
     pub fn status(&self) -> RunStatus {
         let s = lock(&self.state);
-        let silent = (self.born.elapsed().as_millis() as u64)
-            .saturating_sub(self.beat.load(Ordering::Relaxed));
+        let silent =
+            (self.born.elapsed().as_millis() as u64).saturating_sub(self.beat.load(Ordering::Relaxed));
         let working = matches!(s.phase, Phase::Waiting | Phase::Receiving);
         RunStatus {
             phase: s.phase,
@@ -164,19 +163,12 @@ impl Sink for Keeper<'_> {
     fn columns(&mut self, schema: SchemaRef, columns: Vec<ColumnInfo>) -> Result<(), Failure> {
         self.run.sign();
         let set = ResultSet::new(schema, columns, self.budget, self.spill.clone());
-        self.run
-            .result
-            .set(set)
-            .map_err(|_| Failure::new("a statement gave two results"))
+        self.run.result.set(set).map_err(|_| Failure::new("a statement gave two results"))
     }
 
     fn batch(&mut self, mut batch: RecordBatch) -> Result<Flow, Failure> {
         self.run.sign();
-        let set = self
-            .run
-            .result
-            .get()
-            .ok_or_else(|| Failure::new("rows before columns"))?;
+        let set = self.run.result.get().ok_or_else(|| Failure::new("rows before columns"))?;
         let had = set.usage().rows;
         let mut full = false;
         if self.run.limit > 0 && had + batch.num_rows() as u64 >= self.run.limit {
@@ -187,8 +179,7 @@ impl Sink for Keeper<'_> {
             s.truncated = true;
             batch = batch.slice(0, keep);
         }
-        set.push(batch)
-            .map_err(|e| Failure::new(format!("keeping the result: {e}")))?;
+        set.push(batch).map_err(|e| Failure::new(format!("keeping the result: {e}")))?;
         let mut s = lock(&self.run.state);
         if s.phase.over() {
             return Ok(Flow::Stop); // abandoned
@@ -199,11 +190,7 @@ impl Sink for Keeper<'_> {
         }
         drop(s);
         self.run.sign();
-        Ok(if full || self.run.cancel.load(Ordering::Relaxed) {
-            Flow::Stop
-        } else {
-            Flow::More
-        })
+        Ok(if full || self.run.cancel.load(Ordering::Relaxed) { Flow::Stop } else { Flow::More })
     }
 }
 
@@ -286,12 +273,7 @@ impl Conn {
             canceller: None,
             breaker: None,
         }));
-        let worker = Worker {
-            opener,
-            limits,
-            state: Arc::clone(&state),
-            session: None,
-        };
+        let worker = Worker { opener, limits, state: Arc::clone(&state), session: None };
         std::thread::Builder::new()
             .name("wb-conn".into())
             .spawn(move || worker.serve(inbox))
@@ -303,11 +285,7 @@ impl Conn {
         let run = Arc::new(Run::new(sql.into(), limit));
         let closed = lock(&self.state).link == Link::Closed;
         if closed || self.orders.send(Order::Run(Arc::clone(&run))).is_err() {
-            run.finish(
-                Phase::Failed,
-                Done::default(),
-                Some(Failure::lost("the connection is closed")),
-            );
+            run.finish(Phase::Failed, Done::default(), Some(Failure::lost("the connection is closed")));
         }
         run
     }
@@ -399,8 +377,7 @@ impl Drop for Conn {
 fn doubt(sql: &str) -> &'static str {
     match crate::sql::first_word(sql).as_str() {
         "COMMIT" | "END" => "; whether the transaction was committed is not known",
-        "SELECT" | "SHOW" | "EXPLAIN" | "VALUES" | "TABLE" | "BEGIN" | "START" | "ROLLBACK"
-        | "SET" => "",
+        "SELECT" | "SHOW" | "EXPLAIN" | "VALUES" | "TABLE" | "BEGIN" | "START" | "ROLLBACK" | "SET" => "",
         _ => "; whether its changes were made is not known",
     }
 }
@@ -554,16 +531,8 @@ impl Worker {
         }
         run.sign();
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let name = format!(
-            "{}-{}.pages",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let mut keeper = Keeper {
-            run,
-            budget: self.limits.memory,
-            spill: self.limits.spill.join(name),
-        };
+        let name = format!("{}-{}.pages", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let mut keeper = Keeper { run, budget: self.limits.memory, spill: self.limits.spill.join(name) };
         let end = guarded(|| session.run(&run.sql, &mut keeper));
         let txn = session.txn();
         let stopped = run.cancel.load(Ordering::Relaxed);
@@ -587,15 +556,7 @@ impl Worker {
                 if let Some(set) = run.result() {
                     done.count = set.usage().rows;
                 }
-                run.finish(
-                    if stopped {
-                        Phase::Cancelled
-                    } else {
-                        Phase::Done
-                    },
-                    done,
-                    None,
-                );
+                run.finish(if stopped { Phase::Cancelled } else { Phase::Done }, done, None);
             }
             Err(e) if stopped && !e.lost => run.finish(Phase::Cancelled, Done::default(), None),
             Err(mut e) => {
@@ -606,10 +567,7 @@ impl Worker {
             }
         }
         if txn == Txn::Idle
-            && matches!(
-                crate::sql::first_word(&run.sql).as_str(),
-                "CREATE" | "ALTER" | "DROP" | "COMMIT"
-            )
+            && matches!(crate::sql::first_word(&run.sql).as_str(), "CREATE" | "ALTER" | "DROP" | "COMMIT")
         {
             self.read_catalog();
         }
