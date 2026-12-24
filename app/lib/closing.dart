@@ -47,6 +47,14 @@ enum _Way { commit, leave }
       leave: 'Stop and close',
     );
   }
+  if (w.unsaved > 0) {
+    final n = w.unsaved;
+    return (
+      text: '$n changed ${n == 1 ? 'row is' : 'rows are'} not saved yet.',
+      commit: false,
+      leave: 'Discard and close',
+    );
+  }
   if (w.job case final j? when j.what == 'Exporting') {
     return (text: 'Its result is still being exported.', commit: false, leave: 'Stop and close');
   }

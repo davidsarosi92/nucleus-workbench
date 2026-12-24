@@ -13,9 +13,10 @@ import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
-import 'package:workbench/status_bar.dart' show count;
+import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -573,7 +574,7 @@ void main() {
     expect(w.txn, 'open');
     final closed = closePage(home.context, app, w);
     await t.pumpUntilSettled();
-    await t.tap(find.text('Commit'));
+    await t.tap(find.text('Commit').last);
     await t.until('it is closed', () => !app.open.contains(w));
     expect(await closed, isTrue);
     await t.run('SELECT * FROM t');
@@ -1068,5 +1069,188 @@ void main() {
       app.close(w);
     }
     await t.pump();
+  });
+
+  testWidgets('rows changed, found, and a connection kept from harm', (t) async {
+    t.testTextInput.register();
+    await t.pumpWidget(const WorkbenchApp());
+    await t.until('what is saved', () => t.app.trouble == null);
+    final w = t.app.scratch('E');
+    await t.run('CREATE TABLE goods (id int PRIMARY KEY, name text, price numeric(10,2))');
+    await t.run("INSERT INTO goods VALUES (1, 'alma', 1.50), (2, 'körte', 2.50), (3, 'szilva', 3.50)");
+    await t.until('the table', () => w.tables.isNotEmpty);
+    await t.run('SELECT id, name, price, price * 2 AS twice FROM goods ORDER BY id');
+    await w.sort(0);
+    await w.sort(0); // downwards: it stays so
+    await t.pump();
+    final touch = small(t.element(find.byType(WorkspaceView)));
+    String cell(int row, int column) => Core.window(w.run!, row, 1, [column])!.text(0, 0);
+    expect(cell(0, 1), 'szilva');
+
+    // In its place, or on a phone on its own.
+    final grid = find.byType(DataGrid);
+    final at = t.getTopLeft(grid) + (touch ? const Offset(200, 60) : const Offset(170, 44));
+    await t.tapAt(at);
+    await t.pump(const Duration(milliseconds: 60));
+    await t.tapAt(at);
+    await t.pumpUntilSettled();
+    if (touch) {
+      await t.enterText(find.descendant(of: find.byType(ValueSheet), matching: find.byType(TextField)), 'cseresznye');
+      await t.tap(find.text('Done'));
+    } else {
+      final field = find.descendant(of: grid, matching: find.byType(TextField));
+      expect(field, findsOneWidget);
+      await t.enterText(field, 'cseresznye');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+    }
+    await t.pumpUntilSettled();
+    final run = w.run!;
+    expect(w.editsOf(run)!.count, 1);
+    expect(find.textContaining('1 row changed'), findsOneWidget);
+    expect(await w.sort(1), contains('Save or discard'));
+    expect(w.cannotEdit(run, 3), contains('computed'));
+    w.toggleDeleted(run, 2);
+    final added = w.addRow(run);
+    w.setCell(run, added, 0, '9');
+    w.setCell(run, added, 2, 'x');
+    await t.pumpUntilSettled();
+    await expectLater(w.editScript(run), throwsA(isA<CoreError>()));
+    w.setCell(run, added, 2, '9.99');
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Look over and save…'));
+    await t.until('the statements', () => find.textContaining('INSERT INTO goods').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(
+      find.textContaining("UPDATE goods SET name = 'cseresznye' WHERE id = 3 AND name = 'szilva'"),
+      findsOneWidget,
+    );
+    await t.tap(find.text('Save'));
+    await t.until('the new rows', () => w.run != run && !w.running && w.job == null && w.rows == 3 && w.order != null);
+    expect([for (var r = 0; r < 3; r++) cell(r, 0)], ['9', '3', '2']);
+    expect(cell(1, 1), 'cseresznye');
+    expect(w.unsaved, 0);
+
+    // Someone else was there first: nothing is changed.
+    final other = t.app.another(w);
+    await t.until('the other page', () => other.linkState == 'ready');
+    await t.run('UPDATE goods SET price = 0 WHERE id = 3');
+    t.app.show(w);
+    w.setCell(w.run!, 1, 2, '7');
+    w.setCell(w.run!, 2, 2, '8');
+    expect(await w.saveEdits(w.run!), contains('Nothing was changed'));
+    expect(w.unsaved, 2);
+    w.discardEdits(w.run!);
+    t.app.close(other);
+    await t.pumpUntilSettled();
+
+    // Only some rows, without the server.
+    w.toggleFilter(w.run!);
+    await t.pumpUntilSettled();
+    await t.enterText(find.descendant(of: find.byType(FilterBar), matching: find.byType(TextField)), 'KORTE');
+    await t.until('the filter', () => w.rowsOf(w.run) == 1 && w.job == null);
+    await t.pump();
+    expect(cell(0, 1), 'körte');
+    expect(find.text('1 of 3 rows shown'), findsOneWidget);
+    expect(
+      await w.filter(w.run!, [
+        {'column': 0, 'how': 'over', 'value': '2'},
+      ]),
+      isNull,
+    );
+    expect(w.rowsOf(w.run), 2);
+    w.toggleFilter(w.run!);
+    await t.until('all rows', () => w.rowsOf(w.run) == 3);
+
+    // Every row at once is asked about.
+    w.execute('DELETE FROM goods');
+    await t.pumpUntilSettled();
+    expect(find.textContaining('every row of the table is deleted'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect(w.running, isFalse);
+    expect(w.rows, 3);
+
+    // The transaction's own buttons.
+    await t.run('BEGIN');
+    await t.until('the transaction', () => w.txn == 'open');
+    await t.run('DELETE FROM goods WHERE id = 9');
+    await t.pump();
+    await t.tap(find.text('Rollback'));
+    await t.until('its end', () => w.txn == 'idle' && !w.running);
+    await t.run('SELECT count(*) FROM goods');
+    expect(cell(0, 0), '3');
+    t.app.close(w);
+
+    // Saved as production, and as one that only reads.
+    final a = await t.app.save(
+      name: 'live',
+      favourite: false,
+      target: {'driver': 'local', 'path': ':memory:', 'mark': 'production'},
+    );
+    final live = t.app.connect('live', saved: a.id);
+    await t.until('live', () => live.linkState == 'ready');
+    live.execute('CREATE TABLE x (id int)');
+    await t.pumpUntilSettled();
+    expect(find.text('Run this in production?'), findsOneWidget);
+    await t.tap(find.text('Run it'));
+    await t.until('the table', () => live.phase == 'done');
+    await t.pumpUntilSettled();
+    expect(find.text(touch ? 'PROD' : 'PRODUCTION'), findsOneWidget);
+    t.app.close(live);
+    final reads = t.app.connect('reads', target: {'driver': 'local', 'path': ':memory:', 'read_only': true});
+    await t.until('reads', () => reads.linkState == 'ready');
+    reads.execute('CREATE TABLE x (id int)');
+    await t.pumpUntilSettled();
+    expect(find.textContaining('only reads:'), findsOneWidget);
+    expect(reads.run, isNull);
+    expect(() => Core.run(reads.conn, 'CREATE TABLE x (id int)'), throwsA(isA<CoreError>()));
+    await t.run('SELECT 1 AS one');
+    t.app.close(reads);
+    await t.pumpUntilSettled();
+  });
+
+  testWidgets('a file of rows into a new table, and into one that is there', (t) async {
+    t.testTextInput.register();
+    await t.pumpWidget(const WorkbenchApp());
+    await t.until('what is saved', () => t.app.trouble == null);
+    final w = t.app.scratch('I');
+    await t.until('it', () => w.linkState == 'ready');
+    final file = File('${Directory.systemTemp.createTempSync('wb-in').path}/Új áruk.csv')
+      ..writeAsStringSync('id;név;ár\n1;"alma;zöld";1,5\n2;;2,5\n');
+    Future<void> through(int rows, {DbTable? table, Future<void> Function()? change}) async {
+      unawaited(askImport(t.element(find.byType(WorkspaceView)), t.app, w, file.path, table: table));
+      await t.pump();
+      await t.until('a look', () => t.state<ImportFormState>(find.byType(ImportForm)).looked != null);
+      await t.pumpUntilSettled();
+      await change?.call();
+      await t.tap(find.text('Import'));
+      await t.until('the rows', () => t.app.log.first.message.contains('$rows rows of'));
+      await t.pumpUntilSettled();
+    }
+
+    await through(2);
+    await t.until('the table', () => w.tables.any((x) => x.name == 'új_áruk'));
+    await t.run('SELECT * FROM "új_áruk" ORDER BY id');
+    expect(
+      [
+        for (var c = 0; c < 3; c++) Core.window(w.run!, 0, 1, [c])!.text(0, 0),
+      ],
+      ['1', 'alma;zöld', '1.5'],
+    );
+    expect(Core.window(w.run!, 1, 1, const [1])!.isNull(0, 0), isTrue);
+    file.writeAsStringSync('id;név;ár\n3;körte;9\n');
+    await through(
+      1,
+      table: w.tables.single,
+      change: () async {
+        await t.tap(find.text('Delete the rows it has first'));
+        await t.pump();
+      },
+    );
+    await t.run('SELECT * FROM "új_áruk"');
+    expect(w.rows, 1);
+    file.parent.deleteSync(recursive: true);
+    t.app.close(w);
+    await t.pumpUntilSettled();
   });
 }

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'diagram.dart';
+import 'export.dart';
+import 'files.dart';
 import 'migrate.dart';
 import 'model.dart';
 import 'server.dart';
@@ -180,6 +182,11 @@ class _TablesPanelState extends State<TablesPanel> {
                       value: () => DesignPage.show(context, widget.app, w),
                       child: const Text('New table…'),
                     ),
+                    if (hasFiles)
+                      PopupMenuItem(
+                        value: () => showImport(context, widget.app, w),
+                        child: const Text('Table from a file…'),
+                      ),
                     for (final what in ['schema', 'database'])
                       if (rules['create_$what'] == true)
                         PopupMenuItem(
@@ -273,6 +280,11 @@ class _TablesPanelState extends State<TablesPanel> {
                                     ),
                                     const PopupMenuDivider(),
                                   ],
+                                  if (hasFiles && w.design != null)
+                                    PopupMenuItem(
+                                      value: () => showImport(context, widget.app, w, table: t),
+                                      child: const Text('Import rows from a file…'),
+                                    ),
                                   if (w.canLive)
                                     PopupMenuItem(
                                       enabled: !w.running,

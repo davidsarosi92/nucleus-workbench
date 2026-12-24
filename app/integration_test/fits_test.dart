@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -14,6 +15,7 @@ import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
@@ -165,6 +167,25 @@ void main() {
         then: () => t.tap(find.text('Other database')),
       );
       await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
+      await dialog(
+        'a connection through SSH',
+        (c) => showConnectionForm(
+          c,
+          app,
+          edit: SavedConnection({
+            'id': 'x',
+            'name': 'behind a server',
+            'favourite': false,
+            'target': {
+              'driver': 'nucleus',
+              'host': '127.0.0.1',
+              'port': 20035,
+              'user': 'u',
+              'ssh': {'host': 'gate.example', 'port': 22, 'user': 'anna', 'key': '/a/rather/long/path/to/some/file'},
+            },
+          }),
+        ),
+      );
       await dialog('export', (c) => showExport(c, app, w));
       await dialog(
         'export as SQL',
@@ -196,6 +217,19 @@ void main() {
           }),
         ),
       );
+      final rowsFile = File(
+        '${Directory.systemTemp.createTempSync('wb-fit').path}/some-rows-with-quite-a-long-name.csv',
+      )..writeAsStringSync('id;a_name_of_a_column_that_is_long;b\n1;a value that is long too, and goes on and on;2\n');
+      for (final into in [null, table]) {
+        await dialog(
+          into == null ? 'an import' : 'an import into a table',
+          (c) => showDialog<void>(
+            context: c,
+            builder: (_) => ImportForm(w, rowsFile.path, table: into),
+          ),
+          then: () => t.until('a look', () => t.state<ImportFormState>(find.byType(ImportForm)).looked != null),
+        );
+      }
       final never = Completer<void>();
       await dialog(
         'a backup under way',
@@ -237,6 +271,24 @@ void main() {
       t.part.show(2);
       await look('two results');
       w.pin(w.results.first.run);
+      await t.run('SELECT * FROM ${table.sql}');
+      w.toggleFilter(w.run!);
+      w.setCell(w.run!, 0, 1, '7');
+      w.toggleDeleted(w.run!, 1);
+      w.addRow(w.run!);
+      t.part.show(2);
+      await look('rows changed and looked for');
+      await dialog('a value changed', (c) => showValue(c, w, w.run!, 0, 1));
+      await dialog('changes looked over', (c) {
+        w.setCell(w.run!, w.rowsOf(w.run), 0, '123456');
+        lookOver(c, w, w.run!).ignore();
+      });
+      await dialog('asked before it is run', (_) => w.execute('DELETE FROM ${table.sql}'));
+      w.discardEdits(w.run!);
+      w.toggleFilter(w.run!);
+      await t.run('BEGIN');
+      await look('a transaction open');
+      await t.run('ROLLBACK');
       await t.run('SELECT * FROM ${table.sql}');
       await dialog('as it was', (c) => showPast(c, w, table));
       await dialog('copy tables', (c) => showMigrate(c, app, w));

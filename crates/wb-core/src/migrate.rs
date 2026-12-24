@@ -185,7 +185,7 @@ impl Sink for Pour<'_> {
 }
 
 /// How the other database would have a name nobody put in quotes.
-fn fold(name: &str, to: &Syntax) -> String {
+pub(crate) fn fold(name: &str, to: &Syntax) -> String {
     let plain = name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     if to.plain == Plain::Upper && plain { name.to_ascii_uppercase() } else { name.into() }
 }

@@ -205,6 +205,17 @@ class _Queries extends StatelessWidget {
       ),
       const SizedBox(height: 8),
       _offers(),
+      const SizedBox(height: 8),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Ask before what is hard to undo'),
+        subtitle: const Text(
+          'UPDATE and DELETE without a WHERE, TRUNCATE, DROP. '
+          'A connection marked as production asks before every change, whatever is set here.',
+        ),
+        value: app.asks,
+        onChanged: app.setAsks,
+      ),
     ],
   );
 

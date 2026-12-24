@@ -193,7 +193,7 @@ fn timestamp(s: &str) -> Option<String> {
     Some(format!("{d} {h:02}:{m:02}:{sec:02}{dot}{fraction}"))
 }
 
-fn literal(db: Db, kind: Type, v: &str) -> Result<String, String> {
+pub(crate) fn literal(db: Db, kind: Type, v: &str) -> Result<String, String> {
     let mut out = String::new();
     match kind {
         Type::Text => script::text(&mut out, db, v),

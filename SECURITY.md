@@ -35,7 +35,7 @@ nucleus-workbench has not had a release yet.  Until then, fixes go to the
 
 In scope: how passwords are kept (the operating system's keychain) and
 anything that could reveal them, in the log, a file or an error; the
-checks of servers' certificates; what a server, a result or a file opened
+checks of servers' certificates and of SSH servers' keys; what a server, a result or a file opened
 could make the app do beyond showing it; statements run that the user did
 not ask for; files left readable by others, temporary ones and exports
 among them; and the store of drivers, which must not load a file that was

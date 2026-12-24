@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /// SQL files: opened and saved, a schema backed up into one, one of any
-/// size run without opening it.
+/// size run without opening it; and files of rows, into tables.
 library;
 
 import 'dart:async';
@@ -18,6 +18,7 @@ import 'queries.dart';
 import 'status_bar.dart';
 
 part 'backup.dart';
+part 'import.dart';
 
 const _sql = [
   XTypeGroup(label: 'SQL', extensions: ['sql']),

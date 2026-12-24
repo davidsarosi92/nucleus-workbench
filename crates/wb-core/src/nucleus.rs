@@ -19,6 +19,7 @@ use nucleus_client::{
 
 use crate::driver::*;
 use crate::store::ColumnInfo;
+use crate::tunnel::Tunnel;
 
 const CONNECT: Duration = Duration::from_secs(10);
 /// Rows a batch: a page of the result.
@@ -59,6 +60,8 @@ pub struct Nucleus {
     stop: Arc<Mutex<Option<CancelToken>>>,
     /// The engine, when it runs here (closed after its session).
     _local: Option<Arc<nucleus_embedded::Database>>,
+    /// What leads to the server.
+    _tunnel: Option<Tunnel>,
 }
 
 fn failure(e: Error) -> Failure {
@@ -106,12 +109,15 @@ fn keep_alive(tcp: &TcpStream) -> io::Result<()> {
 #[derive(Debug)]
 struct Held {
     tls: nucleus_tls_client::ClientTls,
+    /// Whose certificate it must be: with a tunnel not the one dialled.
+    name: String,
     /// The session's: a cancellation's own connection comes after it.
     socket: OnceLock<TcpStream>,
 }
 
 impl Tls for Held {
-    fn connect(&self, tcp: TcpStream, host: &str) -> io::Result<Secured> {
+    fn connect(&self, tcp: TcpStream, _: &str) -> io::Result<Secured> {
+        let host = &self.name;
         keep_alive(&tcp)?;
         if self.socket.get().is_none() {
             let _ = self.socket.set(tcp.try_clone()?);
@@ -135,6 +141,8 @@ fn tls(files: &Certificates) -> Result<nucleus_tls_client::ClientTls, Failure> {
 }
 
 impl Nucleus {
+    /// `tunnel`: leads to `host` and `port`.
+    #[allow(clippy::too_many_arguments)]
     pub fn connect(
         host: &str,
         port: u16,
@@ -143,11 +151,13 @@ impl Nucleus {
         database: &str,
         encrypted: Option<bool>,
         files: &Certificates,
+        tunnel: Option<Tunnel>,
     ) -> Result<Self, Failure> {
+        let near = tunnel.as_ref().map(|t| t.at);
         let any = files.ca.is_some() || files.certificate.is_some() || files.key.is_some();
         let config = Config {
-            host: host.into(),
-            port,
+            host: near.map_or_else(|| host.into(), |a| a.ip().to_string()),
+            port: near.map_or(port, |a| a.port()),
             user: user.into(),
             password,
             database: database.into(),
@@ -158,7 +168,7 @@ impl Nucleus {
             ..Config::default()
         };
         if any || encrypted.unwrap_or(!loopback(host)) {
-            let held = Arc::new(Held { tls: tls(files)?, socket: OnceLock::new() });
+            let held = Arc::new(Held { tls: tls(files)?, name: host.into(), socket: OnceLock::new() });
             // By the client itself: it binds the login to the TLS session.
             let client = Client::connect(Config { tls: Some(held.clone()), ..config }).map_err(failure)?;
             let breaker: Signal = Arc::new(move || {
@@ -166,10 +176,21 @@ impl Nucleus {
                     let _ = s.shutdown(Shutdown::Both);
                 }
             });
-            return Ok(Self { client, breaker: Some(breaker), stop: Arc::default(), _local: None });
+            return Ok(Self {
+                client,
+                breaker: Some(breaker),
+                stop: Arc::default(),
+                _local: None,
+                _tunnel: tunnel,
+            });
         }
         let mut last = Failure::lost(format!("{host}: no address"));
-        let addresses = (host, port).to_socket_addrs().map_err(|e| Failure::lost(format!("{host}: {e}")))?;
+        let addresses: Vec<_> = match near {
+            Some(a) => vec![a],
+            None => {
+                (host, port).to_socket_addrs().map_err(|e| Failure::lost(format!("{host}: {e}")))?.collect()
+            }
+        };
         for a in addresses {
             let tcp = match TcpStream::connect_timeout(&a, CONNECT) {
                 Ok(t) => Arc::new(t),
@@ -198,6 +219,7 @@ impl Nucleus {
                 breaker: Some(Arc::new(move || _ = tcp.shutdown(Shutdown::Both))),
                 stop: Arc::default(),
                 _local: None,
+                _tunnel: tunnel,
             });
         }
         Err(last)
@@ -245,7 +267,7 @@ impl Nucleus {
             Ok(Box::new(db.connect().map_err(io::Error::other)?))
         };
         let client = Client::over_dialed(dial, config).map_err(failure)?;
-        Ok(Self { client, breaker: None, stop: Arc::default(), _local: Some(db) })
+        Ok(Self { client, breaker: None, stop: Arc::default(), _local: Some(db), _tunnel: None })
     }
 
     pub fn local(path: &str, options: &str) -> Result<Self, Failure> {

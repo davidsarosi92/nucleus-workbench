@@ -51,10 +51,13 @@
 | `session` | a thread for each connection, its queue, and the state that is read: phase, last sign of life, transaction |
 | `store` | a result under its budget; batches used least go to a spill file |
 | `sort` | a result in another order, runs merged from disk |
+| `filter`, `edit`, `guard` | rows of a result chosen; changed rows as statements, all or none; what writes, what is dangerous |
 | `sql`, `complete` | tokens and statements by dialect; suggestions |
 | `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
 | `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
+| `import` | CSV, Excel and JSON read row by row, types guessed, into a table |
+| `tunnel` | a database behind an SSH server, whose key must be known |
 | `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
 | `design` | a table as data, and the statements that make or change it, by database |
 | `diagram` | the schema's layout, and its SVG |

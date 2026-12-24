@@ -368,18 +368,42 @@ pub fn tokens_in(sql: &str, syntax: &Syntax) -> Vec<Token> {
     out
 }
 
+/// As many tell what a statement makes.
+const WORDS: usize = 16;
+
 /// Whether what starts with these words has semicolons inside.
 fn is_block(words: &[&str]) -> bool {
     match words {
         ["DECLARE", ..] => true,
         ["BEGIN", next, ..] => !matches!(*next, ";" | "TRAN" | "TRANSACTION" | "WORK" | "ISOLATION" | "READ"),
+        // Between them: `OR REPLACE`, `DEFINER = a@b`, `EDITIONABLE`.
         ["CREATE" | "ALTER", rest @ ..] => rest
             .iter()
             .find(|w| {
-                !matches!(**w, "OR" | "REPLACE" | "ALTER" | "EDITIONABLE" | "NONEDITIONABLE" | "AGGREGATE")
+                matches!(
+                    **w,
+                    "PROCEDURE"
+                        | "PROC"
+                        | "FUNCTION"
+                        | "TRIGGER"
+                        | "PACKAGE"
+                        | "TYPE"
+                        | "EVENT"
+                        | "TABLE"
+                        | "VIEW"
+                        | "INDEX"
+                        | "USER"
+                        | "ROLE"
+                        | "SEQUENCE"
+                        | "SCHEMA"
+                        | "DATABASE"
+                )
             })
             .is_some_and(|w| {
-                matches!(*w, "PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER" | "PACKAGE" | "TYPE" | "EVENT")
+                !matches!(
+                    *w,
+                    "TABLE" | "VIEW" | "INDEX" | "USER" | "ROLE" | "SEQUENCE" | "SCHEMA" | "DATABASE"
+                )
             }),
         _ => false,
     }
@@ -390,7 +414,7 @@ pub fn block(sql: &str, syntax: &Syntax) -> bool {
     let words: Vec<String> = tokens_in(sql, syntax)
         .into_iter()
         .filter(|t| t.kind != Kind::Comment)
-        .take(6)
+        .take(WORDS)
         .map(|t| sql[t.span].to_ascii_uppercase())
         .collect();
     is_block(&words.iter().map(|w| &w[..]).collect::<Vec<_>>())
@@ -437,7 +461,7 @@ fn with_blocks(sql: &str, syntax: &Syntax) -> Vec<Range<usize>> {
             i += 1;
             continue;
         }
-        let words: Vec<String> = (i..i + 6).map(text).collect();
+        let words: Vec<String> = (i..i + WORDS).map(text).collect();
         let block = is_block(&words.iter().map(|w| &w[..]).collect::<Vec<_>>());
         let start = i;
         while i < all.len() && !ends(i) && (block || text(i) != ";") {

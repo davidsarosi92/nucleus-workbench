@@ -15,15 +15,23 @@ The first preview is being made.  In it so far:
 - any other database by its JDBC driver alone, in a general way;
 - queries kept, with parameters asked for in a form, and offered when a
   statement comes back with other values;
-- results of any size under a memory budget; sorting; export as CSV, Excel,
+- results of any size under a memory budget; sorting, filtering; rows
+  changed, added and deleted in the grid, looked over as SQL before they are
+  saved; export as CSV, Excel,
   JSON and `INSERT`s, with the columns chosen and ordered;
 - tables designed; the schema as a diagram, saved as SVG or PNG;
 - the server looked after: load, sessions, locks, users, roles and rights,
   and each database's own statistics;
 - tables copied between any two of the six databases, with their indexes,
   defaults, checks, relations and numbering;
+- databases reached through an SSH server;
+- rows imported from CSV, Excel and JSON files, into a new table or one
+  that is there;
 - backups of tables, schemas or a whole database, compressed if wanted, loaded
   whole or in part, with a choice for tables that are there already;
 - of nucleus: live queries, branches, tables as they were, plans drawn,
   queries examined, a guided tour;
+- connections marked as production, test or development, or as ones that
+  only read; a question before what is hard to undo; buttons to end a
+  transaction;
 - a log, a status bar, settings, light and dark, a layout for phones.

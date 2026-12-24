@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'connections.dart';
+import 'editing.dart';
 import 'export.dart';
 import 'files.dart';
 import 'main.dart';
@@ -75,6 +76,7 @@ class Menus extends StatelessWidget {
           ],
         if (hasFiles)
           [
+            item('Import rows from a file…', () => showImport(context, app, w!), on: w?.design != null),
             item('Make a backup…', () => showBackup(context, app, w!), on: w?.design != null),
             item('Load a backup or run a file…', () => showRunFile(context, app, w!), on: w != null),
           ],
@@ -87,6 +89,11 @@ class Menus extends StatelessWidget {
           item('Run all', () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
           item('Keep up to date', () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
           item('Stop', () => w!.stop(), on: w != null && (w.running || w.job != null)),
+        ],
+        [
+          item('Begin a transaction', () => w!.execute('BEGIN'), on: idle && w.txn == 'idle'),
+          item('Commit', () => w!.execute('COMMIT'), on: idle && w.txn == 'open'),
+          item('Rollback', () => w!.execute('ROLLBACK'), on: idle && (w.txn == 'open' || w.txn == 'failed')),
         ],
         [
           item(
@@ -148,6 +155,20 @@ class Menus extends StatelessWidget {
             keys: _keys(LogicalKeyboardKey.keyE, shift: true),
           ),
           item('Quick export', () => quickExport(context, app, w!), on: result, keys: _keys(LogicalKeyboardKey.keyE)),
+        ],
+        [
+          item(
+            'Find in the result',
+            () => w!.toggleFilter(w.run!),
+            on: result,
+            keys: _keys(LogicalKeyboardKey.keyF, shift: true),
+          ),
+          item('Add a row', () => addRow(context, w!), on: result),
+          item(
+            'Look over and save the changes…',
+            () => lookOver(context, w!, w.run!),
+            on: result && w.editsOf(w.run) != null,
+          ),
         ],
         [
           item('Copy all with header', () => copyResult(context, w!, header: true), on: result),

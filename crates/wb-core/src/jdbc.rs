@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ use crate::driver::*;
 use crate::library::{Library, java};
 use crate::sql::Syntax;
 use crate::store::{ColumnInfo, lock};
+use crate::tunnel::{self, Ssh, Tunnel};
 
 /// What JDBC leaves to each database, by the address's start.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -85,6 +87,8 @@ pub struct Jdbc {
     number: Arc<AtomicU64>,
     explain: Option<String>,
     measure: Option<String>,
+    /// What leads to the server.
+    tunnel: Option<Tunnel>,
     types: HashMap<String, String>,
     syntax: Syntax,
     design: Option<crate::design::Kind>,
@@ -127,7 +131,25 @@ fn txn(b: u8) -> Txn {
     }
 }
 
+/// A tunnel to the server `url` names, and the address that leads into it.
+pub fn through(ssh: &Ssh, url: &str, data: &Path) -> Result<(Tunnel, String), Failure> {
+    let profile = profiles().into_iter().find(|p| url.starts_with(&p.url)).unwrap_or_default();
+    let (at, host, port) = tunnel::server_in(url, &profile.example).map_err(Failure::lost)?;
+    let tunnel = Tunnel::open(ssh, &host, port, data)?;
+    let mut own = format!("{}{}{}", &url[..at.start], tunnel.at, &url[at.end..]);
+    // Its certificate is the server's, not this computer's.
+    if own.starts_with("jdbc:sqlserver:") && !own.to_lowercase().contains("hostnameincertificate") {
+        own = format!("{};hostNameInCertificate={host}", own.trim_end_matches(';'));
+    }
+    Ok((tunnel, own))
+}
+
 impl Jdbc {
+    /// Holds the tunnel open as long as the session.
+    pub fn keep(&mut self, tunnel: Tunnel) {
+        self.tunnel = Some(tunnel);
+    }
+
     pub fn connect(
         library: &Library,
         id: &str,
@@ -176,6 +198,7 @@ impl Jdbc {
             design: profile.design,
             explain: profile.explain,
             measure: profile.measure,
+            tunnel: None,
         };
         let mut properties = profile.properties;
         for (k, v) in [("user", user), ("password", password)] {

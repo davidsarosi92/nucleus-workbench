@@ -14,6 +14,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
@@ -324,6 +325,36 @@ void main() {
         Navigator.pop(t.element(find.byType(ConnectionForm)));
         await t.pump(const Duration(milliseconds: 500));
       }
+      app.show(app.open.firstWhere((w) => w.tour == null && w.tables.any((x) => x.name == 'customers')));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.run('SELECT id, name, city FROM customers ORDER BY id LIMIT 200');
+      final changed = t.workspace;
+      changed.toggleFilter(changed.run!);
+      changed.setCell(changed.run!, 1, 2, 'Pécs');
+      changed.toggleDeleted(changed.run!, 3);
+      t.part.show(2);
+      await shot('changed');
+      lookOver(t.element(find.byType(WorkspaceView)), changed, changed.run!).ignore();
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('looked-over');
+      Navigator.pop(t.element(find.byType(AlertDialog)));
+      await t.pump(const Duration(milliseconds: 500));
+      final file = File('${Directory.systemTemp.createTempSync('wb-looks').path}/new customers.csv')
+        ..writeAsStringSync(
+          'id;name;city;born;balance\n901;Kovács Anna;Pécs;1984.03.12.;12 500,50\n902;Szabó Márton;Szeged;1991.11.02.;-300\n',
+        );
+      askImport(t.element(find.byType(WorkspaceView)), t.app, changed, file.path).ignore();
+      await t.until(
+        'a look',
+        () =>
+            find.byType(ImportForm).evaluate().isNotEmpty &&
+            t.state<ImportFormState>(find.byType(ImportForm)).looked != null,
+      );
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('import');
+      Navigator.of(t.element(find.byType(WorkspaceView)), rootNavigator: true).pop();
+      await t.pump(const Duration(milliseconds: 500));
+      changed.discardEdits(changed.run!);
       await Tour.start(app);
       await t.until('the tour', () => t.workspace.linkState == 'ready');
       t.workspace.tour!.at = 1;

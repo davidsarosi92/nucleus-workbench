@@ -4,7 +4,6 @@
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'closing.dart';
@@ -13,6 +12,7 @@ import 'core.dart';
 import 'design.dart';
 import 'diagram.dart';
 import 'editor.dart';
+import 'editing.dart';
 import 'export.dart';
 import 'files.dart';
 import 'grid.dart';
@@ -81,6 +81,24 @@ class HomeState extends State<Home> {
   void initState() {
     super.initState();
     _life = AppLifecycleListener(onExitRequested: leave);
+    app.tell = (text) => mounted ? say(context, text) : null;
+    app.ask = (title, text, go) async {
+      if (!mounted) return false;
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
+          title: Text(title),
+          content: SelectableText(text),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(go)),
+          ],
+        ),
+      );
+      return yes == true;
+    };
     _start();
   }
 
@@ -337,6 +355,18 @@ class MoreMenu extends StatelessWidget {
         value: () => copyResult(context, w, header: false),
         child: const Text('Copy result without header'),
       ),
+      PopupMenuItem(
+        enabled: w.hasResult && w.job == null,
+        value: () => w.toggleFilter(w.run!),
+        child: const Text('Find in the result'),
+      ),
+      PopupMenuItem(
+        enabled: w.hasResult && w.job == null,
+        value: () => addRow(context, w),
+        child: const Text('Add a row'),
+      ),
+      if (w.txn == 'idle')
+        PopupMenuItem(enabled: !w.running, value: () => w.execute('BEGIN'), child: const Text('Begin a transaction')),
       if (w.canAdmin)
         PopupMenuItem(
           value: () => ServerPage.show(context, app, w),
@@ -352,6 +382,8 @@ class MoreMenu extends StatelessWidget {
         PopupMenuItem(value: () => saveSql(context, app, w), child: const Text('Save the SQL')),
         if (w.file != null || w.query != null)
           PopupMenuItem(value: () => closeSql(context, app, w), child: const Text('Close the file')),
+        if (w.design != null)
+          PopupMenuItem(value: () => showImport(context, app, w), child: const Text('Import rows from a file…')),
         if (w.design != null)
           PopupMenuItem(value: () => showBackup(context, app, w), child: const Text('Make a backup…')),
         PopupMenuItem(value: () => showRunFile(context, app, w), child: const Text('Load a backup or run a file…')),
@@ -474,6 +506,20 @@ class _ResultButtons extends StatelessWidget {
         ),
         button('Export…', 'Choose how and where', () => showExport(context, app, w)),
         IconButton(
+          tooltip: 'Add a row',
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.playlist_add, size: 17),
+          onPressed: on ? () => addRow(context, w) : null,
+        ),
+        IconButton(
+          tooltip: 'Find in the result, show only some rows',
+          visualDensity: VisualDensity.compact,
+          isSelected: w.filtering.contains(w.run),
+          icon: const Icon(Icons.filter_alt_outlined, size: 15),
+          selectedIcon: const Icon(Icons.filter_alt, size: 15),
+          onPressed: on ? () => w.toggleFilter(w.run!) : null,
+        ),
+        IconButton(
           tooltip: w.pinned.contains(w.run) ? 'Unpin: the next run replaces it' : 'Pin: keep it beside the next result',
           visualDensity: VisualDensity.compact,
           icon: Icon(w.pinned.contains(w.run) ? Icons.push_pin : Icons.push_pin_outlined, size: 15),
@@ -492,14 +538,17 @@ class _Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
-    Widget tab({required bool on, required VoidCallback onTap, required List<Widget> children}) => InkWell(
+    Widget tab({required bool on, required VoidCallback onTap, required List<Widget> children, Color? mark}) => InkWell(
       onTap: onTap,
       child: Container(
         height: 38,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: on ? c.surface : null,
-          border: Border(bottom: BorderSide(width: 2, color: on ? c.primary : Colors.transparent)),
+          border: Border(
+            top: BorderSide(width: 3, color: mark ?? Colors.transparent),
+            bottom: BorderSide(width: 2, color: on ? c.primary : Colors.transparent),
+          ),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
       ),
@@ -525,6 +574,7 @@ class _Tabs extends StatelessWidget {
                     tab(
                       on: w == app.active,
                       onTap: () => app.show(w),
+                      mark: markColour(w.mark),
                       children: [
                         LinkDot(w),
                         const SizedBox(width: 8),
@@ -610,46 +660,6 @@ class WorkspaceViewState extends State<WorkspaceView> {
     show(2);
   }
 
-  Future<void> _open(int run, int row, int column) async {
-    final value = Core.value(run, row, column);
-    final of = w.columnsOf(run)[column];
-    final head = '${of.name} · ${of.type}';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => FutureBuilder(
-        future: value,
-        builder: (context, s) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            children: [
-              Row(
-                children: [
-                  Expanded(child: Text(head, style: Theme.of(context).textTheme.titleMedium)),
-                  if (s.data != null)
-                    TextButton.icon(
-                      icon: const Icon(Icons.copy, size: 16),
-                      label: const Text('Copy'),
-                      onPressed: () => Clipboard.setData(ClipboardData(text: s.data!)),
-                    ),
-                ],
-              ),
-              if (s.hasError)
-                Text('${s.error}')
-              else if (s.connectionState != ConnectionState.done)
-                const LinearProgressIndicator()
-              else
-                SelectableText(s.data ?? 'NULL'),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _side(bool touch) => SidePanel(widget.app, w, touch: touch, onOpen: () => show(1), tables: _tables(touch));
 
   Widget _tables(bool touch) => TablesPanel(
@@ -700,6 +710,16 @@ class WorkspaceViewState extends State<WorkspaceView> {
 
   Widget _result(bool touch) => ResultsView(w, touch: touch, one: (run) => _one(run, touch));
 
+  Future<void> _trust(String fingerprint) async {
+    final ssh = w.target!['ssh']! as Map;
+    try {
+      await Core.slow({'op': 'ssh_trust', 'host': ssh['host'], 'port': ssh['port'], 'fingerprint': fingerprint});
+      w.reconnect();
+    } on CoreError catch (e) {
+      if (mounted) say(context, e.message);
+    }
+  }
+
   Widget _one(int? run, bool touch) {
     final c = Theme.of(context).colorScheme;
     final active = run == w.run;
@@ -713,13 +733,27 @@ class WorkspaceViewState extends State<WorkspaceView> {
         padding: const EdgeInsets.all(16),
         children: [
           SelectableText('${e['message']}', style: TextStyle(color: c.error)),
-          if (e['hint'] != null) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText('${e['hint']}')),
+          if (e['code'] == 'ssh_unknown_server') ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'Compare it with the one whoever runs the server gave you. Trusted once, it is asked about again only '
+                'if it changes: then someone may be in between.',
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton(onPressed: () => _trust('${e['hint']}'), child: const Text('Trust it and connect')),
+            ),
+          ] else if (e['hint'] != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText('${e['hint']}')),
           if (e['code'] == '72000')
             const Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text('The server keeps no history that far back. It keeps one when started with --history.'),
             ),
-          if (e['code'] != '') Padding(padding: const EdgeInsets.only(top: 8), child: Text('SQLSTATE ${e['code']}')),
+          if (e['code'] != '' && e['code'] != 'ssh_unknown_server')
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text('SQLSTATE ${e['code']}')),
         ],
       );
     }
@@ -742,10 +776,26 @@ class WorkspaceViewState extends State<WorkspaceView> {
       ], onUse: (sql) => _use(sql, touch));
     }
     final all = [for (var i = 0; i < columns.length; i++) i];
-    return DataGrid(
+    final edits = w.editsOf(run);
+    final grid = DataGrid(
       key: ValueKey(run),
       columns: columns,
-      rows: w.rowsOf(run),
+      rows: w.rowsOf(run) + (edits?.added ?? 0),
+      edits: edits,
+      editRevision: edits?.revision ?? 0,
+      onEdit: (row, column, {required typed}) {
+        w.focus(run);
+        final why = w.cannotEdit(run, column);
+        if (why == null) return !(w.editsOf(run)?.isDeleted(row) ?? false);
+        typed ? say(context, 'It cannot be changed here: $why') : showValue(context, w, run, row, column);
+        return false;
+      },
+      onChange: (row, column, value) => w.setCell(run, row, column, value),
+      onDelete: (row) {
+        w.focus(run);
+        final why = w.cannotEdit(run);
+        why == null ? w.toggleDeleted(run, row) : say(context, 'It cannot be deleted here: $why');
+      },
       order: w.orderOf(run),
       revision: w.revisionOf(run),
       onSort: (c) async {
@@ -758,7 +808,18 @@ class WorkspaceViewState extends State<WorkspaceView> {
       },
       touch: touch,
       read: (first, n) => Core.window(run, first, n, all),
-      onOpen: (row, column) => _open(run, row, column),
+      onOpen: (row, column) {
+        w.focus(run);
+        showValue(context, w, run, row, column);
+      },
+    );
+    if (edits == null && !w.filtering.contains(run)) return grid;
+    return Column(
+      children: [
+        if (w.filtering.contains(run)) FilterBar(w, run, touch: touch, key: ValueKey(('filter', run))),
+        if (edits != null) EditBar(w, run),
+        Expanded(child: grid),
+      ],
     );
   }
 

@@ -150,7 +150,7 @@ fn who_waits(open: &dyn Fn() -> Box<dyn Session>, kind: Kind) {
     let from = std::time::Instant::now();
     let row = loop {
         let l = ask(&mut *s, a.activity);
-        if let Some(r) = l.rows.into_iter().find(|r| !r[9].is_empty()) {
+        if let Some(r) = l.rows.into_iter().find(|r| !r[9].is_empty() && r[11].contains("wb_held")) {
             break r;
         }
         assert!(from.elapsed().as_secs() < 20, "{kind:?}: nobody waits");
@@ -195,6 +195,7 @@ fn a_nucleus_server() {
             database: "nucleus".into(),
             tls: None,
             files: Default::default(),
+            ssh: None,
         };
         wb_core::connect(&t, &dir)
     };

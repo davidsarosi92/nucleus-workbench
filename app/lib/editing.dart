@@ -1,0 +1,489 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// A result's rows looked through and changed: the bars over it, a value on
+/// its own, and what is looked over before it is saved.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'core.dart';
+import 'model.dart';
+import 'status_bar.dart';
+
+/// Changes not saved yet, and what to do with them.
+class EditBar extends StatelessWidget {
+  const EditBar(this.w, this.run, {super.key});
+  final Workspace w;
+  final int run;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final n = w.editsOf(run)!.count;
+    final free = !w.running && w.job == null;
+    return Material(
+      color: c.tertiaryContainer,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 2, 6, 2),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '$n ${n == 1 ? 'row' : 'rows'} changed, not saved yet',
+              style: TextStyle(fontSize: 12.5, color: c.onTertiaryContainer),
+            ),
+            Wrap(
+              spacing: 4,
+              children: [
+                TextButton(onPressed: free ? () => w.discardEdits(run) : null, child: const Text('Discard')),
+                FilledButton(
+                  onPressed: free ? () => lookOver(context, w, run) : null,
+                  child: const Text('Look over and save…'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows the statements the changes make, and runs them when told to.
+Future<void> lookOver(BuildContext context, Workspace w, int run) async {
+  final List<String> all;
+  try {
+    all = await w.editScript(run);
+  } on CoreError catch (e) {
+    if (context.mounted) say(context, e.message);
+    return;
+  }
+  if (!context.mounted) return;
+  final yes = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final c = Theme.of(context).colorScheme;
+      final low = small(context) || MediaQuery.heightOf(context) < 700;
+      final script = SelectableText(
+        '${all.join(';\n')};',
+        style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+      );
+      return AlertDialog(
+        scrollable: low,
+        title: Text('Save to ${w.editsOf(run)?.table}?'),
+        constraints: const BoxConstraints(minWidth: 280, maxWidth: 720),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (w.mark == 'production')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'This is production.',
+                    style: TextStyle(color: c.error, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              Text(
+                w.txn == 'open'
+                    ? 'All of it or nothing, within the open transaction: it is final when you commit that.'
+                    : 'All of it or nothing. A row someone else changed meanwhile stops it.',
+              ),
+              const SizedBox(height: 12),
+              if (low)
+                Container(padding: const EdgeInsets.all(10), color: c.surfaceContainerHighest, child: script)
+              else
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    color: c.surfaceContainerHighest,
+                    child: SingleChildScrollView(child: script),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+        ],
+      );
+    },
+  );
+  if (yes != true) return;
+  final why = await w.saveEdits(run);
+  if (!context.mounted || why == null) return;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('Not saved'),
+      content: SelectableText(why),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+    ),
+  );
+}
+
+const _hows = {
+  'contains': 'contains',
+  'lacks': 'does not contain',
+  'is': 'is',
+  'is_not': 'is not',
+  'starts': 'starts with',
+  'over': 'is more than',
+  'under': 'is less than',
+  'null': 'is NULL',
+  'not_null': 'is not NULL',
+};
+
+class _Condition {
+  int? column;
+  String how = 'contains';
+  final value = TextEditingController();
+  bool get plain => how == 'null' || how == 'not_null';
+  Map<String, Object?>? get json =>
+      !plain && value.text.isEmpty ? null : {'column': column, 'how': how, 'value': value.text};
+}
+
+/// What rows of the result are shown. The server is not asked again.
+class FilterBar extends StatefulWidget {
+  const FilterBar(this.w, this.run, {super.key, required this.touch});
+  final Workspace w;
+  final int run;
+  final bool touch;
+
+  @override
+  State<FilterBar> createState() => _FilterBarState();
+}
+
+class _FilterBarState extends State<FilterBar> {
+  final _all = [_Condition()];
+  Timer? _soon;
+  bool _busy = false, _again = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // What it was filtered by before it was run again.
+    final had = widget.w.filterOf(widget.run);
+    if (had.isEmpty) return;
+    _all.clear();
+    for (final h in had) {
+      _all.add(
+        _Condition()
+          ..column = h['column'] as int?
+          ..how = h['how']! as String
+          ..value.text = h['value']! as String,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _soon?.cancel();
+    for (final c in _all) {
+      c.value.dispose();
+    }
+    super.dispose();
+  }
+
+  void _typed() {
+    _soon?.cancel();
+    _soon = Timer(const Duration(milliseconds: 250), _apply);
+  }
+
+  /// The latest wins: asked again while at work, it is done once more.
+  Future<void> _apply() async {
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    try {
+      do {
+        _again = false;
+        final why = await widget.w.filter(widget.run, [for (final c in _all) ?c.json]);
+        if (why != null && mounted) say(context, why);
+      } while (_again && mounted);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final columns = widget.w.columnsOf(widget.run);
+    final style = TextStyle(fontSize: widget.touch ? 15 : 12.5, color: c.onSurface);
+    Widget line(_Condition of) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Flexible(
+            flex: 4,
+            child: DropdownButton<int?>(
+              value: of.column,
+              isExpanded: true,
+              isDense: true,
+              style: style,
+              underline: const SizedBox(),
+              items: [
+                const DropdownMenuItem(child: Text('Any column', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                for (final (i, col) in columns.indexed)
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text(col.name, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() {
+                of.column = v;
+                _apply();
+              }),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            flex: 4,
+            child: DropdownButton<String>(
+              value: of.how,
+              isExpanded: true,
+              isDense: true,
+              style: style,
+              underline: const SizedBox(),
+              items: [
+                for (final h in _hows.entries)
+                  DropdownMenuItem(
+                    value: h.key,
+                    child: Text(h.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() {
+                of.how = v!;
+                _apply();
+              }),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            flex: 5,
+            child: of.plain
+                ? const SizedBox()
+                : TextField(
+                    controller: of.value,
+                    autofocus: !widget.touch,
+                    autocorrect: false,
+                    style: style,
+                    onChanged: (_) => _typed(),
+                    onSubmitted: (_) => _apply(),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'Find in the result',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                    ),
+                  ),
+          ),
+          IconButton(
+            tooltip: _all.length > 1 ? 'Leave this condition out' : 'Show all rows',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 15),
+            onPressed: () {
+              if (_all.length == 1) return widget.w.toggleFilter(widget.run);
+              setState(() => _all.remove(of));
+              of.value.dispose();
+              _apply();
+            },
+          ),
+        ],
+      ),
+    );
+    final total = widget.w.receivedOf(widget.run), shown = widget.w.rowsOf(widget.run);
+    return Material(
+      color: c.surfaceContainerLow,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(10, 2, 4, 2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final of in _all) line(of),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${count(shown)} of ${count(total)} rows shown',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _all.add(_Condition())),
+                    child: const Text('And another condition', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A cell's whole value; changed there too, where it can be.
+Future<void> showValue(BuildContext context, Workspace w, int run, int row, int column) => showModalBottomSheet<void>(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => ValueSheet(w, run, row, column),
+);
+
+class ValueSheet extends StatefulWidget {
+  const ValueSheet(this.w, this.run, this.row, this.column, {super.key});
+  final Workspace w;
+  final int run, row, column;
+
+  @override
+  State<ValueSheet> createState() => _ValueSheetState();
+}
+
+class _ValueSheetState extends State<ValueSheet> {
+  final _field = TextEditingController();
+  bool _ready = false, _null = false;
+  String? _was;
+  String? _error;
+
+  /// Why it cannot be changed.
+  late final String? _why = widget.w.cannotEdit(widget.run, widget.column);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final e = widget.w.editsOf(widget.run);
+    try {
+      _was = e != null && (e.isAdded(widget.row) || e.has(widget.row, widget.column))
+          ? e.value(widget.row, widget.column)
+          : await Core.value(widget.run, widget.row, widget.column);
+      _null = _was == null;
+      _field.text = _was ?? '';
+    } on CoreError catch (e) {
+      _error = e.message;
+    }
+    if (mounted) setState(() => _ready = true);
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  void _keep() {
+    final now = _null ? null : _field.text;
+    if (now != _was) widget.w.setCell(widget.run, widget.row, widget.column, now);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final of = widget.w.columnsOf(widget.run)[widget.column];
+    final can = _why == null;
+    final deleted = widget.w.editsOf(widget.run)?.isDeleted(widget.row) ?? false;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${of.name} · ${of.type}',
+                    style: t.textTheme.titleMedium,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_ready && !_null)
+                  TextButton.icon(
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('Copy'),
+                    onPressed: () => Clipboard.setData(ClipboardData(text: _field.text)),
+                  ),
+              ],
+            ),
+            if (_error case final e?)
+              Text(e)
+            else if (!_ready)
+              const LinearProgressIndicator()
+            else if (!can)
+              Flexible(child: SingleChildScrollView(child: SelectableText(_null ? 'NULL' : _field.text)))
+            else
+              Flexible(
+                child: TextField(
+                  controller: _field,
+                  maxLines: null,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onChanged: (_) => _null ? setState(() => _null = false) : null,
+                  decoration: InputDecoration(border: const OutlineInputBorder(), hintText: _null ? 'NULL' : null),
+                ),
+              ),
+            const SizedBox(height: 8),
+            if (_ready && can)
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      widget.w.toggleDeleted(widget.run, widget.row);
+                      Navigator.pop(context);
+                    },
+                    child: Text(deleted ? 'Keep the row' : 'Delete the row'),
+                  ),
+                  if (widget.w.nullable(widget.run, widget.column))
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _null = true;
+                        _field.clear();
+                      }),
+                      child: const Text('Set to NULL'),
+                    ),
+                  FilledButton(onPressed: _keep, child: const Text('Done')),
+                ],
+              )
+            else if (_ready)
+              Text('It cannot be changed here: $_why', style: TextStyle(fontSize: 12, color: t.colorScheme.outline)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A new row at the result's end, its first cells to be filled in.
+void addRow(BuildContext context, Workspace w) {
+  final run = w.run!;
+  final why = w.cannotEdit(run);
+  if (why != null) return say(context, 'No row can be added here: $why');
+  w.addRow(run);
+}

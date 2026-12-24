@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'core.dart';
 import 'editor.dart';
+import 'edits.dart';
 import 'tour.dart';
 
 /// Memory a result may take before its rows go to a file.
@@ -303,6 +304,20 @@ class AppState extends ChangeNotifier {
   List<LogEntry> log = [];
   bool _disposed = false;
 
+  /// Asks the user something, with the button that goes on; tells them
+  /// something. By the window that shows this.
+  Future<bool> Function(String title, String text, String go)? ask;
+  void Function(String)? tell;
+
+  /// Statements that touch every row, or drop something, are asked about.
+  bool asks = true;
+
+  Future<void> setAsks(bool on) async {
+    asks = on;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'asks', 'value': on});
+  }
+
   /// Grows as the lists are read anew: what [load] began to read earlier is
   /// then out of date.
   int _connectionsRead = 0, _queriesRead = 0;
@@ -318,12 +333,14 @@ class AppState extends ChangeNotifier {
       final o = await Core.slow({'op': 'setting', 'name': 'offers'});
       final d = await Core.slow({'op': 'setting', 'name': 'declined'});
       final r = await Core.slow({'op': 'setting', 'name': 'runs_all'});
+      final k = await Core.slow({'op': 'setting', 'name': 'asks'});
       if (_disposed) return;
       themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
       if (e is Map) export = ExportOptions(e.cast());
       if (kept == _queriesRead) queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
       offers = o != false;
       runsAll = r == true;
+      asks = k != false;
       if (d is List) _declined = d.cast();
       if (connections == _connectionsRead) {
         saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
@@ -476,10 +493,13 @@ class AppState extends ChangeNotifier {
 class Workspace extends ChangeNotifier {
   Workspace(this._app, this._name, this.title, {this._target, this._saved, String? branch})
     : _openedBranch = branch,
+      readOnly = _setting(_app, _target, _saved, 'read_only') == true,
+      mark = _setting(_app, _target, _saved, 'mark') as String?,
       conn = Core.connect(
         target: _target,
         saved: _saved,
         branch: branch,
+        readOnly: _setting(_app, _target, _saved, 'read_only') == true,
         temp: Directory.systemTemp.path,
         memory: resultMemory,
       ) {
@@ -494,6 +514,16 @@ class Workspace extends ChangeNotifier {
   final String? _openedBranch;
   final String title;
   final int conn;
+
+  /// As they were when it was connected: a change of what is saved is for
+  /// the next page.
+  final bool readOnly;
+
+  /// `production`, `test`, `development`, or null.
+  final String? mark;
+
+  static Object? _setting(AppState app, Map<String, Object?>? target, String? saved, String name) =>
+      (target ?? app.saved.where((c) => c.id == saved).firstOrNull?.target)?[name];
 
   /// Being shown nucleus.
   Tour? tour;
@@ -717,7 +747,26 @@ class Workspace extends ChangeNotifier {
   final _over = <int, Map<String, dynamic>>{};
   final _columns = <int, List<ResultColumn>>{};
   Map<String, dynamic>? statusOf(int? r) => r == run ? status : _over[r];
-  int rowsOf(int? r) => ((statusOf(r)?['usage'] as Map?)?['rows'] as int?) ?? 0;
+  int receivedOf(int? r) => ((statusOf(r)?['usage'] as Map?)?['rows'] as int?) ?? 0;
+
+  /// Those shown: all received, or the ones that fit the filter.
+  int rowsOf(int? r) => _shown[r] ?? receivedOf(r);
+  final _shown = <int, int>{};
+  final _filters = <int, List<Map<String, Object?>>>{};
+  List<Map<String, Object?>> filterOf(int r) => _filters[r] ?? const [];
+
+  /// The results over which the filter's bar is.
+  final filtering = <int>{};
+
+  void toggleFilter(int r) {
+    if (!filtering.remove(r)) {
+      filtering.add(r);
+    } else if (filterOf(r).isNotEmpty) {
+      unawaited(filter(r, const []));
+    }
+    notifyListeners();
+  }
+
   List<ResultColumn> columnsOf(int? r) => r == run ? columns : _columns[r] ?? const [];
   (int, bool)? orderOf(int? r) => _orders[r];
   bool get _free => !running && job == null;
@@ -789,6 +838,135 @@ class Workspace extends ChangeNotifier {
     _revisions.remove(r);
     _over.remove(r);
     _columns.remove(r);
+    _shown.remove(r);
+    _filters.remove(r);
+    filtering.remove(r);
+    _edits.remove(r);
+  }
+
+  final _edits = <int, Edits>{};
+  Edits? editsOf(int? r) => _edits[r];
+
+  /// In how many rows of [of] something is not saved.
+  int unsavedIn(Iterable<int> of) => of.fold(0, (n, r) => n + (_edits[r]?.count ?? 0));
+  int get unsaved => unsavedIn(_edits.keys);
+
+  Edits _editing(int r) => _edits[r] ??= () {
+    final s = Core.source(r, results.firstWhere((x) => x.run == r).sql);
+    return Edits(s['table'] as String, (s['columns'] as List).cast(), rowsOf(r));
+  }();
+
+  /// Why a cell of the column cannot be changed; null: it can. Without a
+  /// column, whether rows can be added.
+  String? cannotEdit(int r, [int? column]) {
+    if (!_free) return 'something is still at work.';
+    try {
+      final e = _editing(r);
+      if (e.isEmpty) _edits.remove(r);
+      if (column != null && !e.canChange(column)) return 'the column is computed.';
+      return null;
+    } on CoreError catch (e) {
+      return e.message;
+    }
+  }
+
+  bool nullable(int r, int column) =>
+      Core.source(r, results.firstWhere((x) => x.run == r).sql)['columns'][column]?['nullable'] == true;
+
+  void _edit(int r, void Function(Edits) f) {
+    final e = _editing(r);
+    f(e);
+    if (e.isEmpty) {
+      _edits.remove(r);
+      _changedRows(r);
+    }
+    notifyListeners();
+  }
+
+  void setCell(int r, int row, int column, String? value) => _edit(r, (e) => e.set(row, column, value));
+  void toggleDeleted(int r, int row) => _edit(r, (e) => e.toggleDeleted(row));
+
+  /// The new row's number.
+  int addRow(int r) {
+    late int at;
+    _edit(r, (e) => at = e.add());
+    return at;
+  }
+
+  void discardEdits(int r) {
+    _edits.remove(r);
+    _changedRows(r);
+    notifyListeners();
+  }
+
+  Map<String, Object?> _editRequest(String op, int r) => {
+    'op': op,
+    'run': r,
+    'sql': results.firstWhere((x) => x.run == r).sql,
+    'changes': _edits[r]!.json,
+  };
+
+  Future<List<String>> editScript(int r) async =>
+      (await Core.slow(_editRequest('edit_script', r)) as List).cast<String>();
+
+  /// Changes the rows, all or none, and reads them again; why not, if so.
+  Future<String?> saveEdits(int r) async {
+    if (r != run) focus(r);
+    if (r != run) return 'Something is still at work.';
+    final from = DateTime.now();
+    List<String>? done;
+    final why = await _work('Saving', (_) async {
+      done = (await Core.slow(_editRequest('edit_apply', r)) as List).cast<String>();
+    });
+    if (done != null || why != null) {
+      _app.record(
+        LogEntry(
+          at: from,
+          connection: title,
+          outcome: why == null ? 'done' : 'failed',
+          sql: done?.join(';\n') ?? '',
+          message: why ?? '',
+          rows: done?.length ?? 0,
+          ms: DateTime.now().difference(from).inMilliseconds,
+        ),
+      );
+    }
+    if (done == null || _disposed || run != r) return why;
+    _again(r);
+    return null;
+  }
+
+  /// Runs the shown result's statement again, in its place and order.
+  void _again(int r) {
+    final at = results.indexWhere((x) => x.run == r);
+    final (sql, order, filter, bar, pin) = (
+      results[at].sql,
+      _orders[r],
+      _filters[r],
+      filtering.contains(r),
+      pinned.contains(r),
+    );
+    final before = results.sublist(0, at), after = results.sublist(at + 1);
+    _forget(r);
+    results = before;
+    if (!_start(sql)) return;
+    final now = run!;
+    results = [...results, ...after];
+    if (pin) pinned.add(now);
+    if (bar) {
+      filtering.add(now);
+      if (filter != null) _filters[now] = filter;
+    }
+    if (order == null && filter == null) return;
+    late final VoidCallback look;
+    look = () {
+      if (run == now && running) return;
+      removeListener(look);
+      scheduleMicrotask(() {
+        if (!_disposed && run == now) unawaited(_arrange(now, 'Sorting', order, filter ?? const []));
+      });
+    };
+    addListener(look);
   }
 
   Job? job;
@@ -818,19 +996,39 @@ class Workspace extends ChangeNotifier {
       (final c, true) when c == column => null,
       _ => (column, false),
     };
-    return _work('Sorting', (job) async {
-      final of = run;
-      await Core.slow({
+    return _arrange(run, 'Sorting', next, filterOf(run ?? -1));
+  }
+
+  /// Shows only the rows that fit all [conditions], without asking the
+  /// server again.
+  Future<String?> filter(int r, List<Map<String, Object?>> conditions) async {
+    if (r != run) focus(r);
+    if (r != run) return 'Something is still at work.';
+    return _arrange(r, 'Filtering', order, conditions);
+  }
+
+  Future<String?> _arrange(int? of, String what, (int, bool)? next, List<Map<String, Object?>> conditions) async {
+    if (_edits.containsKey(of)) return 'Save or discard the changed rows first.';
+    return _work(what, (job) async {
+      final rows = await Core.slow({
         'op': 'sort',
         'job': job,
         'run': of,
         'column': next?.$1,
         'descending': next?.$2,
+        'filter': conditions,
         'memory': resultMemory,
         'temp': Directory.systemTemp.path,
-      });
+      }) as int;
       if (run != of) return;
       next == null ? _orders.remove(of) : _orders[of!] = next;
+      if (conditions.isEmpty) {
+        _filters.remove(of);
+        _shown.remove(of);
+      } else {
+        _filters[of!] = conditions;
+        _shown[of] = rows;
+      }
       _changedRows(of);
     });
   }
@@ -917,9 +1115,41 @@ class Workspace extends ChangeNotifier {
     if (running || sql.trim().isEmpty) return;
     final ready = _fill(sql);
     if (ready == null) return;
-    _queue = [];
-    _clear();
-    _start(ready);
+    _gate(ready, () {
+      _queue = [];
+      _clear();
+      _start(ready);
+    });
+  }
+
+  /// Goes on at once, or once the user agreed: to what is hard to undo, to
+  /// any change of what is in production, to losing what is not saved.
+  void _gate(String sql, VoidCallback go, {bool planned = false}) {
+    final a = planned ? const {'writes': false, 'dangers': <Object?>[]} : Core.check(conn, sql);
+    final writes = a['writes'] == true;
+    if (writes && readOnly) {
+      return _app.tell?.call('This connection only reads: that is set where it is saved.');
+    }
+    // The tour's database is its own, and gone after.
+    final dangers = mark == 'production' || _app.asks && tour == null ? (a['dangers']! as List) : const [];
+    String short(String s) => s.length > 400 ? '${s.substring(0, 400)}…' : s;
+    final n = unsavedIn([
+      for (final r in results)
+        if (!pinned.contains(r.run)) r.run,
+    ]);
+    final text = [
+      if (n > 0) '$n changed ${n == 1 ? 'row is' : 'rows are'} not saved: running this loses the changes.',
+      for (final d in dangers.take(5)) '${(d as Map)['why']}\n\n${short(d['sql'] as String)}',
+      if (dangers.length > 5) 'And ${dangers.length - 5} more like these.',
+      if (dangers.isEmpty && writes && mark == 'production') 'It changes production:\n\n${short(sql.trim())}',
+    ];
+    if (text.isEmpty || _app.ask == null) return go();
+    unawaited(
+      _app.ask!(mark == 'production' && writes ? 'Run this in production?' : 'Run this?', text.join('\n\n'), 'Run it')
+          .then((yes) {
+            if (yes && !_disposed && !running) go();
+          }),
+    );
   }
 
   void _clear() {
@@ -939,15 +1169,27 @@ class Workspace extends ChangeNotifier {
     ];
   }
 
-  void _start(String sql, {bool live = false}) {
+  bool _start(String sql, {bool live = false}) {
     offer = null;
     _change = 0;
     columns = [];
     _sql = sql;
     _logged = false;
-    final r = run = Core.run(conn, sql, live: live);
+    final int r;
+    try {
+      r = run = Core.run(conn, sql, live: live);
+    } on CoreError catch (e) {
+      run = null;
+      status = null;
+      _logged = true;
+      _queue = [];
+      _app.tell?.call(e.message);
+      poll();
+      return false;
+    }
     results = [...results, (run: r, sql: sql)];
     poll();
+    return true;
   }
 
   /// Runs all of the editor's statements in turn, to the first that fails:
@@ -960,9 +1202,11 @@ class Workspace extends ChangeNotifier {
     if (ready == null) return;
     final all = Core.statements(conn, ready);
     if (all.isEmpty) return;
-    _clear();
-    _queue = all.sublist(1);
-    _start(all.first);
+    _gate(ready, () {
+      _clear();
+      _queue = all.sublist(1);
+      _start(all.first);
+    });
   }
 
   /// Shows one of [results].
@@ -980,9 +1224,11 @@ class Workspace extends ChangeNotifier {
     }
     final ready = _fill(s);
     if (ready == null) return 'Give the values it asks for first.';
-    _queue = [];
-    _clear();
-    _start(ready, live: true);
+    _gate(ready, () {
+      _queue = [];
+      _clear();
+      _start(ready, live: true);
+    });
     return null;
   }
 
@@ -1092,7 +1338,10 @@ class Workspace extends ChangeNotifier {
     }
     _record();
     if (_queue.isNotEmpty && !running) {
-      if (phase == 'done') return _start(_queue.removeAt(0));
+      if (phase == 'done') {
+        _start(_queue.removeAt(0));
+        return;
+      }
       _queue = [];
     }
     notifyListeners();

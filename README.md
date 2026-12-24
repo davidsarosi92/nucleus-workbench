@@ -33,7 +33,11 @@ through their makers' drivers.
 - **Tables designed** — columns, keys, indexes, relations, checks — with
   the SQL in sight before it runs, and **the schema drawn** as a diagram
   that arranges itself, saved as SVG or PNG.
-- **Data moved**: exports as CSV, Excel, JSON and `INSERT`s with the
+- **Rows changed in place**: type over a cell, add or delete rows, look at
+  the SQL, and all of it is saved or none.  Results are filtered and
+  searched without asking the server again.
+- **Data moved**: CSV, Excel and JSON files imported, the types found out;
+  exports as CSV, Excel, JSON and `INSERT`s with the
   columns you choose; tables copied between
   any two of the databases below, with what stands on them; backups.
 - **The server looked after**: its load as it changes, who is connected and
@@ -42,7 +46,8 @@ through their makers' drivers.
 - **Nucleus's own**: live queries, tables as they were, branches, plans
   drawn, queries examined with fixes proposed, and a guided tour.
 - **Safe**: passwords in the system's keychain, TLS with client
-  certificates, nothing uncommitted closed unasked, a write that broke off
+  certificates, databases behind an SSH server; production asked about
+  before each change, connections that only read; nothing uncommitted closed unasked, a write that broke off
   never repeated by itself.
 - **One app everywhere**: macOS, Linux, Windows, and a layout for phones.
   Light and dark.

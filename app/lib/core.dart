@@ -109,11 +109,27 @@ abstract final class Core {
     Map<String, Object?>? target,
     String? saved,
     String? branch,
+    bool readOnly = false,
     required String temp,
     required int memory,
-  }) =>
-      _ask({'op': 'connect', 'target': target, 'saved': saved, 'branch': branch, 'temp': temp, 'memory': memory})
-          as int;
+  }) => _ask({
+    'op': 'connect',
+    'target': target,
+    'saved': saved,
+    'branch': branch,
+    'read_only': readOnly,
+    'temp': temp,
+    'memory': memory,
+  }) as int;
+
+  /// Whether [sql] `writes`, and which of its statements are `dangers`.
+  static Map<String, dynamic> check(int conn, String sql) =>
+      _ask({'op': 'check', 'conn': conn, 'sql': sql}) as Map<String, dynamic>;
+
+  /// Of which table, and of which of its columns, a result is; throws why
+  /// it cannot be changed.
+  static Map<String, dynamic> source(int run, String sql) =>
+      _ask({'op': 'source', 'run': run, 'sql': sql}) as Map<String, dynamic>;
   static Map<String, dynamic> connection(int conn) => _ask({'op': 'conn', 'conn': conn}) as Map<String, dynamic>;
   static Map<String, dynamic> catalog(int conn) => _ask({'op': 'catalog', 'conn': conn}) as Map<String, dynamic>;
   static void refresh(int conn) => _ask({'op': 'refresh', 'conn': conn});

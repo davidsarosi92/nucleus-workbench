@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'edits.dart';
 
 typedef WindowReader = RowWindow? Function(int first, int count);
 
@@ -29,6 +30,11 @@ class DataGrid extends StatefulWidget {
     this.revision = 0,
     this.onSort,
     this.touch = false,
+    this.edits,
+    this.editRevision = 0,
+    this.onEdit,
+    this.onChange,
+    this.onDelete,
   });
 
   final List<ResultColumn> columns;
@@ -46,6 +52,18 @@ class DataGrid extends StatefulWidget {
 
   /// A column's head was tapped.
   final void Function(int column)? onSort;
+
+  /// What was changed and is not saved; rows added are in [rows] too.
+  final Edits? edits;
+  final int editRevision;
+
+  /// A cell is about to be changed in its place: false, and it is not.
+  /// [typed]: by typing over it.
+  final bool Function(int row, int column, {required bool typed})? onEdit;
+  final void Function(int row, int column, String? value)? onChange;
+
+  /// The delete key was pressed on a row.
+  final void Function(int row)? onDelete;
 
   /// Taller rows, and the first column stays in view.
   final bool touch;
@@ -65,6 +83,76 @@ class _DataGridState extends State<DataGrid> {
 
   double get _rowHeight => widget.touch ? 40 : 26;
 
+  /// The cell being changed in its place, and what it had.
+  (int, int)? _editing;
+  String? _had;
+  bool _typedOver = false;
+  Rect _at = Rect.zero;
+  final _field = TextEditingController();
+  final _fieldFocus = FocusNode();
+  final _body = GlobalKey();
+  _RenderGrid? get _grid => _body.currentContext?.findRenderObject() as _RenderGrid?;
+
+  @override
+  void initState() {
+    super.initState();
+    _fieldFocus.addListener(() {
+      if (!_fieldFocus.hasFocus) _finish();
+    });
+    _vertical.addListener(_finish);
+    _horizontal.addListener(_finish);
+  }
+
+  /// Changes a cell where it is, starting with [typed]; one that does not
+  /// fit there is opened.
+  void _edit(int row, int column, {String? typed}) {
+    if (widget.touch || widget.onEdit == null) return widget.onOpen(row, column);
+    final e = widget.edits;
+    String? had;
+    if (e != null && (e.isAdded(row) || e.has(row, column))) {
+      had = e.value(row, column);
+    } else {
+      final w = widget.read(row, 1);
+      if (w == null || w.rows == 0 || w.isMissing(0, column) || w.isCut(0, column)) return widget.onOpen(row, column);
+      had = w.isNull(0, column) ? null : w.text(0, column);
+    }
+    if (had?.contains('\n') ?? false) return widget.onOpen(row, column);
+    if (!widget.onEdit!(row, column, typed: typed != null)) return;
+    _select(row, column);
+    final text = typed ?? had ?? '';
+    _field.value = TextEditingValue(
+      text: text,
+      selection: typed != null
+          ? TextSelection.collapsed(offset: text.length)
+          : TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+    setState(() {
+      _had = had;
+      _typedOver = typed != null;
+      _editing = (row, column);
+      _at = _grid!.cellRect(row, column);
+    });
+    _fieldFocus.requestFocus();
+  }
+
+  /// Takes over what was typed, or leaves the cell as it was.
+  void _finish({bool keep = true}) {
+    if (_editing == null) return;
+    final (row, column) = _editing!;
+    _editing = null;
+    final text = _field.text;
+    if (keep && (_had == null ? text.isNotEmpty || _typedOver : text != _had)) {
+      // A number cannot be an empty text.
+      widget.onChange?.call(row, column, text.isEmpty && widget.columns[column].numeric ? null : text);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _select(int row, int column) {
+    _selected = (row, column);
+    _move(0, 0);
+  }
+
   List<double> _initialWidths() => [
     for (final c in widget.columns) (math.max(c.name.length, c.numeric ? 9 : 16) * 8.0 + 24).clamp(72.0, 320.0),
   ];
@@ -72,19 +160,30 @@ class _DataGridState extends State<DataGrid> {
   @override
   void didUpdateWidget(DataGrid old) {
     super.didUpdateWidget(old);
+    final (now, before) = (widget.edits?.added ?? 0, old.edits?.added ?? 0);
+    if (now > before && identical(old.columns, widget.columns)) {
+      // A row was added: to it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final e = widget.edits;
+        if (e != null) _select(widget.rows - 1, math.max(0, e.source.indexWhere((s) => s != null)));
+      });
+    }
     if (!identical(old.columns, widget.columns)) {
       _widths = _initialWidths();
-      _selected = null;
+      _selected = _editing = null;
       if (_vertical.hasClients) _vertical.jumpTo(0);
       if (_horizontal.hasClients) _horizontal.jumpTo(0);
     } else if (old.revision != widget.revision) {
-      _selected = null;
+      _selected = _editing = null;
       if (_vertical.hasClients) _vertical.jumpTo(0);
     }
   }
 
   @override
   void dispose() {
+    _field.dispose();
+    _fieldFocus.dispose();
     _vertical.dispose();
     _horizontal.dispose();
     _focus.dispose();
@@ -103,6 +202,14 @@ class _DataGridState extends State<DataGrid> {
     } else if (top + _rowHeight * 2 > p.pixels + p.viewportDimension) {
       _vertical.jumpTo(math.min(top + _rowHeight * 2 - p.viewportDimension, p.maxScrollExtent));
     }
+    final at = _selected!.$2, h = _horizontal.position;
+    final left = _widths.take(at).fold(0.0, (a, b) => a + b);
+    if (widget.touch && at == 0) return;
+    if (left < h.pixels) {
+      _horizontal.jumpTo(left);
+    } else if (left + _widths[at] > h.pixels + h.viewportDimension) {
+      _horizontal.jumpTo(math.min(left, left + _widths[at] - h.viewportDimension).clamp(0, h.maxScrollExtent));
+    }
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
@@ -112,6 +219,11 @@ class _DataGridState extends State<DataGrid> {
     final keys = HardwareKeyboard.instance;
     if (k == LogicalKeyboardKey.keyC && (keys.isMetaPressed || keys.isControlPressed)) {
       if (_selected case (final r, final c)) {
+        final e = widget.edits;
+        if (e != null && (e.isAdded(r) || e.has(r, c))) {
+          Clipboard.setData(ClipboardData(text: e.value(r, c) ?? ''));
+          return KeyEventResult.handled;
+        }
         final w = widget.read(r, 1);
         if (w != null && w.rows == 1 && !w.isCut(0, c) && !w.isMissing(0, c)) {
           Clipboard.setData(ClipboardData(text: w.text(0, c)));
@@ -136,8 +248,27 @@ class _DataGridState extends State<DataGrid> {
       _move(step.$1, step.$2);
       return KeyEventResult.handled;
     }
-    if (k == LogicalKeyboardKey.enter && _selected != null) {
-      widget.onOpen(_selected!.$1, _selected!.$2);
+    final (row, column) = _selected ?? (-1, -1);
+    if (row < 0) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.f2) {
+      _edit(row, column);
+      return KeyEventResult.handled;
+    }
+    if (widget.onDelete != null && (k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace)) {
+      widget.onDelete!(row);
+      return KeyEventResult.handled;
+    }
+    final typed = e.character;
+    if (widget.onEdit != null &&
+        !widget.touch &&
+        e is KeyDownEvent &&
+        typed != null &&
+        typed.isNotEmpty &&
+        typed.codeUnitAt(0) > 32 &&
+        !keys.isMetaPressed &&
+        !keys.isControlPressed &&
+        !keys.isAltPressed) {
+      _edit(row, column, typed: typed);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -149,7 +280,8 @@ class _DataGridState extends State<DataGrid> {
     final cell = grid.cellAt(at);
     final now = Duration(microseconds: DateTime.now().microsecondsSinceEpoch);
     if (cell != null && cell == _tapped && now - _tappedAt < kDoubleTapTimeout) {
-      widget.onOpen(cell.$1, cell.$2);
+      _edit(cell.$1, cell.$2);
+      return;
     }
     _tapped = cell;
     _tappedAt = now;
@@ -159,8 +291,8 @@ class _DataGridState extends State<DataGrid> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final key = GlobalObjectKey(this);
-    return Focus(
+    final key = _body;
+    final grid = Focus(
       focusNode: _focus,
       onKeyEvent: _key,
       child: Scrollbar(
@@ -195,6 +327,8 @@ class _DataGridState extends State<DataGrid> {
                   selected: _selected,
                   order: widget.order,
                   revision: widget.revision,
+                  edits: widget.edits,
+                  editRevision: widget.editRevision,
                   colors: theme.colorScheme,
                   onWiden: (w) {
                     if (mounted) setState(() => _widths = w);
@@ -206,6 +340,53 @@ class _DataGridState extends State<DataGrid> {
         ),
       ),
     );
+    return Stack(
+      children: [
+        Positioned.fill(child: grid),
+        if (_editing case (final row, final column))
+          Positioned.fromRect(
+            rect: _at,
+            child: CallbackShortcuts(
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () {
+                  _finish(keep: false);
+                  _focus.requestFocus();
+                },
+                const SingleActivator(LogicalKeyboardKey.tab): () => _next(0, 1),
+                const SingleActivator(LogicalKeyboardKey.tab, shift: true): () => _next(0, -1),
+              },
+              child: Material(
+                color: theme.colorScheme.surface,
+                shape: Border.all(color: theme.colorScheme.primary, width: 2),
+                child: TextField(
+                  key: ValueKey((row, column)),
+                  controller: _field,
+                  focusNode: _fieldFocus,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textAlignVertical: TextAlignVertical.center,
+                  textAlign: widget.columns[column].numeric ? TextAlign.right : TextAlign.left,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: InputDecoration(
+                    isCollapsed: true,
+                    border: InputBorder.none,
+                    hintText: _had == null ? 'NULL' : null,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  onSubmitted: (_) => _next(1, 0),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Keeps what was typed and goes on to the cell beside it.
+  void _next(int rows, int columns) {
+    _finish();
+    _focus.requestFocus();
+    _move(rows, columns);
   }
 }
 
@@ -223,6 +404,8 @@ class _GridBody extends LeafRenderObjectWidget {
     required this.selected,
     required this.order,
     required this.revision,
+    required this.edits,
+    required this.editRevision,
     required this.colors,
     required this.onWiden,
   });
@@ -238,6 +421,8 @@ class _GridBody extends LeafRenderObjectWidget {
   final (int, int)? selected;
   final (int, bool)? order;
   final int revision;
+  final Edits? edits;
+  final int editRevision;
   final ColorScheme colors;
 
   /// The widths the contents need.
@@ -289,6 +474,8 @@ class _RenderGrid extends RenderBox {
         !identical(old.widths, w.widths) ||
         old.colors != w.colors ||
         old.revision != w.revision ||
+        old.edits != w.edits ||
+        old.editRevision != w.editRevision ||
         old.order != w.order ||
         w.rows < old.rows) {
       _clear();
@@ -355,6 +542,13 @@ class _RenderGrid extends RenderBox {
     return column < _w.frozen ? x : x - _w.horizontal.pixels;
   }
 
+  /// Where a cell is, wide enough to type in and never outside the grid.
+  Rect cellRect(int row, int column) {
+    final width = math.min(math.max(_w.widths[column] + 1, 120.0), math.max(0.0, size.width - _gutter));
+    final x = _left(column).clamp(_gutter, math.max(_gutter, size.width - width)).toDouble();
+    return Rect.fromLTWH(x, _headHeight + row * _w.rowHeight - _w.vertical.pixels, width, _w.rowHeight + 1);
+  }
+
   int? headAt(Offset p) {
     if (p.dy >= _headHeight || p.dx < _gutter) return null;
     for (var i = 0; i < _w.columns.length; i++) {
@@ -419,6 +613,10 @@ class _RenderGrid extends RenderBox {
     }
   }
 
+  ui.Paragraph? _changed(String? v, int c) => v == null
+      ? null
+      : _text(v.replaceAll('\n', '↵'), _w.widths[c], _w.colors.onTertiaryContainer, right: _w.columns[c].numeric);
+
   /// Reads the rows of [from, to) not held yet.
   void _fetch(int from, int to) {
     while (from < to && _rows.containsKey(from)) {
@@ -428,6 +626,20 @@ class _RenderGrid extends RenderBox {
       to--;
     }
     if (from == to) return;
+    final e = _w.edits;
+    final received = e?.rows ?? _w.rows;
+    if (e != null) {
+      for (var r = math.max(from, received); r < to; r++) {
+        _rows[r] = _Row([
+          for (var c = 0; c < _w.columns.length; c++)
+            !e.has(r, c)
+                ? _text(e.canChange(c) ? 'default' : '', _w.widths[c], _w.colors.outline)
+                : _changed(e.value(r, c), c),
+        ]);
+      }
+      to = math.min(to, received);
+      if (from >= to) return;
+    }
     final w = _w.read(from, to - from);
     if (w == null) return;
     _measure(w);
@@ -439,7 +651,9 @@ class _RenderGrid extends RenderBox {
       }
       _rows[from + r] = _Row([
         for (var c = 0; c < w.columns; c++)
-          w.isNull(r, c)
+          e != null && e.has(from + r, c)
+              ? _changed(e.value(from + r, c), c)
+              : w.isNull(r, c)
               ? null
               : _text(
                   // A grid's row is one line.
@@ -487,6 +701,14 @@ class _RenderGrid extends RenderBox {
         if (x + width < _gutter || x > size.width) continue;
         for (var r = first; r < last; r++) {
           final y = _headHeight + r * h - top;
+          if (_w.edits case final e?) {
+            final Color? back = e.isDeleted(r)
+                ? c.errorContainer
+                : e.isAdded(r) || e.has(r, i)
+                ? c.tertiaryContainer
+                : null;
+            if (back != null) canvas.drawRect(Rect.fromLTWH(x, y, width, h), Paint()..color = back);
+          }
           if (_w.selected == (r, i)) {
             canvas.drawRect(Rect.fromLTWH(x, y, width, h), Paint()..color = c.primaryContainer);
           }
@@ -507,6 +729,14 @@ class _RenderGrid extends RenderBox {
           }
         }
         canvas.drawLine(Offset(x + width, _headHeight), Offset(x + width, size.height), line);
+      }
+      if (_w.edits case final e?) {
+        final strike = Paint()..color = c.error;
+        for (var r = first; r < last; r++) {
+          if (!e.isDeleted(r)) continue;
+          final y = _headHeight + (r + 0.5) * h - top;
+          canvas.drawLine(Offset(_gutter, y), Offset(size.width, y), strike);
+        }
       }
     }
 

@@ -13,6 +13,14 @@ bool small(BuildContext context) {
   return s.width < 700 || s.height < 440;
 }
 
+/// What a connection is marked with on its tab.
+Color? markColour(String? mark) => switch (mark) {
+  'production' => const Color(0xFFD1242F),
+  'test' => const Color(0xFFBF8700),
+  'development' => const Color(0xFF2DA44E),
+  _ => null,
+};
+
 String duration(int ms) => switch (ms) {
   < 1000 => '$ms ms',
   < 60000 => '${(ms / 1000).toStringAsFixed(1)} s',
@@ -157,15 +165,43 @@ class StatusBar extends StatelessWidget {
                       children: [
                         Icon(Icons.circle, size: 9, color: dot),
                         const SizedBox(width: 8),
+                        if (w.mark != null || w.readOnly)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Text(
+                              [
+                                if (w.mark case final m?) small(context) ? m.substring(0, 4) : m,
+                                if (w.readOnly) small(context) ? 'reads' : 'only reads',
+                              ].join(' · ').toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: stalled ? fore : markColour(w.mark) ?? c.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
                         Expanded(child: Text(describe(w), maxLines: 1, overflow: TextOverflow.ellipsis)),
                         if (txn == 'open' || txn == 'failed')
                           Padding(
                             padding: const EdgeInsets.only(left: 12),
                             child: Text(
-                              txn == 'open' ? 'Transaction open' : 'Transaction failed',
+                              small(context)
+                                  ? (txn == 'open' ? 'Open' : 'Failed')
+                                  : (txn == 'open' ? 'Transaction open' : 'Transaction failed'),
                               style: TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600),
                             ),
                           ),
+                        if ((txn == 'open' || txn == 'failed') && !w.running && w.job == null) ...[
+                          if (txn == 'open')
+                            Tooltip(
+                              message: 'Makes the transaction’s changes final',
+                              child: TextButton(onPressed: () => w.execute('COMMIT'), child: const Text('Commit')),
+                            ),
+                          Tooltip(
+                            message: 'Undoes the transaction’s changes',
+                            child: TextButton(onPressed: () => w.execute('ROLLBACK'), child: const Text('Rollback')),
+                          ),
+                        ],
                         if (usage != null && MediaQuery.sizeOf(context).width > 700)
                           Padding(
                             padding: const EdgeInsets.only(left: 12),

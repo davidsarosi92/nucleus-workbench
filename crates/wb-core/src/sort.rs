@@ -97,7 +97,7 @@ fn key(out: &mut Vec<u8>, a: &ArrayRef, row: usize, numeric: bool, text: &mut St
 }
 
 /// A decimal of any length: its sign, its magnitude, its digits.
-fn decimal(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn decimal(out: &mut Vec<u8>, s: &str) {
     let (negative, s) = match s.trim().strip_prefix('-') {
         Some(s) => (true, s),
         None => (false, s.trim().trim_start_matches('+')),

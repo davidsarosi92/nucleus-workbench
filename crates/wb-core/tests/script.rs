@@ -527,7 +527,8 @@ fn backups() {
             let [jar, url, user, password] = one.split('|').collect::<Vec<_>>()[..] else { panic!("{one}") };
             let library = Library::open(&dir).unwrap();
             let id = library.add(&[jar.into()], None).unwrap().id;
-            let t = Target::Jdbc { id, url: url.into(), user: user.into(), password: password.into() };
+            let t =
+                Target::Jdbc { id, url: url.into(), user: user.into(), password: password.into(), ssh: None };
             let mut s = wb_core::connect(&t, &dir).unwrap();
             let kind = s.caps().design.unwrap().kind;
             // Apart from the other tests' tables, where a schema is easily made.

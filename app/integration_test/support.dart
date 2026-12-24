@@ -46,6 +46,12 @@ extension Driving on WidgetTester {
       selection: TextSelection.collapsed(offset: sql.length),
     );
     w.executeEditor();
+    if (!w.running) {
+      await pumpUntilSettled();
+      final go = find.text('Run it');
+      if (go.evaluate().isNotEmpty) await tap(go);
+      await pumpUntilSettled();
+    }
     await until('the end of $sql', () => !w.running);
     expect(w.phase, phase, reason: '${w.error}');
     await pump();

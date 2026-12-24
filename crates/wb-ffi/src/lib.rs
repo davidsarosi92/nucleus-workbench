@@ -6,7 +6,7 @@
 //! at once but `value`, the drivers' library and what is remembered, which use the disk and
 //! are called off the UI's thread. Text positions are UTF-16 units, as Dart's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +21,7 @@ use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
-use wb_core::{admin, complete, design, diagram, params, script, sql};
+use wb_core::{admin, complete, design, diagram, edit, filter, guard, import, params, script, sql, tunnel};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -30,6 +30,8 @@ struct App {
     conns: HashMap<u64, Arc<Conn>>,
     /// How each was opened: for a session beside it.
     openers: HashMap<u64, SharedOpener>,
+    /// Those that are only to read.
+    guarded: HashSet<u64>,
     runs: HashMap<u64, (u64, Arc<Run>)>,
     /// Runs shown in another order than theirs.
     sorted: HashMap<u64, Arc<ResultSet>>,
@@ -55,6 +57,45 @@ fn job<T>(id: u64, f: impl FnOnce(&Progress) -> T) -> T {
     let r = catch_unwind(AssertUnwindSafe(|| f(&p)));
     app().jobs.remove(&id);
     r.unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
+/// Refuses what writes over a connection that is only to read.
+fn may_write(conn: u64) -> Result<(), String> {
+    if app().guarded.contains(&conn) {
+        return Err("This connection only reads: that is set where it is saved.".into());
+    }
+    Ok(())
+}
+
+/// Whether every statement of `text` only reads.
+fn only_reads(c: &Conn, text: &str) -> bool {
+    let caps = c.status().caps;
+    let also: Vec<&str> =
+        [&caps.explain, &caps.measure, &caps.check].into_iter().flatten().map(|s| &**s).collect();
+    sql::statements_in(text, &caps.syntax).into_iter().all(|s| guard::reads(&text[s], &caps.syntax, &also))
+}
+
+/// Has the server refuse writes too, where it can.
+fn guarded(opener: SharedOpener) -> SharedOpener {
+    Arc::new(move || {
+        let mut s = opener()?;
+        guard::protect(&mut *s)?;
+        Ok(s)
+    })
+}
+
+/// Runs a statement; how many rows it touched.
+fn exec(c: &Conn, sql: &str) -> Result<u64, String> {
+    let r = c.run(sql, 1);
+    let mut pause = 1;
+    loop {
+        let s = r.status();
+        if s.phase.over() {
+            return s.error.map_or(Ok(s.count), |e| Err(e.message));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(pause));
+        pause = (pause * 2).min(50);
+    }
 }
 
 fn next() -> u64 {
@@ -201,13 +242,26 @@ fn answer(q: &Value) -> Result<Value, String> {
             };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
             let id = next();
+            let reads = q["read_only"] == true;
+            let opener = if reads { guarded(opener) } else { opener };
             let own = Arc::clone(&opener);
             let c = Conn::open(Box::new(move || own()) as Opener, limits);
             let mut a = app();
             a.conns.insert(id, Arc::new(c));
             a.openers.insert(id, opener);
+            if reads {
+                a.guarded.insert(id);
+            }
             drop(a);
             json!(id)
+        }
+        // What `sql` would do here, before it is run.
+        "check" => {
+            let (c, sql) = (conn()?, text("sql")?);
+            json!({
+                "writes": !only_reads(&c, sql),
+                "dangers": json(&guard::dangers(sql, &c.status().caps.syntax)),
+            })
         }
         "conn" => json(&conn()?.status()),
         "catalog" => {
@@ -243,6 +297,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             let c = {
                 let mut a = app();
                 a.openers.remove(&id);
+                a.guarded.remove(&id);
                 a.conns.remove(&id)
             };
             if let Some(c) = c {
@@ -252,6 +307,9 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "run" => {
             let (c, sql) = (conn()?, text("sql")?);
+            if !only_reads(&c, sql) {
+                may_write(number("conn")?)?;
+            }
             let r =
                 if q["live"].as_bool() == Some(true) { c.live(sql) } else { c.run(sql, number("limit")?) };
             let id = next();
@@ -306,16 +364,27 @@ fn answer(q: &Value) -> Result<Value, String> {
             let id = number("run")?;
             let (_, r) = run()?;
             let set = r.result().ok_or("no result")?;
-            // Without a column: as the server gave it.
-            let new = match q["column"].as_u64() {
-                None => None,
-                Some(c) => {
-                    let (memory, temp) = (number("memory")? as usize, PathBuf::from(text("temp")?));
-                    let down = q["descending"].as_bool() == Some(true);
-                    let s = job(number("job")?, |p| sort::sorted(&set, c as usize, down, memory, temp, p));
-                    Some(s.map_err(|e| e.to_string())?)
-                }
+            let conditions: Vec<filter::Condition> = match &q["filter"] {
+                Value::Null => Vec::new(),
+                f => serde_json::from_value(f.clone()).map_err(|e| e.to_string())?,
             };
+            let (memory, temp) = (number("memory")? as usize, PathBuf::from(text("temp")?));
+            let down = q["descending"].as_bool() == Some(true);
+            // Without a column: as the server gave it.
+            let new = job(number("job")?, |p| {
+                let mut new = None;
+                if !conditions.is_empty() {
+                    new = Some(filter::filtered(&set, &conditions, memory, temp.clone(), p)?);
+                    p.done.store(0, Ordering::Relaxed);
+                }
+                if let Some(c) = q["column"].as_u64() {
+                    let of = new.as_ref().unwrap_or(&set);
+                    new = Some(sort::sorted(of, c as usize, down, memory, temp, p)?);
+                }
+                Ok::<_, std::io::Error>(new)
+            })
+            .map_err(|e| e.to_string())?;
+            let rows = new.as_ref().unwrap_or(&set).usage().rows;
             let mut a = app();
             // Forgotten meanwhile: nothing keeps it.
             let old = match new {
@@ -324,7 +393,30 @@ fn answer(q: &Value) -> Result<Value, String> {
             };
             drop(a);
             drop(old);
-            Value::Null
+            json!(rows)
+        }
+        // A result's cells changed: of which table it is, the statements,
+        // and their running. The last waits for the server.
+        "source" | "edit_script" | "edit_apply" => {
+            let (id, _) = run()?;
+            let c = app().conns.get(&id).cloned().ok_or("the connection is closed")?;
+            may_write(id)?;
+            let set = shown(number("run")?).ok_or("no result")?;
+            let caps = c.status().caps;
+            let of = edit::source(text("sql")?, &caps.syntax, &c.catalog(), &set.columns)?;
+            if text("op")? == "source" {
+                return Ok(json(&of));
+            }
+            let changes: Vec<edit::Change> =
+                serde_json::from_value(q["changes"].clone()).map_err(|e| e.to_string())?;
+            let kind = caps.design.as_ref().map(|d| d.kind);
+            let db = kind.unwrap_or(design::Kind::Postgres);
+            let all = edit::statements(db, &caps.syntax, &of, &set, &changes)?;
+            if text("op")? == "edit_apply" {
+                let open = c.status().txn != wb_core::driver::Txn::Idle;
+                edit::apply(kind, open, &all, &mut |sql| exec(&c, sql))?;
+            }
+            json!(all)
         }
         "export" => {
             let set = shown(number("run")?).ok_or("no result")?;
@@ -333,7 +425,16 @@ fn answer(q: &Value) -> Result<Value, String> {
             json(&job(number("job")?, |p| export::export(&set, &o, &path, p))?)
         }
         // A schema as a script, and a script run, each in a session of its own.
-        "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" => {
+        "import_look" => {
+            let options: import::Options =
+                serde_json::from_value(q["options"].clone()).map_err(|e| e.to_string())?;
+            let path = PathBuf::from(text("path")?);
+            json(&job(number("job")?, |p| import::look(&path, &options, p))?)
+        }
+        "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" | "import" => {
+            if matches!(text("op")?, "run_file" | "restore" | "import") {
+                may_write(number("conn")?)?;
+            }
             let opener = app()
                 .openers
                 .get(&number("conn")?)
@@ -367,6 +468,11 @@ fn answer(q: &Value) -> Result<Value, String> {
                     let r = job(number("job")?, |p| script::restore(&mut *s, kind, &path, &how, p));
                     json(&r.map_err(|e| e.message)?)
                 }
+                "import" => {
+                    let (o, plan): (import::Options, import::Plan) = (given!("options"), given!("plan"));
+                    let r = job(number("job")?, |p| import::load(&mut *s, &path, &o, &plan, p));
+                    json(&r.map_err(|e| e.message)?)
+                }
                 "backup_tables" => {
                     let schemas: Vec<String> = given!("schemas");
                     json(&script::tables(&mut *s, kind, &schemas).map_err(|e| e.message)?)
@@ -381,6 +487,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         "open_sql" => json(&script::open(&PathBuf::from(text("path")?))?),
         "whose_backup" => json!(script::about(&PathBuf::from(text("path")?)).map(|a| a.kind)),
         "migrate" => {
+            may_write(number("to")?)?;
             let opener = |k: &str| {
                 let id = number(k)?;
                 app().openers.get(&id).cloned().ok_or_else(|| "no such connection".to_string())
@@ -400,6 +507,9 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         // Tables designed: in a session of its own, off the UI's thread.
         "design" | "design_apply" | "create" => {
+            if text("op")? != "design" {
+                may_write(number("conn")?)?;
+            }
             let opener = app()
                 .openers
                 .get(&number("conn")?)
@@ -447,6 +557,9 @@ fn answer(q: &Value) -> Result<Value, String> {
             let mut a = app();
             a.conns.insert(id, Arc::new(c));
             a.openers.insert(id, opener);
+            if a.guarded.contains(&number("conn")?) {
+                a.guarded.insert(id);
+            }
             drop(a);
             json!(id)
         }
@@ -478,6 +591,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "admin_do" => {
             let c = conn()?;
+            may_write(number("conn")?)?;
             let change: admin::Change =
                 serde_json::from_value(q["change"].clone()).map_err(|e| e.to_string())?;
             let steps = admin::statements(kind_of(&c)?, &change)?;
@@ -495,6 +609,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "stop_session" | "end_session" => {
             let c = conn()?;
+            may_write(number("conn")?)?;
             let kind = kind_of(&c)?;
             let id = text("session")?;
             let stop = text("op")? == "stop_session";
@@ -527,6 +642,11 @@ fn answer(q: &Value) -> Result<Value, String> {
             let c = serde_json::from_value(q["connection"].clone()).map_err(|e| e.to_string())?;
             let (id, warning) = home()?.save(c, q["password"].as_str())?;
             json!({ "id": id, "warning": warning })
+        }
+        "ssh_trust" => {
+            let port = u16::try_from(number("port")?).map_err(|e| e.to_string())?;
+            tunnel::trust(&data()?.0, text("host")?, port, text("fingerprint")?)?;
+            Value::Null
         }
         "favourite" => {
             home()?.favourite(text("id")?, q["yes"].as_bool() == Some(true))?;

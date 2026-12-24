@@ -16,6 +16,30 @@ A saved connection can have a name, a star, and its password in the
 system's keychain.  For TLS a certificate authority and a client's
 certificate and key can be given.
 
+**Through an SSH server** reaches a database that this computer cannot: the
+connection goes to the SSH server first, and the database's host and port
+are then as that server sees them (often `127.0.0.1`).  Log in with a
+password, a private key's file, or, with neither, the keys of the SSH
+agent.  `~/.ssh/config` is not read.
+
+A server that neither `~/.ssh/known_hosts` nor the workbench knows is not
+connected to: its key's fingerprint is shown, and you say whether to trust
+it.  One whose key has changed is refused.
+
+With a JDBC driver told to check the name in the server's certificate
+(`sslmode=verify-full` on PostgreSQL) the name does not match through a
+tunnel: use `verify-ca`.  nucleus and SQL Server are checked by the
+server's own name.
+
+**Marked as** production, test or development, a connection has a red,
+yellow or green line on its tabs and its mark in the status bar.  In
+production every statement that changes something is asked about first.
+
+**Only read** refuses statements that change something: the workbench tells
+them by their words, and PostgreSQL, MySQL and MariaDB are asked to refuse
+too, which also stops a function that writes.  On other databases use a user
+who may only read, if it matters.
+
 A page is a session of its own.  Several pages on one connection do not
 wait for each other, and closing one ends its session: a running query is
 stopped first, and you are asked when a transaction is open or a write is
@@ -44,6 +68,12 @@ one above the other.
 **Before and after:** pin a result (the pin beside **Export…**) and run
 again: the pinned one stays, and the new one comes beside it.  Unpinned, it
 goes with the next run.
+
+**Asked first:** `UPDATE` and `DELETE` without a `WHERE`, `TRUNCATE` and
+`DROP`.  **Settings › Queries** turns it off, but not for production.
+
+**A transaction** begins with `BEGIN` (or **Query › Begin a transaction**);
+while one is open the status bar says so, with **Commit** and **Rollback**.
 
 **Stop** ends a statement on the server and keeps the session.  In a
 transaction a `ROLLBACK` is needed after it, as after any error.  When a
@@ -88,6 +118,30 @@ separator, quotes — and which columns, dragged into the order you want.
 As SQL it writes `INSERT`s in the words of the database you choose, with
 the list of columns or without, and a `CREATE TABLE` first if you want one.
 
+### Finding rows
+
+The funnel over the grid (⇧⌘F) shows only the rows that fit: a text in any
+column, or conditions on chosen ones, all of which must hold.  Case and
+accents do not matter.  It looks through the rows received; the server is
+not asked again.  What is copied and exported is what is shown.
+
+### Changing rows
+
+Double-click a cell, press Enter, or just type over it; Tab and Enter keep
+it and go on.  Delete marks a row to be deleted, **Add a row** adds one: a
+cell left alone there gets its default.  A long value, `NULL`, and
+everything on a phone is changed in the sheet a cell opens.
+
+Nothing is sent until **Look over and save…**, which shows the statements
+first.  All of them are done or none.  A row is found again by its primary
+key and by what the changed cells had, so one that somebody else changed
+meanwhile stops the save instead of being overwritten.  In an open
+transaction the changes become part of it.
+
+This works where each row shown is one row of one table that has a primary
+key, and the key is among the columns: not for joins, groups or computed
+columns.  A cell that cannot be changed says why when it is opened.
+
 ## Tables
 
 - **+** designs a new table, and a table's ⋮ menu changes, empties or drops
@@ -131,6 +185,22 @@ with `40001` and can be run again.
 
 What you may see and do is what your user may: most of this wants an
 administrator.
+
+## Rows from files
+
+**File › Import rows from a file…**, or the ⋮ of a table, reads CSV (and
+tab-separated text), Excel (`.xlsx`) and JSON — an array, or a value a line.
+The workbench finds out the separator, the encoding, whether the first row
+has names, whether numbers have a decimal comma, and the type of each
+column from the first 100 000 rows; all of it can be changed.
+
+The rows go into a new table, with the types and the key you choose, or
+into one that is there: columns of the same name are put together, and you
+can match the others.  **Delete the rows it has first** replaces them.
+
+All rows go in or none.  A value that does not fit is told with its line
+and column.  In CSV nothing between two separators is `NULL`, and `""` is an
+empty text.  In Excel a cell with an error such as `#N/A` is `NULL`.
 
 ## Files and backups
 
@@ -200,6 +270,8 @@ Good to know:
 | ⌘D | the diagram |
 | ⌘⇧U | the server |
 | ⌘E, ⌘⇧E | quick export, Export… |
+| ⌘⇧F | find in the result |
+| Enter or F2, Delete, Esc | in the grid: change the cell, delete the row, leave it as it was |
 | ⌘, | settings |
 
 ## Where things are

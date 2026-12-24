@@ -244,6 +244,15 @@ class _ConnectionFormState extends State<ConnectionForm> {
   late bool _jdbc = _t['driver'] == 'jdbc';
   late bool _favourite = widget.edit?.favourite ?? false;
   late String? _driver = _t['id'] as String?;
+  late final Map<Object?, Object?>? _ssh = _t['ssh'] as Map?;
+  late bool _far = _ssh != null;
+  late final _sshHost = TextEditingController(text: '${_ssh?['host'] ?? ''}');
+  late final _sshPort = TextEditingController(text: '${_ssh?['port'] ?? 22}');
+  late final _sshUser = TextEditingController(text: '${_ssh?['user'] ?? ''}');
+  final _sshSecret = TextEditingController();
+  late String? _sshKey = _ssh?['key'] as String?;
+  late String? _mark = _t['mark'] as String?;
+  late bool _readOnly = _t['read_only'] == true;
   List<Map<String, dynamic>> _drivers = [];
   List<Map<String, dynamic>> _profiles = [];
   String? _error;
@@ -257,7 +266,19 @@ class _ConnectionFormState extends State<ConnectionForm> {
 
   @override
   void dispose() {
-    for (final c in [_name, _host, _port, _database, _user, _url, _password]) {
+    for (final c in [
+      _name,
+      _host,
+      _port,
+      _database,
+      _user,
+      _url,
+      _password,
+      _sshHost,
+      _sshPort,
+      _sshUser,
+      _sshSecret,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -299,6 +320,26 @@ class _ConnectionFormState extends State<ConnectionForm> {
 
   /// What to connect to, or null when something is missing.
   Map<String, Object?>? _target() {
+    final t = _place();
+    if (t != null && _far) {
+      final port = int.tryParse(_sshPort.text.trim());
+      if (_sshHost.text.trim().isEmpty || _sshUser.text.trim().isEmpty || port == null || port < 1 || port > 65535) {
+        setState(() => _error = 'The SSH server needs a host, a port from 1 to 65535 and a user.');
+        return null;
+      }
+      t['ssh'] = {
+        'host': _sshHost.text.trim(),
+        'port': port,
+        'user': _sshUser.text.trim(),
+        if (_sshKey != null) 'key': _sshKey,
+        // Left empty when editing: the one kept stays.
+        if (_sshSecret.text.isNotEmpty || widget.edit == null) 'secret': _sshSecret.text,
+      };
+    }
+    return t == null ? null : {...t, if (_mark != null) 'mark': _mark, if (_readOnly) 'read_only': true};
+  }
+
+  Map<String, Object?>? _place() {
     if (_jdbc) {
       if (_driver == null || !_url.text.trim().startsWith('jdbc:')) {
         setState(
@@ -418,6 +459,75 @@ class _ConnectionFormState extends State<ConnectionForm> {
       ),
     );
   }
+
+  Widget _tunnel(Widget Function(TextEditingController, String, {bool secret, String? hint}) field) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SwitchListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Through an SSH server'),
+        value: _far,
+        onChanged: (v) => setState(() => _far = v),
+      ),
+      if (_far) ...[
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 5, child: field(_sshHost, 'SSH host')),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: field(_sshPort, 'Port')),
+          ],
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: field(_sshUser, 'SSH user')),
+            const SizedBox(width: 8),
+            Expanded(
+              child: field(
+                _sshSecret,
+                _sshKey == null ? 'SSH password' : 'The key’s password',
+                secret: true,
+                hint: widget.edit != null
+                    ? 'Unchanged when empty'
+                    : _sshKey != null
+                    ? 'If it has one'
+                    : hasFiles
+                    ? 'Empty: the SSH agent’s keys'
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (hasFiles)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Private key'),
+            subtitle: Text(
+              _sshKey ?? 'None: the password or the SSH agent is used',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: _sshKey == null
+                ? TextButton(
+                    onPressed: () async {
+                      final f = await openFile();
+                      if (f != null && mounted) setState(() => _sshKey = f.path);
+                    },
+                    child: const Text('Choose…'),
+                  )
+                : IconButton(
+                    tooltip: 'Leave out',
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () => setState(() => _sshKey = null),
+                  ),
+          ),
+      ],
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -539,6 +649,40 @@ class _ConnectionFormState extends State<ConnectionForm> {
             ],
           ),
           if (!_jdbc && hasDrivers) _encryption(c),
+          _tunnel(field),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String?>(
+            initialValue: _mark,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Marked as', isDense: true, border: OutlineInputBorder()),
+            items: [
+              const DropdownMenuItem(child: Text('Nothing')),
+              for (final (m, name) in const [
+                ('production', 'Production: asks before every change'),
+                ('test', 'Test'),
+                ('development', 'Development'),
+              ])
+                DropdownMenuItem(
+                  value: m,
+                  child: Row(
+                    children: [
+                      Icon(Icons.circle, size: 10, color: markColour(m)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(name, overflow: TextOverflow.ellipsis)),
+                    ],
+                  ),
+                ),
+            ],
+            onChanged: (v) => setState(() => _mark = v),
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Only read'),
+            subtitle: const Text('Statements that change something are refused'),
+            value: _readOnly,
+            onChanged: (v) => setState(() => _readOnly = v),
+          ),
         ],
       ),
     );

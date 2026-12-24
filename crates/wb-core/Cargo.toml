@@ -11,16 +11,19 @@ arrow-buffer = "60.2.0"
 arrow-ipc = "60.2.0"
 arrow-schema = "60.2.0"
 arrow-select = "60"
+calamine = "0.40"
 encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 nucleus-client.workspace = true
 nucleus-embedded.workspace = true
 nucleus-tls-client.workspace = true
+russh = { version = "0.67", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "kex-dh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 rust_xlsxwriter = { version = "0.107.0", features = ["constant_memory"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 socket2 = { version = "0.6.7", features = ["all"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros"] }
 unicode-normalization = "0.1.26"
 
 # The system's keychain; phones' ones come with their apps.
@@ -28,4 +31,5 @@ unicode-normalization = "0.1.26"
 keyring = "4.2.0"
 
 [dev-dependencies]
+rand = "0.10"
 rcgen = "0.14.12"

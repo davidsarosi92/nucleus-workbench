@@ -164,6 +164,8 @@ pub trait Session: Send {
     }
 }
 
+use crate::tunnel::Ssh;
+
 /// What to connect to.
 #[derive(Clone, Deserialize)]
 #[serde(tag = "driver", rename_all = "snake_case")]
@@ -181,6 +183,9 @@ pub enum Target {
         tls: Option<bool>,
         #[serde(flatten)]
         files: Certificates,
+        /// Through this SSH server, which sees `host` and `port`.
+        #[serde(default)]
+        ssh: Option<Ssh>,
     },
     /// The engine in this process: a directory, or `:memory:` and a name,
     /// under which it is one database for all who open it.
@@ -198,6 +203,8 @@ pub enum Target {
         user: String,
         #[serde(default)]
         password: String,
+        #[serde(default)]
+        ssh: Option<Ssh>,
     },
 }
 

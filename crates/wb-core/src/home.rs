@@ -180,6 +180,11 @@ impl Home {
         }
         let target = c.target.as_object_mut().ok_or("a connection's target is an object")?;
         target.remove("password");
+        // `None`: the one kept stays; without SSH there is none.
+        let secret = match target.get_mut("ssh").and_then(|s| s.as_object_mut()) {
+            Some(s) => s.remove("secret").and_then(|s| s.as_str().map(str::to_string)),
+            None => Some(String::new()),
+        };
         if let Some(url) = target.get("url").and_then(|u| u.as_str()) {
             let low = url.to_lowercase();
             if ["password=", "pwd="].iter().any(|p| low.contains(p)) {
@@ -213,7 +218,13 @@ impl Home {
             Some("") => self.vault.remove(&c.id),
             Some(p) => self.vault.set(&c.id, p),
         };
-        Ok((c.id, kept.err()))
+        let place = format!("{}/ssh", c.id);
+        let also = match secret.as_deref() {
+            None => Ok(()),
+            Some("") => self.vault.remove(&place),
+            Some(s) => self.vault.set(&place, s),
+        };
+        Ok((c.id, kept.and(also).err()))
     }
 
     pub fn favourite(&self, id: &str, yes: bool) -> Result<(), String> {
@@ -237,6 +248,7 @@ impl Home {
             .client()
             .execute("UPDATE queries SET connection = '' WHERE connection = $1", &[Value::Text(id.into())])
             .map_err(why)?;
+        self.vault.remove(&format!("{id}/ssh"))?;
         self.vault.remove(id)
     }
 
@@ -248,10 +260,16 @@ impl Home {
             .find(|c| c.id == id)
             .ok_or_else(|| Failure::lost("this connection is not saved any more"))?;
         let mut t = c.target;
-        let password = self
-            .vault
-            .get(id)
-            .map_err(|e| Failure::lost(format!("the keychain did not give the password: {e}")))?;
+        let kept = |place: &str| {
+            let r = self.vault.get(place);
+            r.map_err(|e| Failure::lost(format!("the keychain did not give the password: {e}")))
+        };
+        let password = kept(id)?;
+        if let Some(ssh) = t.get_mut("ssh").and_then(|s| s.as_object_mut())
+            && let Some(s) = kept(&format!("{id}/ssh"))?
+        {
+            ssh.insert("secret".into(), s.into());
+        }
         if let (Some(p), Some(t)) = (password, t.as_object_mut()) {
             t.insert("password".into(), p.into());
         }
@@ -436,6 +454,16 @@ mod tests {
         let mut url = new("url", false);
         url.target = json!({"driver": "jdbc", "id": "x", "url": "jdbc:x://h/d?user=a&Password=b"});
         assert!(h.save(url, None).unwrap_err().contains("password out"));
+        let mut far = new("far", false);
+        far.target["ssh"] = json!({"host": "s", "user": "u", "secret": "hidden"});
+        let (id, _) = h.save(far.clone(), None).unwrap();
+        far.id.clone_from(&id);
+        far.target["ssh"]["secret"] = serde_json::Value::Null;
+        h.save(far, None).unwrap();
+        assert!(!serde_json::to_string(&h.connections().unwrap()).unwrap().contains("hidden"));
+        assert!(matches!(h.target(&id).unwrap(),
+            crate::driver::Target::Nucleus { ssh: Some(s), .. } if s.secret.as_deref() == Some("hidden")));
+        h.remove(&id).unwrap();
         h.favourite(&a, true).unwrap();
         for i in 0..3 {
             let sql = format!("SELECT {i}");
