@@ -402,6 +402,7 @@ impl Session for Jdbc {
             measure: self.measure.clone(),
             syntax: self.syntax.clone(),
             design: self.design.map(crate::design::Kind::rules),
+            admin: self.design.map(|k| Arc::new(k.admin())),
             ..Caps::default()
         }
     }

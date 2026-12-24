@@ -17,6 +17,8 @@ The first preview is being made.  In it so far:
 - results of any size under a memory budget; sorting; export as CSV, Excel,
   JSON and `INSERT`s, with the columns chosen and ordered;
 - tables designed; the schema as a diagram, saved as SVG or PNG;
+- the server looked after: load, sessions, locks, users, roles and rights,
+  and each database's own statistics;
 - tables copied between databases; backups made and loaded;
 - of nucleus: live queries, branches, tables as they were, plans drawn,
   queries examined, a guided tour;

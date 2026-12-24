@@ -19,6 +19,7 @@ import 'diagram.dart';
 import 'closing.dart';
 import 'model.dart';
 import 'queries.dart';
+import 'server.dart';
 import 'settings.dart';
 import 'tour.dart';
 
@@ -116,6 +117,16 @@ class Menus extends StatelessWidget {
             item('New $what…', () => createPlace(context, app, w!, what), on: w?.design?['create_$what'] == true),
         ],
         [item('Read it again', () => w!.reconnect(), on: idle)],
+      ],
+      'Server': [
+        [
+          item(
+            'Load, sessions, users…',
+            () => ServerPage.show(context, app, w!),
+            on: w?.canAdmin ?? false,
+            keys: _keys(LogicalKeyboardKey.keyU, shift: true),
+          ),
+        ],
       ],
       'View': [
         [

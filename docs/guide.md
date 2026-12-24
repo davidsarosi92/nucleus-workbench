@@ -101,6 +101,34 @@ the list of columns or without, and a `CREATE TABLE` first if you want one.
   rows and counts both sides.  Nothing already there is replaced.  Views,
   indexes and default values are not taken yet.
 
+## The server
+
+The pulse beside the filter of the tables, or ⌘⇧U.  It asks over a session
+of its own, every two seconds while it is open.
+
+- **Load**: sessions, statements, commits, rows, the cache, with the last
+  three minutes drawn.  What is worth a look — conflicts, deadlocks,
+  sessions that wait — is marked.
+- **Sessions**: who is connected, from where, what each runs and for how
+  long.  Stop its statement, or end the session: its transaction is undone.
+  Where sessions wait for a lock, the one that holds them up is named, with
+  a button to end it.
+- **Users and roles**: made, changed, dropped; members of roles; rights on
+  a table or on all of a schema's, given and taken back.  The SQL is shown
+  before it runs, the password in it is not, there or in the log.
+- **Below them**, what each database has of its own: statements by the time
+  they took, tables and their size, indexes not used, locks, the last
+  deadlock, settings; of nucleus the audit log, access rules, tokens, row
+  security, branches, replication, the cluster.  Tap a head to sort,
+  double-click a cell to see it whole.
+
+A deadlock needs no help: the server finds it and gives up one of the
+transactions.  nucleus has none: of two that write the same row one fails
+with `40001` and can be run again.
+
+What you may see and do is what your user may: most of this wants an
+administrator.
+
 ## Files and backups
 
 **Open an SQL file…**, **Save** and **Save as…** work on the page's text; a
@@ -129,6 +157,7 @@ was left out.  For a server's real backups use its own tools as well.
 | ⌘O, ⌘S, ⌘⇧S | open, save, save as |
 | ⌘B | keep as a query |
 | ⌘D | the diagram |
+| ⌘⇧U | the server |
 | ⌘E, ⌘⇧E | quick export, Export… |
 | ⌘, | settings |
 

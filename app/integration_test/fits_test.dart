@@ -21,6 +21,8 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/roles.dart';
+import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
@@ -35,6 +37,9 @@ const sizes = [
   Size(800, 600),
   Size(1240, 820),
 ];
+
+/// Only those whose name has this in it, to look at one again quickly.
+const only = String.fromEnvironment('ONLY');
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -78,6 +83,7 @@ void main() {
 
     /// Looks at the window as it is, in every size.
     Future<void> look(String what) async {
+      if (!what.contains(only)) return;
       for (final scale in [1.0, 1.5]) {
         t.platformDispatcher.textScaleFactorTestValue = scale;
         for (final size in sizes) {
@@ -104,7 +110,7 @@ void main() {
     }
 
     Future<void> dialog(String what, void Function(BuildContext) open, {Future<void> Function()? then}) async {
-      final context = t.element(find.byType(Home));
+      final context = t.element(find.byType(Home, skipOffstage: false));
       open(context);
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
@@ -250,6 +256,58 @@ void main() {
           page.go(table.name);
         },
       );
+      await t.run('CREATE ROLE a_role_with_quite_a_long_name_for_a_window WITH LOGIN');
+      ServerPageState page() => t.state<ServerPageState>(find.byType(ServerPage));
+      for (final part in [null, 'Load', 'Sessions', 'Users and roles', 'Statements', 'Audit log']) {
+        await dialog(
+          'server, ${part ?? 'its parts'}',
+          (c) => ServerPage.show(c, app, w),
+          then: () async {
+            await t.until('the load', () => page().server.history.length > 5);
+            // As where one waits for another.
+            page().server.sessions = [
+              {'id': '12', 'user_name': 'u', 'app': long, 'state': 'idle in transaction', 'txn_seconds': '900'},
+              {'id': '13', 'user_name': 'u', 'state': 'active', 'blocked_by': '12', 'statement': 'SELECT $long'},
+            ];
+            page().server.admin!['end'] = page().server.admin!['cancel'] = page().server.admin!['statements'] = true;
+            page().go(part);
+            await t.pump(const Duration(milliseconds: 300));
+          },
+        );
+      }
+      await dialog(
+        'a user',
+        (c) => ServerPage.show(c, app, w),
+        then: () async {
+          await t.until('the server', () => page().server.admin != null);
+          final name = find.descendant(of: find.byType(RolesView), matching: find.textContaining('a_role_with'));
+          page().go('Users and roles');
+          await t.pump();
+          await t.until('it', () => name.evaluate().isNotEmpty);
+          await t.tap(name.first);
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 500));
+          await t.until('its rights', () => find.text('Rights').evaluate().isNotEmpty);
+        },
+      );
+      if (find.byType(ServerPage).evaluate().isNotEmpty) {
+        await dialog(
+          'rights',
+          (c) => showDialog<void>(
+            context: c,
+            builder: (_) => RightsForm(
+              long,
+              w.tables,
+              const ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REFERENCES'],
+              schema: '',
+              whole: true,
+            ),
+          ),
+        );
+        Navigator.of(t.element(find.byType(ServerPage))).pop();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+      }
       await dialog('settings', (c) => SettingsPage.show(c, app));
       for (final name in ['Quick export', 'Queries', 'Drivers']) {
         await dialog('settings, $name', (c) => SettingsPage.show(c, app), then: () => t.tap(find.text(name).last));
@@ -283,7 +341,7 @@ void main() {
       await t.run('BEGIN');
       await dialog('closing a transaction', (c) => closePage(c, app, other));
     } catch (_) {
-      printOnFailure('It was looking at: $at');
+      printOnFailure('It was looking at: $at\n${wrong.join('\n')}');
       rethrow;
     } finally {
       FlutterError.onError = before;

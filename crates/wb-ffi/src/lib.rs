@@ -21,7 +21,7 @@ use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
-use wb_core::{complete, design, diagram, params, script, sql};
+use wb_core::{admin, complete, design, diagram, params, script, sql};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -128,6 +128,37 @@ fn log(e: Entry) {
 /// Opens a session with the drivers of [`library`].
 fn open(target: &Target) -> Result<Box<dyn Session>, Failure> {
     wb_core::connect(target, &data().map_err(Failure::lost)?.0)
+}
+
+fn kind_of(c: &Conn) -> Result<design::Kind, String> {
+    c.status().caps.admin.map(|a| a.kind).ok_or_else(|| "this server cannot be looked after here".into())
+}
+
+/// The columns' names, in small letters; the rows, null where NULL.
+type Answer = (Vec<String>, Vec<Vec<Option<String>>>);
+
+/// Runs a statement and waits for all of its rows.
+fn ask(c: &Conn, sql: &str, most: u64) -> Result<Answer, String> {
+    let r = c.run(sql, most);
+    let mut pause = 1;
+    let s = loop {
+        let s = r.status();
+        if s.phase.over() {
+            break s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(pause));
+        pause = (pause * 2).min(50);
+    };
+    if let Some(e) = s.error {
+        return Err(e.message);
+    }
+    let Some(set) = r.result() else { return Ok(Answer::default()) };
+    let mut rows = Vec::new();
+    for row in 0..s.usage.map_or(0, |u| u.rows) {
+        let line: Result<Vec<_>, _> = (0..set.columns.len()).map(|c| set.value(row, c)).collect();
+        rows.push(line.map_err(|e| e.to_string())?);
+    }
+    Ok((set.columns.iter().map(|c| c.name.to_lowercase()).collect(), rows))
 }
 
 fn answer(q: &Value) -> Result<Value, String> {
@@ -378,6 +409,74 @@ fn answer(q: &Value) -> Result<Value, String> {
                 serde_json::from_value(q["all"].clone()).map_err(|e| e.to_string())?;
             let (before, after) = (table("before")?, table("after")?);
             json(&design::script(kind, &caps.syntax, &all, before.as_ref(), after.as_ref())?)
+        }
+        // A server looked after, over a session of its own.
+        "beside" => {
+            let opener = app()
+                .openers
+                .get(&number("conn")?)
+                .cloned()
+                .ok_or_else(|| "no such connection".to_string())?;
+            let limits = Limits { spill: PathBuf::from(text("temp")?), memory: 16 << 20 };
+            let own = Arc::clone(&opener);
+            let c = Conn::open(Box::new(move || own()) as Opener, limits);
+            let id = next();
+            let mut a = app();
+            a.conns.insert(id, Arc::new(c));
+            a.openers.insert(id, opener);
+            drop(a);
+            json!(id)
+        }
+        // These wait for the server: off the UI's thread.
+        "admin" => {
+            let c = conn()?;
+            let a = c.status().caps.admin.as_deref().cloned();
+            json(&match a {
+                Some(a) if a.kind == design::Kind::Nucleus && ask(&c, admin::TELLS, 1).is_ok() => {
+                    Some(a.telling())
+                }
+                a => a,
+            })
+        }
+        "ask" => {
+            let c = conn()?;
+            let sql = match q["grants_of"].as_str() {
+                Some(role) => kind_of(&c)?.grants(role),
+                None => text("sql")?.to_string(),
+            };
+            let (columns, rows) = ask(&c, &sql, 5000)?;
+            json!({ "columns": columns, "rows": rows })
+        }
+        "admin_script" => {
+            let change: admin::Change =
+                serde_json::from_value(q["change"].clone()).map_err(|e| e.to_string())?;
+            let steps = admin::statements(kind_of(&*conn()?)?, &change)?;
+            json!(steps.into_iter().map(|s| s.shown).collect::<Vec<_>>())
+        }
+        "admin_do" => {
+            let c = conn()?;
+            let change: admin::Change =
+                serde_json::from_value(q["change"].clone()).map_err(|e| e.to_string())?;
+            let steps = admin::statements(kind_of(&c)?, &change)?;
+            for (i, s) in steps.iter().enumerate() {
+                ask(&c, &s.sql, 1).map_err(|e| match i {
+                    0 => format!("{e}\n\nNothing was changed."),
+                    _ => format!(
+                        "{e}\n\nIn: {}\n\n{i} of {} statements took effect before it.",
+                        s.shown,
+                        steps.len()
+                    ),
+                })?;
+            }
+            Value::Null
+        }
+        "stop_session" | "end_session" => {
+            let c = conn()?;
+            let kind = kind_of(&c)?;
+            let id = text("session")?;
+            let sql = if text("op")? == "stop_session" { kind.cancel(id)? } else { kind.end(id)? };
+            ask(&c, &sql, 1)?;
+            json!(sql)
         }
         "layout" => {
             let sizes: Vec<(f64, f64)> =

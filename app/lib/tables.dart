@@ -7,6 +7,7 @@ import 'design.dart';
 import 'diagram.dart';
 import 'migrate.dart';
 import 'model.dart';
+import 'server.dart';
 import 'past.dart';
 import 'status_bar.dart';
 
@@ -158,6 +159,12 @@ class _TablesPanelState extends State<TablesPanel> {
                   ),
                 ),
               ),
+              if (w.canAdmin)
+                IconButton(
+                  tooltip: 'The server: load, sessions, users',
+                  icon: const Icon(Icons.monitor_heart_outlined, size: 18),
+                  onPressed: () => ServerPage.show(context, widget.app, w),
+                ),
               IconButton(
                 tooltip: 'Diagram of the tables',
                 icon: const Icon(Icons.schema_outlined, size: 18),

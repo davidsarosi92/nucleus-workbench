@@ -456,6 +456,10 @@ impl Session for Nucleus {
             check: Some("ANALYZE QUERY".into()),
             explain: Some("EXPLAIN".into()),
             measure: Some("EXPLAIN ANALYZE".into()),
+            admin: Some(Arc::new({
+                let a = crate::design::Kind::Nucleus.admin();
+                if self._local.is_some() { a.local() } else { a }
+            })),
             views: VIEWS.to_vec(),
         }
     }

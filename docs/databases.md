@@ -12,7 +12,9 @@ Built in, over nucleus's own protocol (`ncp`), with TLS and client
 certificates; or as an engine inside the app, for a scratch database or a
 folder.  Stopping a statement at once needs a server newer than 0.4.7;
 on an older one Stop takes effect once rows arrive.  Tables as they were
-need a server run with `--history`.
+need a server run with `--history`.  What other sessions run is shown, and
+can be stopped, on a server that tells it (0.4.8 and newer); on an older one
+only who is connected.
 
 ## Others, through JDBC
 
@@ -34,6 +36,11 @@ the app's.  Java 17 or newer has to be on the computer.
 Changing a table is done whole or not at all on nucleus, PostgreSQL and SQL
 Server.  MySQL, MariaDB and Oracle commit each step by themselves: after an
 error the app says how far it came.
+
+The **Server** page is tested on every change on nucleus, PostgreSQL, MySQL
+and MariaDB.  For SQL Server and Oracle it is written after their makers'
+documentation and **not tried yet**.  SQL Server has no way to stop another
+session's statement, only to end the session.
 
 A database with no profile works in a general way: its queries run and its
 tables are listed as far as its driver tells, but plans, designing and

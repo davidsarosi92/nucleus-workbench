@@ -58,6 +58,7 @@
 | `script` | literals of each database, backups, files of any size run |
 | `design` | a table as data, and the statements that make or change it, by database |
 | `diagram` | the schema's layout, and its SVG |
+| `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
 | `migrate` | tables from one database into another |
 
 **Results** are Arrow batches.  The UI asks for windows of rows; a window

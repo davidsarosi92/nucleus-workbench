@@ -4,6 +4,7 @@
 //! The workbench's core. The UI holds no logic of its own: it asks here,
 //! and nothing it asks makes it wait.
 
+pub mod admin;
 pub mod complete;
 pub mod design;
 pub mod diagram;

@@ -35,6 +35,9 @@ through their makers' drivers.
   that arranges itself, saved as SVG or PNG.
 - **Data moved**: exports as CSV, Excel, JSON and `INSERT`s with the
   columns you choose; tables copied between databases; backups.
+- **The server looked after**: its load as it changes, who is connected and
+  what they run, who holds up whom and the way out, users, roles and
+  rights, and each database's own statistics.
 - **Nucleus's own**: live queries, tables as they were, branches, plans
   drawn, queries examined with fixes proposed, and a guided tour.
 - **Safe**: passwords in the system's keychain, TLS with client
@@ -46,17 +49,18 @@ through their makers' drivers.
 | | |
 |---|---|
 | ![A schema's diagram](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
+| ![A server's load, one session waiting for another](docs/screenshots/desktop-load.png) | ![Its sessions](docs/screenshots/desktop-who-waits.png) |
 | ![A plan drawn](docs/screenshots/desktop-plan.png) | ![Dark](docs/screenshots/desktop-dark-server.png) |
 
 ## Databases
 
-| | Queries, export, backup | Tables designed | Copied into | Live, branches, past, examine |
-|---|---|---|---|---|
-| nucleus | yes | yes | yes | yes |
-| PostgreSQL | yes | yes | yes | – |
-| MySQL, MariaDB | yes | yes | not yet | – |
-| SQL Server, Oracle | yes, tested by hand | yes, tested by hand | not yet | – |
-| others with a JDBC driver | generally | – | – | – |
+| | Queries, export, backup | Tables designed | Server looked after | Copied into | Live, branches, past, examine |
+|---|---|---|---|---|---|
+| nucleus | yes | yes | yes | yes | yes |
+| PostgreSQL | yes | yes | yes | yes | – |
+| MySQL, MariaDB | yes | yes | yes | not yet | – |
+| SQL Server, Oracle | yes, tested by hand | yes, tested by hand | not tried yet | not yet | – |
+| others with a JDBC driver | generally | – | – | – | – |
 
 nucleus is built in, as a client and as an engine: a scratch database or
 one in a folder needs no server.  For the others you add the maker's

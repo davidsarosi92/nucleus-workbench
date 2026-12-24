@@ -61,9 +61,16 @@ pub struct Caps {
     pub receives: bool,
     /// Tables can be designed, by these rules.
     pub design: Option<crate::design::Rules>,
+    /// Its server can be looked after. As said to the UI: whether.
+    #[serde(serialize_with = "whether")]
+    pub admin: Option<std::sync::Arc<crate::admin::Admin>>,
     pub syntax: crate::sql::Syntax,
     /// Queries about the database itself, ready to run.
     pub views: Vec<View>,
+}
+
+fn whether<T, S: serde::Serializer>(o: &Option<T>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_bool(o.is_some())
 }
 
 #[derive(Clone, Debug, Serialize)]

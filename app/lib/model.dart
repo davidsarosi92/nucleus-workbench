@@ -888,6 +888,8 @@ class Workspace extends ChangeNotifier {
     return t == null ? _name : '${SavedConnection.addressOf(t)}/${t['database'] ?? ''}';
   }
 
+  /// Its server can be looked after: users, sessions, load.
+  bool get canAdmin => _caps['admin'] == true;
   bool get canExplain => _caps['explain'] != null;
   bool get canMeasure => _caps['measure'] != null;
   bool get canCheck => _caps['check'] != null;

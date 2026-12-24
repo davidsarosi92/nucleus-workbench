@@ -22,6 +22,8 @@ import 'package:workbench/model.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/roles.dart';
+import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
@@ -259,6 +261,60 @@ void main() {
             expect(names, isNot(contains(o)));
           }
         }
+        // One holds a row, another waits for it.
+        final (holds, waits) = (app.another(pg), app.another(pg));
+        for (final x in [holds, waits]) {
+          await t.until('it', () => x.linkState == 'ready');
+        }
+        holds.execute('BEGIN');
+        await t.until('its end', () => !holds.running);
+        holds.execute("UPDATE sales.invoices SET id = id WHERE id = (SELECT min(id) FROM sales.invoices)");
+        await t.until('its end', () => !holds.running);
+        waits.execute("UPDATE sales.invoices SET id = id WHERE id = (SELECT min(id) FROM sales.invoices)");
+        app.show(pg);
+        await t.pump(const Duration(milliseconds: 300));
+        unawaited(ServerPage.show(t.element(find.byType(Home)), app, pg));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        final looked = t.state<ServerPageState>(find.byType(ServerPage));
+        await t.until('the one that waits', () => looked.server.waiting.isNotEmpty);
+        await t.until('some looks', () => (looked.server.history['commits'] ?? const []).length > 7);
+        looked.go('Load');
+        await shot('load');
+        looked.go('Sessions');
+        await shot('who-waits');
+        looked.go('Users and roles');
+        await t.pump();
+        await t.until('the roles', () => find.text('wb').evaluate().isNotEmpty);
+        await shot('roles');
+        await t.tap(find.text('wb').last);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('user');
+        await t.drag(
+          find.descendant(of: find.byType(RolePage), matching: find.byType(Scrollable)).first,
+          const Offset(0, -230),
+        );
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('user-scrolled');
+        Navigator.of(t.element(find.byType(RolePage))).pop();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        looked.go('Tables');
+        await t.pump();
+        await t.until('the tables', () => find.byType(CircularProgressIndicator).evaluate().isEmpty);
+        await shot('server-tables');
+        expect(await looked.server.onSession('end_session', looked.server.holding.first), isNull);
+        await t.until('the other to go on', () => !waits.running);
+        expect(waits.phase, 'done');
+        Navigator.of(t.element(find.byType(ServerPage))).popUntil((r) => r.isFirst);
+        await t.pump(const Duration(milliseconds: 500));
+        app
+          ..close(holds)
+          ..close(waits)
+          ..show(pg);
+        await t.pump(const Duration(milliseconds: 300));
         showConnectionForm(t.element(find.byType(WorkspaceView)), app);
         await t.pump(const Duration(milliseconds: 500));
         await shot('form-nucleus');

@@ -23,6 +23,8 @@ import 'package:workbench/past.dart';
 import 'package:workbench/plan.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/results.dart';
+import 'package:workbench/roles.dart';
+import 'package:workbench/server.dart';
 
 import 'support.dart';
 
@@ -348,6 +350,103 @@ void main() {
     await t.tap(find.text('Drop'));
     await t.until('it is gone', () => w.tables.length == 1);
     await t.pumpAndSettle();
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('a server looked after: load, sessions, a user made, given rights, dropped', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Looked after');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE shown (id int PRIMARY KEY)');
+    await t.run('CREATE ROLE readers');
+    await t.until('the table', () => w.tables.isNotEmpty);
+    unawaited(ServerPage.show(t.element(find.byType(Home)), app, w));
+    await t.pumpUntilSettled();
+    final page = t.state<ServerPageState>(find.byType(ServerPage)), server = page.server;
+    await t.until('two looks', () => (server.history['nucleus_statements_total'] ?? const []).isNotEmpty);
+    expect(server.errors, isEmpty);
+    await t.pump();
+    expect(server.admin!['deadlocks'], startsWith('nucleus has no deadlocks'));
+    expect(find.text('Statements'), findsWidgets);
+    await t.tap(find.text('Sessions').first);
+    await t.pump();
+    expect(find.textContaining('connected'), findsWidgets);
+    expect(find.byTooltip('End the session'), findsNothing, reason: 'it cannot, and does not offer it');
+    for (final l in server.lists) {
+      page.go(l['name'] as String);
+      await t.pump();
+      await t.until('${l['name']}', () => find.byType(CircularProgressIndicator).evaluate().isEmpty);
+      expect(find.byType(Wrong), findsNothing, reason: '${l['name']}');
+    }
+
+    Future<void> sure(String button, String shown) async {
+      await t.until('what is asked', () => find.byType(AlertDialog).evaluate().isNotEmpty);
+      await t.pumpUntilSettled();
+      expect(find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(shown)), findsWidgets);
+      await t.tap(find.widgetWithText(FilledButton, button));
+      await t.until('its end', () => find.byType(AlertDialog).evaluate().isEmpty);
+      await t.pumpUntilSettled();
+    }
+
+    Future<void> reach(Finder f) async {
+      ScaffoldMessenger.of(t.element(find.byType(RolePage))).clearSnackBars();
+      final list = find.descendant(of: find.byType(RolePage), matching: find.byType(Scrollable)).first;
+      await t.scrollUntilVisible(f, 120, scrollable: list);
+      await t.pumpUntilSettled();
+    }
+
+    page.go('Users and roles');
+    await t.pump();
+    await t.until('the roles', () => find.text('readers').evaluate().isNotEmpty);
+    await t.tap(find.text('New user'));
+    await t.pumpUntilSettled();
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'anna');
+    await t.enterText(find.widgetWithText(TextField, 'Password'), "it's secret");
+    await reach(find.text('Create…'));
+    await t.tap(find.text('Create…'));
+    await t.until('what is asked', () => find.byType(AlertDialog).evaluate().isNotEmpty);
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.textContaining('secret')),
+      findsNothing,
+      reason: 'the password is not shown',
+    );
+    await sure('Run', 'CREATE ROLE "anna"');
+    await t.until('her', () => find.text('anna').evaluate().isNotEmpty && find.byType(RolePage).evaluate().isEmpty);
+    expect(app.log.any((e) => e.sql.contains('secret')), isFalse);
+    await t.tap(find.text('anna'));
+    await t.pumpUntilSettled();
+    await reach(find.text('Add'));
+    await t.tap(find.text('Add'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('readers').last);
+    await sure('Run', 'GRANT "readers" TO "anna"');
+    await t.until('the member', () => find.widgetWithText(InputChip, 'readers').evaluate().isNotEmpty);
+    await reach(find.text('Change…'));
+    await t.tap(find.text('Change…'));
+    await t.pumpUntilSettled();
+    await t.tap(find.byType(DropdownButtonFormField<(String, String)>));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('shown').last);
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilterChip, 'SELECT'));
+    await t.pump();
+    await t.tap(find.text('Give…'));
+    await t.pumpUntilSettled();
+    await sure('Run', 'GRANT SELECT ON');
+    await t.until('the right', () => find.text('SELECT').evaluate().isNotEmpty);
+    await t.tap(find.byTooltip('Drop it'));
+    await t.until('what is asked', () => find.byType(AlertDialog).evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Drop'));
+    // It still has rights: the server says so, or drops it with them.
+    await t.pumpUntilSettled();
+    await t.until(
+      'an answer',
+      () => find.byType(RolePage).evaluate().isEmpty || find.text('It could not be done').evaluate().isNotEmpty,
+    );
+    Navigator.of(t.element(find.byType(Home, skipOffstage: false))).popUntil((r) => r.isFirst);
+    await t.pumpUntilSettled();
     app.close(w);
     await t.pump();
   });

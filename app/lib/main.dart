@@ -24,6 +24,7 @@ import 'model.dart';
 import 'plan.dart';
 import 'queries.dart';
 import 'results.dart';
+import 'server.dart';
 import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
@@ -336,6 +337,11 @@ class MoreMenu extends StatelessWidget {
         value: () => copyResult(context, w, header: false),
         child: const Text('Copy result without header'),
       ),
+      if (w.canAdmin)
+        PopupMenuItem(
+          value: () => ServerPage.show(context, app, w),
+          child: const Text('Server: load, sessions, users…'),
+        ),
       PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: const Text('Diagram')),
       if (w.design != null)
         PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
