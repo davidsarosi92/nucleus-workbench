@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'closing.dart';
 import 'connections.dart';
 import 'core.dart';
 import 'design.dart';
@@ -57,10 +59,24 @@ class Home extends StatefulWidget {
 
 class HomeState extends State<Home> {
   final app = AppState();
+  late final AppLifecycleListener _life;
+  bool _leaving = false;
+
+  /// May the app end? Asked before it does.
+  Future<AppExitResponse> leave() async {
+    if (_leaving) return AppExitResponse.cancel;
+    _leaving = true;
+    try {
+      return mounted && await closeAll(context, app) ? AppExitResponse.exit : AppExitResponse.cancel;
+    } finally {
+      _leaving = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _life = AppLifecycleListener(onExitRequested: leave);
     _start();
   }
 
@@ -83,6 +99,7 @@ class HomeState extends State<Home> {
 
   @override
   void dispose() {
+    _life.dispose();
     app.dispose();
     super.dispose();
   }
@@ -109,7 +126,7 @@ class HomeState extends State<Home> {
                 icon: const Icon(Icons.close),
                 onPressed: () {
                   Navigator.pop(context);
-                  app.close(w);
+                  closePage(this.context, app, w);
                 },
               ),
               onTap: () {
@@ -458,7 +475,7 @@ class _Tabs extends StatelessWidget {
                         const SizedBox(width: 4),
                         InkResponse(
                           radius: 12,
-                          onTap: () => app.close(w),
+                          onTap: () => closePage(context, app, w),
                           child: const Tooltip(
                             message: 'Close',
                             child: Padding(padding: EdgeInsets.all(3), child: Icon(Icons.close, size: 14)),

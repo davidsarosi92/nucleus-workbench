@@ -237,6 +237,9 @@ pub enum Link {
     Closed,
 }
 
+/// How long what runs may take to stop when its connection is left.
+const LEAVE: Duration = Duration::from_millis(1500);
+
 struct ConnState {
     link: Link,
     since: Instant,
@@ -249,6 +252,8 @@ struct ConnState {
     catalog: Arc<Catalog>,
     catalog_version: u64,
     running: Option<Arc<Run>>,
+    /// The session is in a statement, whoever still waits for it.
+    inside: bool,
     canceller: Option<Aim>,
     breaker: Option<Signal>,
 }
@@ -303,6 +308,7 @@ impl Conn {
             catalog: Arc::default(),
             catalog_version: 0,
             running: None,
+            inside: false,
             canceller: None,
             breaker: None,
         }));
@@ -381,23 +387,40 @@ impl Conn {
 
     /// Leaves the connection as it is, whatever it waits for: the way out
     /// when even cancelling does not help. An open transaction is the
-    /// server's to roll back.
+    /// server's to roll back. What runs is asked to stop first: a server may
+    /// not notice before its end that nobody waits for it.
     pub fn abandon(&self) {
-        let (run, breaker) = {
+        let (run, aim, breaker) = {
             let mut s = lock(&self.state);
             s.link = Link::Closed;
             s.since = Instant::now();
             s.doing = "";
-            (s.running.take(), s.breaker.take())
+            (s.running.take(), s.canceller.take(), s.breaker.take())
         };
         if let Some(run) = run {
             run.cancel.store(true, Ordering::Relaxed);
             let e = Failure::lost(format!("disconnected while it ran{}", doubt(&run.sql)));
             run.finish(Phase::Failed, Done::default(), Some(e));
         }
-        if let Some(b) = breaker {
-            std::thread::spawn(move || b());
+        if aim.is_none() && breaker.is_none() {
+            return;
         }
+        let state = Arc::clone(&self.state);
+        std::thread::spawn(move || {
+            let until = Instant::now() + LEAVE;
+            let mut aim = aim;
+            while lock(&state).inside && Instant::now() < until {
+                // The statement is the last one: the connection is closed.
+                if let Some(stop) = aim.as_ref().and_then(|a| a()) {
+                    aim = None;
+                    std::thread::spawn(stop);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if let Some(b) = breaker {
+                b();
+            }
+        });
     }
 
     pub fn status(&self) -> ConnStatus {
@@ -621,6 +644,7 @@ impl Worker {
             s.doing = "running a statement";
             s.since = Instant::now();
             s.running = Some(Arc::clone(run));
+            s.inside = true;
         }
         {
             let mut s = lock(&run.state);
@@ -650,7 +674,10 @@ impl Worker {
                 s.txn = txn;
             }),
         }
-        lock(&self.state).running = None;
+        {
+            let mut s = lock(&self.state);
+            (s.running, s.inside) = (None, false);
+        }
         if let Some(e) = lost {
             self.lose(e);
         }

@@ -14,7 +14,7 @@ import 'package:workbench/status_bar.dart';
 void useOwnFolder() => Core.init(data: Directory.systemTemp.createTempSync('wb-test').path);
 
 extension Driving on WidgetTester {
-  AppState get app => state<HomeState>(find.byType(Home)).app;
+  AppState get app => state<HomeState>(find.byType(Home, skipOffstage: false)).app;
   Workspace get workspace => app.active!;
   WorkspaceViewState get part => state(find.byType(WorkspaceView));
 
@@ -25,6 +25,14 @@ extension Driving on WidgetTester {
         fail('never: $what (${[for (final w in app.open) StatusBar.describe(w)]}, ${app.trouble})');
       }
       await pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  /// Pumps for as long as a dialog takes to come or go: what is at work
+  /// never settles.
+  Future<void> pumpUntilSettled() async {
+    for (var i = 0; i < 10; i++) {
+      await pump(const Duration(milliseconds: 50));
     }
   }
 

@@ -8,6 +8,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
@@ -205,6 +206,20 @@ void main() {
     }
     app.show(null);
     await look('connections');
+    // With a statement at work, and others that wait for it.
+    other.sql.text =
+        'SELECT count(*) FROM generate_series(1, 100000000000) AS a_long_name_for_the_rows; SELECT 1; SELECT 2';
+    other.executeAll();
+    await t.pump();
+    await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('Other')));
+    await t.pump(const Duration(milliseconds: 300));
+    await look('a session opened');
+    other.stop();
+    await t.until('its end', () => !other.running);
+    // What is asked before something is lost.
+    app.show(other);
+    await t.run('BEGIN');
+    await dialog('closing a transaction', (c) => closePage(c, app, other));
 
     FlutterError.onError = before;
     for (final w in [...app.open]) {

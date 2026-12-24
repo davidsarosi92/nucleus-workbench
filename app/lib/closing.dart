@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Pages closed, and the app left, without losing work unasked.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'core.dart';
+import 'status_bar.dart';
+import 'model.dart';
+
+/// Changes nothing, as far as its words tell.
+bool onlyReads(String sql) {
+  final s = sql.replaceAll(RegExp(r'--[^\n]*|/\*.*?\*/', dotAll: true), ' ').trimLeft().toLowerCase();
+  if (RegExp(r'^(show|values|table|describe|desc)\b').hasMatch(s)) return true;
+  return RegExp(r'^(select|with|explain|analyze query|\()').hasMatch(s) &&
+      !RegExp(r'\b(insert|update|delete|merge|into)\b').hasMatch(s);
+}
+
+enum _Way { commit, leave }
+
+/// What closing [w] would lose, and the ways to go on; null: nothing.
+({String text, bool commit, String leave})? _atStake(Workspace w) {
+  final open = w.txn == 'open';
+  if (open && w.running) {
+    return (
+      text: 'A statement is running in an open transaction. Closed now, the transaction’s changes are lost.',
+      commit: false,
+      leave: 'Stop and roll back',
+    );
+  }
+  if (open) {
+    return (
+      text: 'Its transaction is open: the changes made in it are lost unless you commit them.',
+      commit: true,
+      leave: 'Roll back',
+    );
+  }
+  final writes = [if (w.running && !w.live) w.statement, ...w.waiting].where((s) => !onlyReads(s));
+  if (writes.isNotEmpty) {
+    final s = writes.first.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return (
+      text: 'This is not over yet:\n\n${s.length > 200 ? '${s.substring(0, 200)}…' : s}',
+      commit: false,
+      leave: 'Stop and close',
+    );
+  }
+  if (w.job case final j? when j.what == 'Exporting') {
+    return (text: 'Its result is still being exported.', commit: false, leave: 'Stop and close');
+  }
+  return null;
+}
+
+Future<void> _over(Workspace w, Duration most) async {
+  final from = DateTime.now();
+  while ((w.running || w.job != null) && DateTime.now().difference(from) < most) {
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+}
+
+Future<T?> _ask<T>(BuildContext context, String title, String text, List<Widget> Function(BuildContext) actions) =>
+    showDialog<T>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: Text(text),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          ...actions(context),
+        ],
+      ),
+    );
+
+/// Closes a page and its session; asks first where something would be
+/// lost. False: it stays.
+Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
+  if (_atStake(w) case final s?) {
+    final way = await _ask<_Way>(
+      context,
+      'Close “${w.title}”?',
+      s.text,
+      (context) => [
+        if (s.commit) ...[
+          TextButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
+          FilledButton(onPressed: () => Navigator.pop(context, _Way.commit), child: const Text('Commit')),
+        ] else
+          FilledButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
+      ],
+    );
+    if (way == null) return false;
+    if (way == _Way.commit && w.txn == 'open') {
+      w.execute('COMMIT');
+      while (w.running) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      if (w.phase != 'done') {
+        app.show(w);
+        if (context.mounted) say(context, 'Not committed: ${w.error?['message'] ?? w.phase}');
+        return false;
+      }
+    } else if (w.running || w.job != null) {
+      // Waited for, so that the log tells how it ended.
+      w.stop();
+      await _over(w, const Duration(seconds: 3));
+    }
+  }
+  app.close(w);
+  return true;
+}
+
+/// Before the app ends: asks page by page where something would be lost,
+/// then stops what runs. False: it stays.
+Future<bool> closeAll(BuildContext context, AppState app) async {
+  if (app.copies.isNotEmpty) {
+    final yes = await _ask<bool>(
+      context,
+      'Quit?',
+      'Tables are still being copied.',
+      (context) => [FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Stop and quit'))],
+    );
+    if (yes != true) return false;
+    for (final j in app.copies) {
+      j.stopping = true;
+      Core.stopJob(j.id);
+    }
+  }
+  for (final w in [...app.open]) {
+    if (_atStake(w) == null) continue;
+    app.show(w);
+    if (!context.mounted || !await closePage(context, app, w)) return false;
+  }
+  final busy = app.open.where((w) => w.running || w.job != null).toList();
+  for (final w in busy) {
+    w.stop();
+  }
+  await Future.wait([for (final w in busy) _over(w, const Duration(milliseconds: 1500))]);
+  return true;
+}

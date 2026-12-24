@@ -15,6 +15,7 @@ import 'main.dart';
 import 'migrate.dart';
 import 'design.dart';
 import 'diagram.dart';
+import 'closing.dart';
 import 'model.dart';
 import 'settings.dart';
 import 'tour.dart';
@@ -45,7 +46,12 @@ class Menus extends StatelessWidget {
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyT),
           ),
-          item('Close this page', () => app.close(w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyW)),
+          item(
+            'Close this page',
+            () => closePage(context, app, w!),
+            on: w != null,
+            keys: _keys(LogicalKeyboardKey.keyW),
+          ),
         ],
         [item('Copy tables to another database…', () => showMigrate(context, app, w!), on: w != null)],
         [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],

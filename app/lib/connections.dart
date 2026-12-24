@@ -15,6 +15,7 @@ import 'marks.dart';
 import 'export.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'sessions.dart';
 import 'settings.dart';
 import 'tour.dart';
 
@@ -131,6 +132,9 @@ class ConnectionsPage extends StatelessWidget {
                   style: TextStyle(color: t.colorScheme.error),
                 ),
               ),
+            if (app.open.isNotEmpty || app.copies.isNotEmpty) head('Live sessions'),
+            for (final j in app.copies) CopyTile(j, key: ObjectKey(j)),
+            for (final w in app.open) SessionTile(app, w, key: ObjectKey(w)),
             if (favourites.isNotEmpty) head('Favourites'),
             for (final c in favourites) _tile(context, c),
             if (others.isNotEmpty) head(favourites.isEmpty ? 'Connections' : 'Others'),

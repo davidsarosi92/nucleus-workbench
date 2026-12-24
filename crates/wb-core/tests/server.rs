@@ -140,6 +140,33 @@ fn certificates_and_branches() {
         assert!(s.run("SELECT 1", &mut Nowhere(0)).expect_err("broken").lost);
     }
 
+    // Left in the middle of a statement: the server does not go on with it.
+    if s.caps().cancel {
+        use wb_core::session::{Conn, Limits, Phase};
+        let t = json!({"driver": "nucleus", "host": "localhost", "port": port, "user": "nucleus", "password": "nucleus"});
+        let (t, d): (Target, _) = (serde_json::from_value(t).unwrap(), dir.clone());
+        let c = Conn::open(
+            Box::new(move || wb_core::connect(&t, &d)),
+            Limits { spill: dir.clone(), memory: 1 << 20 },
+        );
+        let sessions = "SELECT * FROM nc_catalog.sessions";
+        let before = run(&mut s, sessions);
+        let r = c.run("SELECT count(*) FROM generate_series(1, 100000000000)", 0);
+        let from = Instant::now();
+        while r.status().phase != Phase::Waiting || run(&mut s, sessions) == before {
+            assert!(from.elapsed() < Duration::from_secs(10), "it does not run");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        drop(c);
+        assert!(r.status().phase.over(), "nobody waits for it");
+        let from = Instant::now();
+        while run(&mut s, sessions) > before {
+            assert!(from.elapsed() < Duration::from_secs(5), "the server goes on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     // Broken from outside while it waits, TLS or not.
     for more in [shown.clone(), json!({"password": "nucleus"})] {
         let mut s = connect(more).unwrap();

@@ -18,7 +18,8 @@ What it does so far:
 
 - several connections and pages at once, each with a session of its own;
   connections saved, named, favourite (passwords in the system's keychain);
-  a log of what ran;
+  a log of what ran; the live sessions with what each runs, to stop or
+  disconnect; nothing uncommitted is closed unasked;
 - nucleus over TLS, with client certificates; its branches, plans, index
   advice, statement statistics and schema as SQL;
 - other databases through their makers' JDBC drivers (Java 17+), added as

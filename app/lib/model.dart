@@ -149,6 +149,14 @@ class AppState extends ChangeNotifier {
   /// Why nothing can be remembered, if so.
   String? trouble;
 
+  /// Tables being copied between two of the connections.
+  final List<Job> copies = [];
+
+  void copying(Job j, bool on) {
+    on ? copies.add(j) : copies.remove(j);
+    if (!_disposed) notifyListeners();
+  }
+
   /// Newest first: what the store had, then what happened since.
   List<LogEntry> log = [];
   bool _disposed = false;
@@ -427,6 +435,19 @@ class Workspace extends ChangeNotifier {
       job = null;
       if (!_disposed) poll();
     }
+  }
+
+  /// `open` or `failed`: in a transaction of the user's.
+  String? get txn => link?['txn'] as String?;
+
+  /// What runs, or ran last; then those that wait for it.
+  String get statement => _sql;
+  List<String> get waiting => List.unmodifiable(_queue);
+
+  /// Leaves out one of [waiting].
+  void leaveOut(int i) {
+    if (i < _queue.length) _queue = [..._queue]..removeAt(i);
+    poll();
   }
 
   /// By what rules its tables can be designed; null: they cannot be.

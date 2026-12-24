@@ -179,6 +179,11 @@ void main() {
         app.show(first);
         await t.until('the sign of work', () => first.working);
         await shot('working');
+        app.show(null);
+        await t.pump();
+        await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('Webshop')));
+        await t.pump(const Duration(milliseconds: 300));
+        await shot('sessions');
         app.show(page);
         first.stop();
         await t.until('the stop', () => !first.running);

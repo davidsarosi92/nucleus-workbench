@@ -79,7 +79,8 @@ class MigrateFormState extends State<MigrateForm> {
 
   Future<void> start() async {
     var to = target!;
-    final job = _job = Job('Copying');
+    final job = _job = Job('Copying from ${widget.from.title} into ${to.title}');
+    widget.app.copying(job, true);
     _moved = DateTime.now();
     _timer = Timer.periodic(const Duration(milliseconds: 150), (_) => _tick());
     setState(() => _error = null);
@@ -127,6 +128,7 @@ class MigrateFormState extends State<MigrateForm> {
     }
     if (!to.running) to.reconnect();
     _timer?.cancel();
+    widget.app.copying(job, false);
     _job = null;
     if (mounted) setState(() {});
   }

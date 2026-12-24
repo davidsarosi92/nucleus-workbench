@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'closing.dart';
 import 'core.dart';
 import 'model.dart';
 
@@ -169,7 +170,8 @@ class StatusBar extends StatelessWidget {
                           TextButton(onPressed: w.stop, child: const Text('Stop')),
                         // The way out when stopping does not help.
                         if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),
-                        if (stalled) TextButton(onPressed: () => app.close(w), child: const Text('Disconnect')),
+                        if (stalled)
+                          TextButton(onPressed: () => closePage(context, app, w), child: const Text('Disconnect')),
                       ],
                     ),
                   ),

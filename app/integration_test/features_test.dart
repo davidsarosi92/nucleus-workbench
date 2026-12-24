@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/design.dart';
@@ -267,17 +269,21 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(d.statements, isEmpty);
     expect(d.problem, isNotNull);
-    await t.tap(find.text('Refers to'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('customers').last);
-    await t.pumpAndSettle();
+
+    /// Chooses from a menu, once it is there: a slow machine takes its time.
+    Future<void> choose(String field, String item) async {
+      final before = find.text(item).evaluate().length;
+      await t.tap(find.text(field));
+      await t.until('the menu', () => find.text(item).evaluate().length > before);
+      await t.pumpAndSettle();
+      await t.tap(find.text(item).last);
+      await t.pumpAndSettle();
+    }
+
+    await choose('Refers to', 'customers');
     await t.until('the next thing missing', () => d.problem?.contains('needs a column') ?? false);
     await t.pumpAndSettle();
-    await t.tap(find.text('This column'));
-    await t.pumpAndSettle();
-    await t.until('the menu', () => find.text('customer').evaluate().isNotEmpty);
-    await t.tap(find.text('customer').last);
-    await t.pumpAndSettle();
+    await choose('This column', 'customer');
     await t.until('the statement', () => d.statements.length == 1 && d.problem == null);
     expect(d.statements.single, contains('FOREIGN KEY (customer) REFERENCES customers (id)'));
     await t.tap(find.text('Create table'));
@@ -351,5 +357,93 @@ void main() {
     await t.app.load();
     expect(themeMode.value, ThemeMode.light);
     await t.app.setTheme(ThemeMode.system);
+  });
+
+  testWidgets('live sessions, and pages closed without losing work unasked', (t) async {
+    await start(t);
+    final home = t.state<HomeState>(find.byType(Home));
+    final app = t.app;
+    final target = {'driver': 'local', 'path': ':memory:closing'};
+    final w = app.connect('One', target: target);
+    final two = app.connect('Two', target: target);
+    await t.until('both', () => w.linkState == 'ready' && two.linkState == 'ready');
+    app.show(two);
+    await t.run('CREATE TABLE t (id int PRIMARY KEY)');
+
+    // The list: what runs, what waits, and each stopped or left out.
+    w.sql.text =
+        'SELECT count(*) FROM generate_series(1, 100000000000); INSERT INTO t VALUES (1); INSERT INTO t VALUES (2)';
+    w.executeAll();
+    app.show(null);
+    await t.pump();
+    await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('One')));
+    await t.pump();
+    expect(find.textContaining('generate_series'), findsWidgets);
+    expect(find.text('Leave out'), findsNWidgets(2));
+    await t.tap(find.text('Leave out').first);
+    await t.pump();
+    expect(w.waiting, ['INSERT INTO t VALUES (2)']);
+
+    // Writes are to come: asked, and kept when told so.
+    Finder off(String name) => find.descendant(
+      of: find.ancestor(of: find.text(name), matching: find.byType(ListTile)),
+      matching: find.byIcon(Icons.link_off),
+    );
+    await t.tap(off('One'));
+    await t.pumpUntilSettled();
+    expect(find.text('Stop and close'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect(app.open, [w, two]);
+    expect(w.running, isTrue);
+    await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('Stop')));
+    await t.until('its end', () => !w.running);
+    expect(w.phase, 'cancelled');
+    await t.pump();
+    expect(find.text('Nothing is running.'), findsOneWidget);
+
+    // An open transaction: kept, committed.
+    app.show(w);
+    await t.pump();
+    await t.run('BEGIN');
+    await t.run('INSERT INTO t VALUES (10)');
+    var gone = home.leave();
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect(await gone, AppExitResponse.cancel);
+    expect(w.txn, 'open');
+    final closed = closePage(home.context, app, w);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Commit'));
+    await t.until('it is closed', () => !app.open.contains(w));
+    expect(await closed, isTrue);
+    await t.run('SELECT * FROM t');
+    expect((t.workspace.rows, cell(two, 0, 0)), (1, '10'));
+
+    // Rolled back.
+    final three = app.connect('Three', target: target);
+    await t.until('it', () => three.linkState == 'ready');
+    await t.run('BEGIN');
+    await t.run('INSERT INTO t VALUES (11)');
+    gone = home.leave();
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Roll back'));
+    await t.until('it is closed', () => !app.open.contains(three));
+    expect(await gone, AppExitResponse.exit);
+    await t.pump();
+    await t.run('SELECT * FROM t');
+    expect(two.rows, 1);
+
+    // Nothing to lose: closed at once, though it reads.
+    two.execute('SELECT count(*) FROM generate_series(1, 100000000000)');
+    await t.pump();
+    expect(await closePage(home.context, app, two), isTrue);
+    await t.pump();
+    expect(app.open, isEmpty);
+
+    expect(onlyReads('/* a */ -- b\n SELECT 1'), isTrue);
+    expect(onlyReads('WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x'), isFalse);
+    expect(onlyReads('CALL p()'), isFalse);
   });
 }
