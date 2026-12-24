@@ -415,6 +415,16 @@ void main() {
       w.choose(w.results[1].run);
       await t.pump();
       await shot('results');
+      w.sql.text = "SELECT region, sum(total) AS total FROM (VALUES ('Észak', 120), ('Dél', 80), ('Kelet', 95)) AS t(region, total) GROUP BY region ORDER BY region";
+      w.executeAll();
+      await t.until('the first', () => !w.running && w.ended.length == 1);
+      w.pin(w.run!);
+      w.sql.text = w.sql.text.replaceAll('80', '140');
+      w.executeAll();
+      await t.until('the second', () => !w.running && w.ended.length == 2);
+      await t.pump();
+      await shot('beside');
+      w.pin(w.results.first.run);
       t.part.show(1); // set, not tapped: the window may be smaller than the picture
       await t.pump();
       await t.enterText(

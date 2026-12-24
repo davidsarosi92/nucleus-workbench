@@ -10,7 +10,8 @@ The first preview is being made.  In it so far:
   drivers, to PostgreSQL, MySQL, MariaDB, SQL Server and Oracle; saved,
   named, favourite; TLS with client certificates; the live sessions;
 - an editor with completion; what is selected run, or the statement at the
-  cursor, or all, each with a result of its own; SQL files;
+  cursor, or all, each with a result of its own; two results in view, one
+  pinned beside the next; SQL files;
 - queries kept, with parameters asked for in a form, and offered when a
   statement comes back with other values;
 - results of any size under a memory budget; sorting; export as CSV, Excel,

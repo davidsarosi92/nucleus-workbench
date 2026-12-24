@@ -23,6 +23,7 @@ import 'migrate.dart';
 import 'model.dart';
 import 'plan.dart';
 import 'queries.dart';
+import 'results.dart';
 import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
@@ -466,6 +467,12 @@ class _ResultButtons extends StatelessWidget {
           ],
         ),
         button('Export…', 'Choose how and where', () => showExport(context, app, w)),
+        IconButton(
+          tooltip: w.pinned.contains(w.run) ? 'Unpin: the next run replaces it' : 'Pin: keep it beside the next result',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(w.pinned.contains(w.run) ? Icons.push_pin : Icons.push_pin_outlined, size: 15),
+          onPressed: on ? () => w.pin(w.run!) : null,
+        ),
         const SizedBox(width: 4),
       ],
     );
@@ -597,11 +604,10 @@ class WorkspaceViewState extends State<WorkspaceView> {
     show(2);
   }
 
-  Future<void> _open(int row, int column) async {
-    final run = w.run;
-    if (run == null) return;
+  Future<void> _open(int run, int row, int column) async {
     final value = Core.value(run, row, column);
-    final head = '${w.columns[column].name} · ${w.columns[column].type}';
+    final of = w.columnsOf(run)[column];
+    final head = '${of.name} · ${of.type}';
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -686,54 +692,16 @@ class WorkspaceViewState extends State<WorkspaceView> {
     builder: (_, _) => LogPanel(widget.app, touch: touch, onUse: (sql) => _use(sql, touch)),
   );
 
-  /// The statements run together, to choose whose result is shown.
-  Widget _result(bool touch) {
-    if (w.results.length < 2) return _one(touch);
-    String name(String sql) {
-      final s = sql.replaceFirst(RegExp(r'^(\s|--[^\n]*\n)+'), '').replaceAll(RegExp(r'\s+'), ' ');
-      return s.length > 32 ? '${s.substring(0, 31).trimRight()}…' : s;
-    }
+  Widget _result(bool touch) => ResultsView(w, touch: touch, one: (run) => _one(run, touch));
 
-    return Column(
-      children: [
-        SizedBox(
-          height: touch ? 48 : 34,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            children: [
-              for (final (i, r) in w.results.indexed)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Center(
-                    child: ChoiceChip(
-                      showCheckmark: false,
-                      labelStyle: const TextStyle(fontSize: 12),
-                      avatar: switch (w.ended[r.run]?.phase) {
-                        'done' => const Icon(Icons.check, size: 14, color: Color(0xFF2DA44E)),
-                        null => const Icon(Icons.hourglass_empty, size: 14),
-                        _ => Icon(Icons.error_outline, size: 14, color: Theme.of(context).colorScheme.error),
-                      },
-                      label: Text(
-                        '${i + 1} · ${name(r.sql)}'
-                        '${w.ended[r.run]?.phase == 'done' ? ' · ${count(w.ended[r.run]!.rows)}' : ''}',
-                      ),
-                      selected: r.run == w.run,
-                      onSelected: (_) => w.choose(r.run),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(child: _one(touch)),
-      ],
-    );
-  }
-
-  Widget _one(bool touch) {
+  Widget _one(int? run, bool touch) {
     final c = Theme.of(context).colorScheme;
-    final failure = w.error ?? (w.linkState == 'lost' && !w.running ? w.link!['error'] as Map<String, dynamic>? : null);
+    final active = run == w.run;
+    final columns = w.columnsOf(run);
+    final running = active && w.running;
+    final failure =
+        w.statusOf(run)?['error'] as Map<String, dynamic>? ??
+        (active && w.linkState == 'lost' && !w.running ? w.link!['error'] as Map<String, dynamic>? : null);
     if (failure case final e?) {
       return ListView(
         padding: const EdgeInsets.all(16),
@@ -749,9 +717,8 @@ class WorkspaceViewState extends State<WorkspaceView> {
         ],
       );
     }
-    final run = w.run;
-    if (run == null || w.columns.isEmpty) {
-      final text = w.running
+    if (run == null || columns.isEmpty) {
+      final text = running
           ? 'Waiting for rows'
           : run == null
           ? 'Results appear here'
@@ -760,21 +727,24 @@ class WorkspaceViewState extends State<WorkspaceView> {
         child: Text(text, style: TextStyle(color: c.outline)),
       );
     }
-    if (w.columns.length == 1 && w.columns[0].name.toUpperCase() == 'QUERY PLAN') return _plan(run);
-    if (w.columns.map((c) => c.name).join(' ') == 'rule place finding fix' && !w.running) {
-      final all = Core.window(run, 0, w.rows.clamp(0, 500), const [0, 1, 2, 3]);
+    if (columns.length == 1 && columns[0].name.toUpperCase() == 'QUERY PLAN') return _plan(run);
+    if (columns.map((c) => c.name).join(' ') == 'rule place finding fix' && !running) {
+      final all = Core.window(run, 0, w.rowsOf(run).clamp(0, 500), const [0, 1, 2, 3]);
       return FindingsView([
         if (all != null)
           for (var r = 0; r < all.rows; r++) [for (var c = 0; c < 4; c++) all.text(r, c)],
       ], onUse: (sql) => _use(sql, touch));
     }
-    final all = [for (var i = 0; i < w.columns.length; i++) i];
+    final all = [for (var i = 0; i < columns.length; i++) i];
     return DataGrid(
-      columns: w.columns,
-      rows: w.rows,
-      order: w.order,
-      revision: w.revision,
+      key: ValueKey(run),
+      columns: columns,
+      rows: w.rowsOf(run),
+      order: w.orderOf(run),
+      revision: w.revisionOf(run),
       onSort: (c) async {
+        w.focus(run);
+        if (w.run != run) return say(context, 'The other result is still at work.');
         final why = await w.sort(c);
         if (why != null && mounted) {
           say(context, why);
@@ -782,13 +752,13 @@ class WorkspaceViewState extends State<WorkspaceView> {
       },
       touch: touch,
       read: (first, n) => Core.window(run, first, n, all),
-      onOpen: _open,
+      onOpen: (row, column) => _open(run, row, column),
     );
   }
 
   /// A plan is a text to be read whole, not a column of cells.
   Widget _plan(int run) {
-    final rows = Core.window(run, 0, w.rows.clamp(0, 2000), const [0]);
+    final rows = Core.window(run, 0, w.rowsOf(run).clamp(0, 2000), const [0]);
     return PlanView([
       if (rows != null)
         for (var r = 0; r < rows.rows; r++) rows.text(r, 0),

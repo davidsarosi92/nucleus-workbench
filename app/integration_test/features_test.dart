@@ -15,12 +15,14 @@ import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/plan.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/results.dart';
 
 import 'support.dart';
 
@@ -598,9 +600,9 @@ void main() {
     expect(find.text('Run selected'), findsOneWidget);
     await go(2);
     expect([for (final r in w.results) w.ended[r.run]!.rows], [1, 5]);
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.byType(ResultTab), findsNWidgets(2));
     expect(w.columns.single.name, 'c');
-    await t.tap(find.byType(ChoiceChip).first);
+    await t.tap(find.byType(ResultTab).first);
     await t.pump();
     expect((w.columns.single.name, cell(w, 0, 0)), ('b', '2'));
     // As the settings say: all.
@@ -613,6 +615,73 @@ void main() {
     w.executeAll();
     await t.until('the failure', () => !w.running && w.ended.length == 2);
     expect((w.results.length, w.phase), (2, 'failed'));
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('two results in view, one pinned beside the next', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('One');
+    await t.until('it', () => w.linkState == 'ready');
+    w.sql.text = 'SELECT i AS a FROM generate_series(1, 50) AS g(i); SELECT i AS b FROM generate_series(1, 9) AS g(i); SELECT 3 AS c';
+    w.executeAll();
+    await t.until('all', () => !w.running && w.ended.length == 3);
+    await t.pump();
+    final [a, b, c] = [for (final r in w.results) r.run];
+    expect(find.text('Result (2)'), findsOneWidget);
+    expect(w.panes, [c]);
+
+    // The second's tab dragged onto the left half.
+    final from = t.getCenter(find.text('Result (2)'));
+    final area = t.getRect(find.byType(DataGrid));
+    final drag = await t.startGesture(from);
+    await drag.moveBy(const Offset(0, 30));
+    await t.pump();
+    await drag.moveTo(area.centerLeft + const Offset(60, 20));
+    await t.pump();
+    await drag.up();
+    await t.pump();
+    expect(w.panes, [b, c]);
+    expect(find.byType(DataGrid), findsNWidgets(2));
+    // The one clicked is worked with; both stay where they are.
+    await t.tapAt(t.getCenter(find.byType(DataGrid).first));
+    await t.pump();
+    expect((w.run, w.columns.single.name, w.rows), (b, 'b', 9));
+    expect(w.panes, [b, c]);
+    expect(await w.sort(0), isNull);
+    expect(await w.sort(0), isNull);
+    await t.pump();
+    expect((cell(w, 0, 0), w.orderOf(b), w.orderOf(c)), ('9', (0, true), null));
+    // A third in place of the one worked with; then alone.
+    w.choose(a);
+    await t.pump();
+    expect(w.columns.single.name, 'a');
+    expect(w.panes, [a, c]);
+    await t.tap(find.byTooltip('Show only the other').last);
+    await t.pump();
+    expect(w.panes, [a]);
+
+    // Kept when the next runs, and beside it.
+    await t.tap(find.byIcon(Icons.push_pin_outlined));
+    await t.run('SELECT i AS a FROM generate_series(1, 60) AS g(i)');
+    expect(w.results.length, 2);
+    expect(w.panes, [a, w.run]);
+    expect((w.rowsOf(a), w.rows), (50, 60));
+    expect(Core.window(a, 0, 1, const [0])!.text(0, 0), '1');
+    final second = w.run;
+    await t.run('SELECT nothing', phase: 'failed');
+    expect(w.panes, [a, w.run]);
+    expect((w.results.length, w.run == second), (2, false));
+    expect(find.byType(DataGrid), findsOneWidget); // beside the error
+    // Closed: what is left has all the room.
+    w.discard(w.run!);
+    await t.pump();
+    expect(w.panes, [a]);
+    expect(w.results.single.run, a);
+    w.pin(a);
+    await t.run('SELECT 1');
+    expect((w.results.length, w.pinned.length, w.beside), (1, 0, null));
     app.close(w);
     await t.pump();
   });

@@ -698,7 +698,99 @@ class Workspace extends ChangeNotifier {
   (int, bool)? get order => _orders[run];
 
   /// Changes when the rows shown do.
-  int revision = 0;
+  int get revision => revisionOf(run);
+  int revisionOf(int? r) => _revisions[r] ?? 0;
+  final _revisions = <int?, int>{};
+  void _changedRows(int? r) => _revisions[r] = revisionOf(r) + 1;
+
+  /// Those kept when others are run.
+  final pinned = <int>{};
+
+  /// The other of two results in view; [run] is the one that is worked with.
+  int? beside;
+  bool _besideFirst = false;
+
+  /// The runs in view, in their order.
+  List<int> get panes => [if (_besideFirst) ?beside, ?run, if (!_besideFirst) ?beside];
+
+  /// What is known of those that are over.
+  final _over = <int, Map<String, dynamic>>{};
+  final _columns = <int, List<ResultColumn>>{};
+  Map<String, dynamic>? statusOf(int? r) => r == run ? status : _over[r];
+  int rowsOf(int? r) => ((statusOf(r)?['usage'] as Map?)?['rows'] as int?) ?? 0;
+  List<ResultColumn> columnsOf(int? r) => r == run ? columns : _columns[r] ?? const [];
+  (int, bool)? orderOf(int? r) => _orders[r];
+  bool get _free => !running && job == null;
+
+  /// Works with the other of the two in view: each stays where it is.
+  void focus(int r) {
+    if (r != beside || !_free) return;
+    beside = run;
+    _besideFirst = !_besideFirst;
+    _turnTo(r);
+  }
+
+  void _turnTo(int r) {
+    run = r;
+    columns = _columns[r] ?? [];
+    poll();
+  }
+
+  /// Shows [r] beside another: before it, or after.
+  void place(int r, {required bool first}) {
+    if (!_free || results.length < 2) return;
+    if (r == beside) {
+      _besideFirst = first;
+      return notifyListeners();
+    }
+    if (r == run) {
+      if (beside == null) {
+        final at = results.indexWhere((x) => x.run == r);
+        beside = results[at == 0 ? 1 : at - 1].run;
+      }
+      _besideFirst = !first;
+      return notifyListeners();
+    }
+    beside = r;
+    _besideFirst = first;
+    notifyListeners();
+  }
+
+  /// Leaves the one beside [r] alone in view.
+  void leave(int r) {
+    if (!_free || beside == null) return;
+    final stays = r == run ? beside! : run!;
+    beside = null;
+    stays == run ? notifyListeners() : _turnTo(stays);
+  }
+
+  void pin(int r) {
+    if (!pinned.remove(r)) pinned.add(r);
+    notifyListeners();
+  }
+
+  /// Closes one of [results].
+  void discard(int r) {
+    if (!_free || results.length < 2) return;
+    final at = results.indexWhere((x) => x.run == r);
+    if (at < 0) return;
+    if (r == run || r == beside) leave(r);
+    if (r == run) _turnTo(results[at == 0 ? 1 : at - 1].run);
+    results = [...results]..removeAt(at);
+    _forget(r);
+    notifyListeners();
+  }
+
+  void _forget(int r) {
+    Core.forget(r);
+    pinned.remove(r);
+    ended.remove(r);
+    _orders.remove(r);
+    _revisions.remove(r);
+    _over.remove(r);
+    _columns.remove(r);
+  }
+
   Job? job;
   Map<String, dynamic>? status;
   List<ResultColumn> columns = [];
@@ -739,7 +831,7 @@ class Workspace extends ChangeNotifier {
       });
       if (run != of) return;
       next == null ? _orders.remove(of) : _orders[of!] = next;
-      revision++;
+      _changedRows(of);
     });
   }
 
@@ -830,16 +922,22 @@ class Workspace extends ChangeNotifier {
 
   void _clear() {
     if (job case final j?) Core.stopJob(j.id);
-    for (final r in results) {
-      Core.forget(r.run);
+    // One kept that was in view stays so, beside what comes.
+    if (beside case final b? when !pinned.contains(b)) beside = null;
+    if (beside == null && pinned.contains(run)) {
+      beside = run;
+      _besideFirst = true;
     }
-    results = [];
-    ended.clear();
-    _orders.clear();
+    for (final r in results) {
+      if (!pinned.contains(r.run)) _forget(r.run);
+    }
+    results = [
+      for (final r in results)
+        if (pinned.contains(r.run)) r,
+    ];
   }
 
   void _start(String sql, {bool live = false}) {
-    revision++;
     offer = null;
     _change = 0;
     columns = [];
@@ -867,11 +965,8 @@ class Workspace extends ChangeNotifier {
 
   /// Shows one of [results].
   void choose(int r) {
-    if (running || job != null || r == run) return;
-    run = r;
-    revision++;
-    columns = [];
-    poll();
+    if (!_free || r == run) return;
+    r == beside ? focus(r) : _turnTo(r);
   }
 
   /// Runs a query and keeps its result up to date; why not, if so.
@@ -965,12 +1060,12 @@ class Workspace extends ChangeNotifier {
     if (run case final r?) {
       status = Core.status(r);
       if (columns.isEmpty && status!['columns'] is List) {
-        columns = [for (final j in status!['columns'] as List) ResultColumn(j as Map<String, dynamic>)];
+        columns = _columns[r] = [for (final j in status!['columns'] as List) ResultColumn(j as Map<String, dynamic>)];
       }
       final change = (status!['changes'] as List)[0] as int;
       if (change != _change) {
         _change = change;
-        revision++;
+        _changedRows(r);
       }
     }
     final version = link!['catalog_version'] as int;
@@ -1020,6 +1115,7 @@ class Workspace extends ChangeNotifier {
     }
     if (!_logged && !running) {
       _logged = true;
+      _over[run!] = status!;
       ended[run!] = (phase: phase, rows: status!['count'] as int);
       _app.record(
         LogEntry(
@@ -1032,7 +1128,7 @@ class Workspace extends ChangeNotifier {
           ms: status!['elapsed_ms'] as int,
         ),
       );
-      if (phase == 'done' && !_asked && _app.offers && results.length == 1 && _sql.length < 20000) {
+      if (phase == 'done' && !_asked && _app.offers && results.length == pinned.length + 1 && _sql.length < 20000) {
         unawaited(_look(_sql));
       }
     }

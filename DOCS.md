@@ -83,7 +83,8 @@ back as an error, not as the app's end.
 
 `model.dart` holds the state: `AppState` (connections, pages, queries,
 settings) and `Workspace` (one page: its session, text, results).
-`main.dart` lays it out, wide or as a phone's parts; the other files are a
+A page works with one result (`run`) and may show another (`beside`); those
+`pinned` outlive the next run.  `main.dart` lays it out, wide or as a phone's parts; the other files are a
 panel or a dialog each.  `core.dart` is the only one that talks to the core.
 
 ## 6. Building and testing

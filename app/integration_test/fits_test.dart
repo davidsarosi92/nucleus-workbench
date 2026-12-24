@@ -204,6 +204,15 @@ void main() {
       await look('an offer');
       await dialog('an offer taken', (c) => showQueryForm(c, app, w, offer: w.offer));
       await t.run('SELECT * FROM ${table.sql}');
+      w.sql.text = 'SELECT * FROM ${table.sql}; SELECT 1; SELECT c, count(*) FROM ${table.sql} GROUP BY c';
+      w.executeAll();
+      await t.until('the three', () => !w.running && w.results.length == 3 && w.ended.length == 3);
+      w.pin(w.results.first.run);
+      w.place(w.results.first.run, first: true);
+      t.part.show(2);
+      await look('two results');
+      w.pin(w.results.first.run);
+      await t.run('SELECT * FROM ${table.sql}');
       await dialog('as it was', (c) => showPast(c, w, table));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
       await dialog(

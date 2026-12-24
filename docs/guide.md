@@ -32,8 +32,18 @@ Stop beside each.
 | Examine | what makes it slow and how to mend it (nucleus) |
 | Live | a result that keeps itself up to date (nucleus) |
 
-Several statements give a chip each above the grid, with how it ended and
-its number of rows; a click shows its result.
+Several statements give a tab each above the grid — **Result (1)**,
+**Result (2)** … — with how it ended and its number of rows; a click shows
+it.
+
+**Two at once:** drag a tab onto the left or right half of the grid, or
+choose **Show beside** in its menu.  The one clicked last, with the coloured
+line, is the one that is sorted, copied and exported.  On a phone they are
+one above the other.
+
+**Before and after:** pin a result (the pin beside **Export…**) and run
+again: the pinned one stays, and the new one comes beside it.  Unpinned, it
+goes with the next run.
 
 **Stop** ends a statement on the server and keeps the session.  In a
 transaction a `ROLLBACK` is needed after it, as after any error.  When a

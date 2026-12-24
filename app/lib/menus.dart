@@ -142,6 +142,18 @@ class Menus extends StatelessWidget {
           item('Copy all with header', () => copyResult(context, w!, header: true), on: result),
           item('Copy all without header', () => copyResult(context, w!, header: false), on: result),
         ],
+        [
+          item(
+            w != null && w.pinned.contains(w.run) ? 'Unpin' : 'Pin: keep it beside the next',
+            () => w!.pin(w.run!),
+            on: result,
+          ),
+          item(
+            w?.beside == null ? 'Show two side by side' : 'Show only one',
+            () => w!.beside == null ? w.place(w.run!, first: false) : w.leave(w.beside!),
+            on: result && w.results.length > 1,
+          ),
+        ],
       ],
     };
   }

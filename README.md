@@ -25,7 +25,8 @@ through their makers' drivers.
   scroll, sort and export.
 - **An editor that knows the schema**: names and whole `JOIN … ON`
   conditions from the foreign keys.  What is selected runs, or the
-  statement at the cursor, or all — each with a result of its own.
+  statement at the cursor, or all — each with a result of its own, two of
+  them side by side, one pinned to compare the next with.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
   by the column's type.  A statement that comes back with other values is
   offered to be kept.  They are shared as plain `.sql` files.
