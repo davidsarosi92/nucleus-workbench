@@ -1490,6 +1490,53 @@ void main() {
     await t.pumpUntilSettled();
   });
 
+  testWidgets('a script in colours that tell what is what', (t) async {
+    await start(t);
+    await t.until('what is saved', () => t.app.trouble == null);
+    final w = t.app.scratch('C');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.pump();
+    TextStyle? of(String word, {bool last = false}) {
+      TextStyle? found;
+      w.sql.buildTextSpan(context: t.element(find.byType(WorkspaceView)), withComposing: false).visitChildren((s) {
+        if ((s as TextSpan).text == word && (last || found == null)) found = s.style;
+        return true;
+      });
+      return found;
+    }
+
+    const q = "SELECT count(*), name FROM goods WHERE (price > 1 AND name <> 'x')";
+    w.sql.value = const TextEditingValue(
+      text: q,
+      selection: TextSelection.collapsed(offset: q.length),
+    );
+    expect(of('goods')?.color, isNull, reason: 'there is none yet');
+    // The caret is after the last bracket: it and its other are marked.
+    expect(of(')', last: true)?.backgroundColor, isNotNull);
+    expect(of('(', last: true)?.backgroundColor, isNotNull);
+    expect(of('(')?.backgroundColor, isNull);
+    w.execute('CREATE TABLE goods (id int PRIMARY KEY, name text, price int)');
+    await t.until('the table', () => w.tables.isNotEmpty);
+    await t.pump();
+    final all = [of('SELECT'), of('count'), of('name'), of('goods'), of("'x'"), of('1')];
+    expect({for (final s in all) s?.color}, hasLength(all.length));
+    expect(all.every((s) => s?.color != null), isTrue);
+    expect(of('price')?.color, of('name')?.color);
+    // What changes something is not as what asks.
+    w.sql.text = 'SELECT 1); DELETE FROM goods';
+    expect(of('DELETE')?.color, isNot(of('SELECT')?.color));
+    expect(of(')')?.decoration, TextDecoration.underline);
+    // On every key, and a long script is as long as one is coloured.
+    w.sql.text = '$q;\n' * 800;
+    final watch = Stopwatch()..start();
+    of('SELECT');
+    debugPrint('coloured in ${watch.elapsedMilliseconds} ms');
+    expect(watch.elapsedMilliseconds, lessThan(400));
+    w.sql.text = '';
+    t.app.close(w);
+    await t.pumpUntilSettled();
+  });
+
   testWidgets('a file of rows into a new table, and into one that is there', (t) async {
     t.testTextInput.register();
     await t.pumpWidget(const WorkbenchApp());
@@ -1696,6 +1743,8 @@ void main() {
     // Drawn from the key to the field with the mouse: it is known which
     // refers to which, and of what type it has to be.
     Future<void> whole() async {
+      // What was said last may lie over the drawing's end.
+      ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
       await t.tapAt(t.getCenter(find.byType(DesignerPage)) + const Offset(0, 200));
       await t.tap(find.byTooltip('All of it'));
       await t.pumpUntilSettled();

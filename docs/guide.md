@@ -85,6 +85,13 @@ SQL** (⇧⌘L) gives each clause its line and keywords their capitals, for what
 is selected or for all.  It changes nothing else: a statement it cannot be
 sure of, and the body of a procedure, stays as it is.
 
+**The colours** tell what is what: keywords, what changes or removes
+something (red), functions, types, texts, numbers, parameters, comments.
+Tables and columns have theirs only when they are there, so a name left
+black is one to look at twice: mistyped, or of another schema.  The bracket
+at the caret is shown with its other one, and one without another is
+underlined.  Very long scripts, over 60 000 letters, are shown plain.
+
 ## Queries kept
 
 Write `:name` where a value is to be asked for:

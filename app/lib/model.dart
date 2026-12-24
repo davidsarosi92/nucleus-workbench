@@ -1572,6 +1572,7 @@ class Workspace extends ChangeNotifier {
       schema = c['schema'] as String;
       branches = (c['branches'] as List).cast<String>();
       branch = c['branch'] as String;
+      sql.learned();
     }
     _record();
     if (_queue.isNotEmpty && !running) {

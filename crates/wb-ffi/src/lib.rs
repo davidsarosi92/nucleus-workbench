@@ -23,8 +23,8 @@ use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
 use wb_core::{
-    admin, compare, complete, design, diagram, edit, filter, guard, import, objects, params, pretty, script,
-    sql, tunnel,
+    admin, colour, compare, complete, design, diagram, edit, filter, guard, import, objects, params, pretty,
+    script, sql, tunnel,
 };
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
@@ -841,7 +841,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             json!(sql::statements_in(s, &syntax()?).into_iter().map(|r| &s[r]).collect::<Vec<_>>())
         }
         "tokens" => {
-            // Kind, start and end of each, in one pass over the text.
+            // What it is, start and end of each, in one pass over the text.
             let s = text("sql")?;
             let (mut byte, mut unit) = (0, 0);
             let mut at = |b: usize| {
@@ -850,8 +850,8 @@ fn answer(q: &Value) -> Result<Value, String> {
                 unit
             };
             let mut out = Vec::new();
-            for t in sql::tokens_in(s, &syntax()?) {
-                out.extend([t.kind as usize, at(t.span.start), at(t.span.end)]);
+            for (class, span) in colour::classes(s, &conn()?.catalog(), &syntax()?) {
+                out.extend([class as usize, at(span.start), at(span.end)]);
             }
             json!(out)
         }
@@ -954,7 +954,7 @@ mod tests {
         let s = call(json!({"op": "statement", "conn": c, "sql": "SELECT '𝄞'; é x", "caret": 13}));
         assert_eq!(s, json!({"start": 13, "end": 16}));
         let t = call(json!({"op": "tokens", "conn": c, "sql": "'𝄞' é"}));
-        assert_eq!(t, json!([2, 0, 4, 0, 5, 6]));
+        assert_eq!(t, json!([9, 0, 4, 0, 5, 6]));
     }
 
     #[test]

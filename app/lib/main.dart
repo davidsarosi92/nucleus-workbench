@@ -123,7 +123,10 @@ class HomeState extends State<Home> {
       'password': rest.join(':'),
       'database': url.pathSegments.firstOrNull ?? 'nucleus',
     };
-    app.connect(app.nameOf(target), target: target);
+    final w = app.connect(app.nameOf(target), target: target);
+    // And WORKBENCH_SQL=/a/file.sql, open on its page.
+    final file = Platform.environment['WORKBENCH_SQL'] ?? '';
+    if (file.isNotEmpty) await openSqlAt(context, app, w, file);
   }
 
   @override

@@ -9,13 +9,50 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'words.dart';
 
-const _keywords = {
-  'select', 'from', 'where', 'group', 'by', 'order', 'having', 'limit', 'offset', 'join', 'left', //
-  'right', 'inner', 'full', 'cross', 'on', 'and', 'or', 'not', 'in', 'exists', 'between', 'like', 'ilike',
-  'is', 'null', 'as', 'distinct', 'union', 'all', 'case', 'when', 'then', 'else', 'end', 'asc', 'desc',
-  'insert', 'into', 'values', 'update', 'set', 'delete', 'returning', 'create', 'table', 'alter', 'drop',
-  'with', 'explain', 'begin', 'commit', 'rollback', 'primary', 'key', 'references', 'index', 'true', 'false',
-};
+/// What a script's words are, as the core numbers them.
+enum _Class {
+  plain,
+  keyword,
+  change,
+  logic,
+  constant,
+  type,
+  function,
+  table,
+  column,
+  text,
+  number,
+  comment,
+  parameter,
+  symbol,
+  unpaired;
+
+  /// By day and by night; each is read well on its ground.
+  TextStyle? style(bool dark) {
+    TextStyle of(int light, int night, {FontWeight? weight, FontStyle? slant}) =>
+        TextStyle(color: Color(dark ? night : light), fontWeight: weight, fontStyle: slant);
+    return switch (this) {
+      plain => null,
+      keyword => of(0xFF0550AE, 0xFF79C0FF, weight: FontWeight.w600),
+      change => of(0xFFCF222E, 0xFFFF7B72, weight: FontWeight.w600),
+      logic => of(0xFF0550AE, 0xFF79C0FF),
+      constant || number => of(0xFFB23C00, 0xFFFFA657),
+      type => of(0xFF5A6B00, 0xFFC3D36B),
+      function => of(0xFF7A3FD1, 0xFFD2A8FF),
+      table => of(0xFF00716A, 0xFF4FD6C4, weight: FontWeight.w600),
+      column => of(0xFF7A5200, 0xFFE6C88C),
+      text => of(0xFF0A6E31, 0xFF7EE787),
+      comment => of(0xFF626C76, 0xFF8B949E, slant: FontStyle.italic),
+      parameter => of(0xFFBF3989, 0xFFFF9BCE, weight: FontWeight.w600),
+      symbol => of(0xFF57606A, 0xFFA9B4C0),
+      unpaired => of(
+        0xFFCF222E,
+        0xFFFF7B72,
+        weight: FontWeight.w600,
+      ).copyWith(decoration: TextDecoration.underline, decorationStyle: TextDecorationStyle.wavy),
+    };
+  }
+}
 
 /// Past this a text is shown plain: colouring it on every key would be felt.
 const _colourLimit = 60000;
@@ -29,6 +66,35 @@ class SqlController extends TextEditingController {
   String? _of;
   List<int> _tokens = const [];
 
+  /// The tables are others: what is one is coloured anew.
+  void learned() {
+    _of = null;
+    notifyListeners();
+  }
+
+  /// The bracket at the caret and the one it goes with, by where they are.
+  (int, int)? _pair() {
+    if (!selection.isValid || !selection.isCollapsed) return null;
+    final caret = selection.extentOffset;
+    int? at;
+    // The one before the caret first, as it was typed last.
+    for (var i = 0; i < _tokens.length && _tokens[i + 1] <= caret; i += 3) {
+      if (_tokens[i] != _Class.symbol.index || !'()'.contains(text[_tokens[i + 1]])) continue;
+      if (_tokens[i + 2] == caret || at == null && _tokens[i + 1] == caret) at = i;
+    }
+    if (at == null) return null;
+    final step = text[_tokens[at + 1]] == '(' ? 3 : -3;
+    var depth = 0;
+    for (var i = at; i >= 0 && i < _tokens.length; i += step) {
+      if (_tokens[i] != _Class.symbol.index) continue;
+      final c = text[_tokens[i + 1]];
+      if (c == '(') depth++;
+      if (c == ')') depth--;
+      if (depth == 0) return (_tokens[at + 1], _tokens[i + 1]);
+    }
+    return null;
+  }
+
   @override
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
     if (text.length > _colourLimit) return TextSpan(text: text, style: style);
@@ -38,11 +104,13 @@ class SqlController extends TextEditingController {
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     Color pick(int light, int night) => Color(dark ? night : light);
+    final styles = [for (final c in _Class.values) c.style(dark)];
+    final pair = _pair();
     final spans = <TextSpan>[];
     final marks = found;
     var mark = 0;
     // What is found has a ground of its own, across the colours.
-    void add(int from, int to, Color? color) {
+    void add(int from, int to, TextStyle? style) {
       while (from < to) {
         while (mark < marks.length && marks[mark].end <= from) {
           mark++;
@@ -50,14 +118,8 @@ class SqlController extends TextEditingController {
         final m = mark < marks.length ? marks[mark] : null;
         final inside = m != null && m.start <= from;
         final end = m == null ? to : (inside ? m.end : m.start).clamp(from, to);
-        spans.add(
-          TextSpan(
-            text: text.substring(from, end),
-            style: color == null && !inside
-                ? null
-                : TextStyle(color: color, backgroundColor: inside ? pick(0x66FFD33D, 0x66BB8009) : null),
-          ),
-        );
+        final ground = TextStyle(backgroundColor: pick(0x66FFD33D, 0x66BB8009));
+        spans.add(TextSpan(text: text.substring(from, end), style: inside ? style?.merge(ground) ?? ground : style));
         from = end;
       }
     }
@@ -65,17 +127,17 @@ class SqlController extends TextEditingController {
     var at = 0;
     for (var i = 0; i < _tokens.length; i += 3) {
       final from = _tokens[i + 1], to = _tokens[i + 2];
-      final color = switch (_tokens[i]) {
-        0 when _keywords.contains(text.substring(from, to).toLowerCase()) => pick(0xFF0550AE, 0xFF79C0FF),
-        2 => pick(0xFF0A6E31, 0xFF7EE787),
-        3 => pick(0xFF9A4B00, 0xFFFFA657),
-        4 => pick(0xFF6E7781, 0xFF8B949E),
-        5 => pick(0xFF8250DF, 0xFFD2A8FF),
-        _ => null,
-      };
-      if (color == null) continue;
+      var style = styles[_tokens[i]];
+      if (style == null) continue;
+      if (pair != null && (from == pair.$1 || from == pair.$2)) {
+        style = style.copyWith(
+          color: pick(0xFF0550AE, 0xFFFFFFFF),
+          fontWeight: FontWeight.w700,
+          backgroundColor: pick(0x330969DA, 0x66388BFD),
+        );
+      }
       add(at, from, null);
-      add(from, to, color);
+      add(from, to, style);
       at = to;
     }
     add(at, text.length, null);

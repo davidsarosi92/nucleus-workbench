@@ -5,6 +5,7 @@
 //! and nothing it asks makes it wait.
 
 pub mod admin;
+pub mod colour;
 pub mod compare;
 pub mod complete;
 pub mod design;

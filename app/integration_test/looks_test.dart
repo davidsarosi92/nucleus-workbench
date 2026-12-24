@@ -120,6 +120,18 @@ const company = {
   'payment': 'invoice bank_account',
 };
 
+const _colours = '''
+-- Who spent the most
+WITH big AS (
+  SELECT customer_id, sum(total) AS spent
+  FROM orders WHERE total > 100 AND paid IS NOT NULL
+  GROUP BY customer_id
+)
+SELECT c.name, upper(c.city), b.spent::numeric(10,2)
+FROM customers c JOIN big b ON b.customer_id = c.id
+WHERE c.city IN ('Pécs', 'Győr');
+UPDATE customers SET city = NULL WHERE (id = 42)''';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   useOwnFolder();
@@ -690,6 +702,19 @@ void main() {
         'SELECT c.name, o.total\nFROM customers c\nJOIN ',
       );
       await shot('editor');
+      // Everything the editor tells apart.
+      w.sql.value = const TextEditingValue(
+        text: _colours,
+        selection: TextSelection.collapsed(offset: _colours.length),
+      );
+      await t.pump(const Duration(milliseconds: 300));
+      await shot('colours');
+      themeMode.value = ThemeMode.dark;
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await shot('colours-dark');
+      themeMode.value = ThemeMode.light;
+      await t.pump();
       await t.run('SELECT nme FROM customers', phase: 'failed');
       await shot('error');
       t.part.show(0);

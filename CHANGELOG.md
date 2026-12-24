@@ -13,6 +13,8 @@ The first preview is being made.  In it so far:
   cursor, or all, each with a result of its own; two results in view, one
   pinned beside the next; SQL files;
 - any other database by its JDBC driver alone, in a general way;
+- SQL in colours that tell what is what: the tables and columns that are
+  there, functions, types, and what changes something;
 - find and replace in the editor, and SQL laid out;
 - views, functions, procedures, triggers and what else a database has:
   listed, opened as SQL, made and dropped;
