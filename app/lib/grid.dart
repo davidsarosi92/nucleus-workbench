@@ -5,6 +5,7 @@
 /// result's size.
 library;
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,6 +15,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'cells.dart';
 import 'core.dart';
 import 'edits.dart';
 
@@ -35,6 +37,10 @@ class DataGrid extends StatefulWidget {
     this.onEdit,
     this.onChange,
     this.onDelete,
+    this.onCopy,
+    this.onPaste,
+    this.onDraw,
+    this.onUndo,
   });
 
   final List<ResultColumn> columns;
@@ -62,8 +68,18 @@ class DataGrid extends StatefulWidget {
   final bool Function(int row, int column, {required bool typed})? onEdit;
   final void Function(int row, int column, String? value)? onChange;
 
-  /// The delete key was pressed on a row.
-  final void Function(int row)? onDelete;
+  /// The delete key was pressed on rows.
+  final void Function(CellRange)? onDelete;
+
+  /// Several cells are to be copied; one alone is copied here.
+  final void Function(CellRange)? onCopy;
+
+  /// The clipboard is to be put here; gives where it went.
+  final Future<CellRange?> Function(CellRange)? onPaste;
+
+  /// The first cells are drawn on into the second, by the corner.
+  final Future<CellRange?> Function(CellRange from, CellRange to)? onDraw;
+  final VoidCallback? onUndo;
 
   /// Taller rows, and the first column stays in view.
   final bool touch;
@@ -78,6 +94,18 @@ class _DataGridState extends State<DataGrid> {
   final _focus = FocusNode();
   late List<double> _widths = _initialWidths();
   (int, int)? _selected;
+
+  /// The other corner of what is selected; null: only the one cell is.
+  (int, int)? _corner;
+  CellRange? get _range => _selected == null ? null : CellRange(_selected!, _corner ?? _selected!);
+
+  /// While the mouse draws: where to, or what is selected.
+  bool _drawing = false, _selecting = false;
+  CellRange? _drawn;
+  Offset _mouse = Offset.zero;
+  Timer? _along;
+  bool _atCorner = false;
+
   (int, int)? _tapped;
   Duration _tappedAt = Duration.zero;
 
@@ -148,8 +176,14 @@ class _DataGridState extends State<DataGrid> {
     if (mounted) setState(() {});
   }
 
+  void _pick((int, int)? cell) {
+    _selected = cell;
+    _corner = null;
+  }
+
   void _select(int row, int column) {
     _selected = (row, column);
+    _corner = null;
     _move(0, 0);
   }
 
@@ -171,17 +205,23 @@ class _DataGridState extends State<DataGrid> {
     }
     if (!identical(old.columns, widget.columns)) {
       _widths = _initialWidths();
-      _selected = _editing = null;
-      if (_vertical.hasClients) _vertical.jumpTo(0);
-      if (_horizontal.hasClients) _horizontal.jumpTo(0);
+      _selected = _corner = _editing = null;
+      _toStart(_vertical);
+      _toStart(_horizontal);
     } else if (old.revision != widget.revision) {
-      _selected = _editing = null;
-      if (_vertical.hasClients) _vertical.jumpTo(0);
+      _selected = _corner = _editing = null;
+      _toStart(_vertical);
     }
   }
 
+  /// After the build: whoever hears of it, as a page's bar, may be built anew.
+  void _toStart(ScrollController c) => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && c.hasClients) c.jumpTo(0);
+  });
+
   @override
   void dispose() {
+    _along?.cancel();
     _field.dispose();
     _fieldFocus.dispose();
     _vertical.dispose();
@@ -190,11 +230,13 @@ class _DataGridState extends State<DataGrid> {
     super.dispose();
   }
 
-  void _move(int rows, int columns) {
+  /// [extend]: the first cell stays, and all up to there is selected.
+  void _move(int rows, int columns, {bool extend = false}) {
     if (widget.rows == 0 || widget.columns.isEmpty) return;
-    final (r, c) = _selected ?? (0, 0);
+    final (r, c) = (extend ? _corner : null) ?? _selected ?? (0, 0);
     final row = (r + rows).clamp(0, widget.rows - 1);
-    setState(() => _selected = (row, (c + columns).clamp(0, widget.columns.length - 1)));
+    final to = (row, (c + columns).clamp(0, widget.columns.length - 1));
+    setState(() => extend && _selected != null ? _corner = to : _pick(to));
     final p = _vertical.position;
     final top = row * _rowHeight;
     if (top < p.pixels) {
@@ -202,7 +244,7 @@ class _DataGridState extends State<DataGrid> {
     } else if (top + _rowHeight * 2 > p.pixels + p.viewportDimension) {
       _vertical.jumpTo(math.min(top + _rowHeight * 2 - p.viewportDimension, p.maxScrollExtent));
     }
-    final at = _selected!.$2, h = _horizontal.position;
+    final at = to.$2, h = _horizontal.position;
     final left = _widths.take(at).fold(0.0, (a, b) => a + b);
     if (widget.touch && at == 0) return;
     if (left < h.pixels) {
@@ -217,8 +259,20 @@ class _DataGridState extends State<DataGrid> {
     final page = _vertical.hasClients ? _vertical.position.viewportDimension ~/ _rowHeight - 2 : 20;
     final k = e.logicalKey;
     final keys = HardwareKeyboard.instance;
-    if (k == LogicalKeyboardKey.keyC && (keys.isMetaPressed || keys.isControlPressed)) {
-      if (_selected case (final r, final c)) {
+    final command = keys.isMetaPressed || keys.isControlPressed;
+    if (k == LogicalKeyboardKey.keyV && command && widget.onPaste != null) {
+      if (_range case final at? when e is KeyDownEvent) _take(widget.onPaste!(at));
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyZ && command && !keys.isShiftPressed && widget.edits != null) {
+      widget.onUndo?.call();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyC && command) {
+      final range = _range;
+      if (range != null && !range.single && widget.onCopy != null) {
+        widget.onCopy!(range);
+      } else if (_selected case (final r, final c)) {
         final e = widget.edits;
         if (e != null && (e.isAdded(r) || e.has(r, c))) {
           Clipboard.setData(ClipboardData(text: e.value(r, c) ?? ''));
@@ -245,7 +299,7 @@ class _DataGridState extends State<DataGrid> {
       _ => null,
     };
     if (step != null) {
-      _move(step.$1, step.$2);
+      _move(step.$1, step.$2, extend: keys.isShiftPressed);
       return KeyEventResult.handled;
     }
     final (row, column) = _selected ?? (-1, -1);
@@ -259,7 +313,7 @@ class _DataGridState extends State<DataGrid> {
       return KeyEventResult.handled;
     }
     if (widget.onDelete != null && (k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace)) {
-      widget.onDelete!(row);
+      widget.onDelete!(_range!);
       return KeyEventResult.handled;
     }
     final typed = e.character;
@@ -282,6 +336,10 @@ class _DataGridState extends State<DataGrid> {
     _focus.requestFocus();
     if (grid.headAt(at) case final column?) return widget.onSort?.call(column);
     final cell = grid.cellAt(at);
+    if (cell != null && _selected != null && !widget.touch && HardwareKeyboard.instance.isShiftPressed) {
+      setState(() => _corner = cell);
+      return;
+    }
     final now = Duration(microseconds: DateTime.now().microsecondsSinceEpoch);
     if (cell != null && cell == _tapped && now - _tappedAt < kDoubleTapTimeout) {
       _edit(cell.$1, cell.$2);
@@ -289,7 +347,82 @@ class _DataGridState extends State<DataGrid> {
     }
     _tapped = cell;
     _tappedAt = now;
-    setState(() => _selected = cell);
+    setState(() => _pick(cell));
+  }
+
+  /// Selects what was filled, when it is known.
+  Future<void> _take(Future<CellRange?> filled) async {
+    final at = await filled;
+    if (!mounted || at == null) return;
+    // Rows added are there after the next build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || at.bottom >= widget.rows) return;
+      setState(() {
+        _selected = (at.top, at.left);
+        _corner = at.single ? null : (at.bottom, at.right);
+      });
+    });
+  }
+
+  bool get _drawable => widget.onDraw != null && !widget.touch && _editing == null;
+
+  void _dragFrom(DragStartDetails d) {
+    final grid = _grid!;
+    _mouse = d.localPosition;
+    _focus.requestFocus();
+    if (_drawable && grid.onCorner(_mouse)) {
+      _drawing = true;
+    } else if (grid.cellAt(_mouse) case final cell?) {
+      _finish();
+      _selecting = true;
+      setState(() => _pick(cell));
+    }
+  }
+
+  void _dragTo(DragUpdateDetails d) {
+    if (!_drawing && !_selecting) return;
+    _mouse = d.localPosition;
+    _reach();
+    // Past the edge it goes on by itself.
+    _along ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
+      final grid = _grid;
+      if (grid == null) return;
+      final (x, y) = grid.beyond(_mouse);
+      if (x == 0 && y == 0) return;
+      final (h, v) = (_horizontal.position, _vertical.position);
+      if (y != 0) _vertical.jumpTo((v.pixels + y).clamp(0, v.maxScrollExtent));
+      if (x != 0) _horizontal.jumpTo((h.pixels + x).clamp(0, h.maxScrollExtent));
+      _reach();
+    });
+  }
+
+  void _reach() {
+    final cell = _grid?.nearest(_mouse);
+    if (cell == null) return;
+    if (_selecting) {
+      if (cell != (_corner ?? _selected)) setState(() => _corner = cell);
+      return;
+    }
+    // In one direction: the one it was drawn further in.
+    final r = _range!;
+    final down = cell.$1 > r.bottom ? cell.$1 - r.bottom : math.min(0, cell.$1 - r.top);
+    final right = cell.$2 > r.right ? cell.$2 - r.right : math.min(0, cell.$2 - r.left);
+    final to = down.abs() >= right.abs()
+        ? CellRange((math.min(r.top, cell.$1), r.left), (math.max(r.bottom, cell.$1), r.right))
+        : CellRange((r.top, math.min(r.left, cell.$2)), (r.bottom, math.max(r.right, cell.$2)));
+    if (to != _drawn) setState(() => _drawn = to);
+  }
+
+  void _dragEnd({bool keep = true}) {
+    _along?.cancel();
+    _along = null;
+    final (from, to) = (_range, _drawn);
+    final drew = _drawing;
+    setState(() {
+      _drawing = _selecting = false;
+      _drawn = null;
+    });
+    if (keep && drew && from != null && to != null && to != from) _take(widget.onDraw!(from, to));
   }
 
   @override
@@ -317,32 +450,50 @@ class _DataGridState extends State<DataGrid> {
                 onSecondaryTapUp: (d) {
                   final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
                   if (cell == null) return;
-                  setState(() => _selected = cell);
+                  setState(() => _pick(cell));
                   widget.onOpen(cell.$1, cell.$2);
                 },
                 onLongPressStart: (d) {
                   final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
                   if (cell != null) widget.onOpen(cell.$1, cell.$2);
                 },
-                child: _GridBody(
-                  key: key,
-                  vertical: vertical,
-                  horizontal: horizontal,
-                  columns: widget.columns,
-                  widths: _widths,
-                  rows: widget.rows,
-                  rowHeight: _rowHeight,
-                  frozen: widget.touch ? 1 : 0,
-                  read: widget.read,
-                  selected: _selected,
-                  order: widget.order,
-                  revision: widget.revision,
-                  edits: widget.edits,
-                  editRevision: widget.editRevision,
-                  colors: theme.colorScheme,
-                  onWiden: (w) {
-                    if (mounted) setState(() => _widths = w);
+                child: MouseRegion(
+                  cursor: _atCorner || _drawing ? SystemMouseCursors.precise : MouseCursor.defer,
+                  onHover: (e) {
+                    final now = _drawable && (_grid?.onCorner(e.localPosition) ?? false);
+                    if (now != _atCorner) setState(() => _atCorner = now);
                   },
+                  child: GestureDetector(
+                    supportedDevices: const {PointerDeviceKind.mouse},
+                    dragStartBehavior: DragStartBehavior.down,
+                    onPanStart: widget.touch ? null : _dragFrom,
+                    onPanUpdate: widget.touch ? null : _dragTo,
+                    onPanEnd: widget.touch ? null : (_) => _dragEnd(),
+                    onPanCancel: widget.touch ? null : () => _dragEnd(keep: false),
+                    child: _GridBody(
+                      key: key,
+                      vertical: vertical,
+                      horizontal: horizontal,
+                      columns: widget.columns,
+                      widths: _widths,
+                      rows: widget.rows,
+                      rowHeight: _rowHeight,
+                      frozen: widget.touch ? 1 : 0,
+                      read: widget.read,
+                      selected: _selected,
+                      range: _range,
+                      drawn: _drawn,
+                      corner: _drawable,
+                      order: widget.order,
+                      revision: widget.revision,
+                      edits: widget.edits,
+                      editRevision: widget.editRevision,
+                      colors: theme.colorScheme,
+                      onWiden: (w) {
+                        if (mounted) setState(() => _widths = w);
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -412,6 +563,9 @@ class _GridBody extends LeafRenderObjectWidget {
     required this.frozen,
     required this.read,
     required this.selected,
+    required this.range,
+    required this.drawn,
+    required this.corner,
     required this.order,
     required this.revision,
     required this.edits,
@@ -429,6 +583,13 @@ class _GridBody extends LeafRenderObjectWidget {
   final int frozen;
   final WindowReader read;
   final (int, int)? selected;
+  final CellRange? range;
+
+  /// Up to where it is being drawn.
+  final CellRange? drawn;
+
+  /// Whether it has a corner to draw it by.
+  final bool corner;
   final (int, bool)? order;
   final int revision;
   final Edits? edits;
@@ -557,6 +718,46 @@ class _RenderGrid extends RenderBox {
     final width = math.min(math.max(_w.widths[column] + 1, 120.0), math.max(0.0, size.width - _gutter));
     final x = _left(column).clamp(_gutter, math.max(_gutter, size.width - width)).toDouble();
     return Rect.fromLTWH(x, _headHeight + row * _w.rowHeight - _w.vertical.pixels, width, _w.rowHeight + 1);
+  }
+
+  /// Where cells are, as far as they are in view.
+  Rect rangeRect(CellRange r) {
+    final y = _headHeight - _w.vertical.pixels;
+    return Rect.fromLTRB(
+      _left(r.left),
+      y + r.top * _w.rowHeight,
+      _left(r.right) + _w.widths[r.right],
+      y + (r.bottom + 1) * _w.rowHeight,
+    );
+  }
+
+  bool onCorner(Offset p) {
+    final r = _w.range;
+    if (!_w.corner || r == null || r.right >= _w.widths.length) return false;
+    final at = rangeRect(r).bottomRight;
+    return p.dx >= _gutter && p.dy >= _headHeight && (p.dx - at.dx).abs() <= 6 && (p.dy - at.dy).abs() <= 6;
+  }
+
+  /// How far to go on when the mouse is past the edge.
+  (double, double) beyond(Offset p) {
+    double past(double v, double from, double to) => v < from
+        ? math.max(-60, v - from)
+        : v > to
+        ? math.min(60, v - to)
+        : 0;
+    return (past(p.dx, _gutter, size.width - 2), past(p.dy, _headHeight, size.height - 2));
+  }
+
+  /// The cell there, or the last one in that direction.
+  (int, int)? nearest(Offset p) {
+    if (_w.rows == 0 || _w.columns.isEmpty) return null;
+    final x = p.dx.clamp(_gutter, size.width - 1), y = p.dy.clamp(_headHeight, size.height - 1);
+    final row = ((y - _headHeight + _w.vertical.pixels) ~/ _w.rowHeight).clamp(0, _w.rows - 1);
+    var column = 0;
+    for (var i = 0; i < _w.columns.length; i++) {
+      if (x >= _left(i)) column = i;
+    }
+    return (row, column);
   }
 
   int? headAt(Offset p) {
@@ -702,6 +903,7 @@ class _RenderGrid extends RenderBox {
       ..color = c.outlineVariant.withValues(alpha: 0.5)
       ..strokeWidth = 1;
     final wait = Paint()..color = c.onSurface.withValues(alpha: 0.08);
+    final chosen = Paint()..color = c.primary.withValues(alpha: 0.14);
     final frozen = math.min(_w.frozen, _w.columns.length);
 
     void columns(int from, int to) {
@@ -721,6 +923,8 @@ class _RenderGrid extends RenderBox {
           }
           if (_w.selected == (r, i)) {
             canvas.drawRect(Rect.fromLTWH(x, y, width, h), Paint()..color = c.primaryContainer);
+          } else if (_w.range?.has(r, i) ?? false) {
+            canvas.drawRect(Rect.fromLTWH(x, y, width, h), chosen);
           }
           final row = _rows[r];
           if (row == null) {
@@ -775,6 +979,19 @@ class _RenderGrid extends RenderBox {
     }
 
     columns(frozen, _w.columns.length);
+    if (_w.range case final r? when r.right < _w.widths.length && (_w.corner || !r.single)) {
+      final edge = Paint()
+        ..color = c.primary
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      if (!r.single) canvas.drawRect(rangeRect(r), edge);
+      if (_w.drawn case final d?) canvas.drawRect(rangeRect(d), edge);
+      if (_w.corner) {
+        final at = Rect.fromCenter(center: rangeRect(r).bottomRight, width: 7, height: 7);
+        canvas.drawRect(at.inflate(1), Paint()..color = c.surface);
+        canvas.drawRect(at, Paint()..color = c.primary);
+      }
+    }
     final head = Paint()..color = c.surfaceContainerHigh;
     canvas.drawRect(Rect.fromLTWH(0, 0, size.width, _headHeight), head);
     heads(frozen, _w.columns.length);

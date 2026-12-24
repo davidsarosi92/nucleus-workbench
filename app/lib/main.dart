@@ -810,11 +810,17 @@ class WorkspaceViewState extends State<WorkspaceView> {
         return false;
       },
       onChange: (row, column, value) => w.setCell(run, row, column, value),
-      onDelete: (row) {
+      onDelete: (rows) {
         w.focus(run);
-        final why = w.cannotEdit(run);
-        why == null ? w.toggleDeleted(run, row) : say(context, tr('It cannot be deleted here: {0}', [why]));
+        final why = rows.rows > Workspace.mostRows
+            ? tr('At most {0} rows are changed at once.', [count(Workspace.mostRows)])
+            : w.cannotEdit(run);
+        why == null ? w.toggleDeletedRows(run, rows) : say(context, tr('It cannot be deleted here: {0}', [why]));
       },
+      onCopy: (at) => copyCells(context, w, run, at),
+      onPaste: (at) => pasteCells(context, w, run, at),
+      onDraw: edits == null && w.cannotEdit(run) != null ? null : (from, to) => drawCells(context, w, run, from, to),
+      onUndo: () => w.undoEdit(run),
       order: w.orderOf(run),
       revision: w.revisionOf(run),
       onSort: (c) async {
@@ -832,7 +838,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
         showValue(context, w, run, row, column);
       },
     );
-    if (edits == null && !w.filtering.contains(run)) return grid;
+    // The grid is always here, so that it stays where it is when a bar comes.
     // Both scroll before they take the grid's last place.
     return LayoutBuilder(
       builder: (_, box) => Column(

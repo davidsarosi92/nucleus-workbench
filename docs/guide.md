@@ -150,6 +150,25 @@ key and by what the changed cells had, so one that somebody else changed
 meanwhile stops the save instead of being overwritten.  In an open
 transaction the changes become part of it.
 
+**Several cells**: draw over them with the mouse, or hold ⇧ with the arrows or
+a click.  ⌘C copies them as spreadsheets take them, ⌘V pastes what was copied
+from one, from the selected cell on:
+
+- rows past the last one become new rows; an empty cell is `NULL` where that
+  can be, and in a new row its default;
+- one value, or a block that fits several times, fills all that is selected;
+- numbers may be written as `1 234,50`, `1.234,50` or `1,234.50`.  What the
+  comma is, is told by the pasted column as a whole.  Where that is not
+  certain (`1,234` alone) the number stays as it is, and is refused at saving
+  instead of guessed.  Write dates as `2024-12-24`;
+- at most 5000 rows at once; for more import a file.
+
+**Drawing on**: pull the small square at the selection's corner.  One value is
+repeated; two or more numbers or days with an even step go on by it.
+
+⌘Z in the grid, or **Undo** over it, takes back the last step, a whole paste
+at once.  On a phone a cell's sheet has **Paste cells from here**.
+
 This works where each row shown is one row of one table that has a primary
 key, and the key is among the columns: not for joins, groups or computed
 columns.  A cell that cannot be changed says why when it is opened.
@@ -324,6 +343,7 @@ Good to know:
 | ⌘⇧F | find in the result |
 | ⇧Enter | the cell's whole value, and where it leads |
 | Enter or F2, Delete, Esc | in the grid: change the cell, delete the row, leave it as it was |
+| ⇧ arrows, ⌘C, ⌘V, ⌘Z | in the grid: select, copy, paste cells, take back |
 | ⌘, | settings |
 
 ## Where things are

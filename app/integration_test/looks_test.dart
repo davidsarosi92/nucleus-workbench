@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ import 'package:workbench/core.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
@@ -29,6 +31,7 @@ import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
+import 'package:workbench/status_bar.dart' show small;
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -348,6 +351,19 @@ void main() {
       changed.setCell(changed.run!, 1, 2, 'Pécs');
       changed.toggleDeleted(changed.run!, 3);
       t.part.show(2);
+      await t.pump(const Duration(milliseconds: 300));
+      if (!small(t.element(find.byType(WorkspaceView)))) {
+        // Several cells, as they are copied and drawn on; the lower ones are
+        // outside of the test's window.
+        final at = t.getTopLeft(find.byType(DataGrid));
+        final g = await t.startGesture(at + const Offset(200, 43), kind: PointerDeviceKind.mouse);
+        await g.moveBy(const Offset(10, 5));
+        await t.pump();
+        await g.moveTo(at + const Offset(370, 95));
+        await t.pump();
+        await g.up();
+        await t.pump();
+      }
       await shot('changed');
       lookOver(t.element(find.byType(WorkspaceView)), changed, changed.run!).ignore();
       await t.pump(const Duration(milliseconds: 500));

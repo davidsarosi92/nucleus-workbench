@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
@@ -10,7 +11,9 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'agents.dart';
 import 'core.dart';
 import 'editor.dart';
+import 'cells.dart';
 import 'edits.dart';
+import 'status_bar.dart' show count;
 import 'tour.dart';
 import 'words.dart';
 
@@ -928,6 +931,172 @@ class Workspace extends ChangeNotifier {
 
   void setCell(int r, int row, int column, String? value) => _edit(r, (e) => e.set(row, column, value));
   void toggleDeleted(int r, int row) => _edit(r, (e) => e.toggleDeleted(row));
+
+  /// All of [rows] deleted, or, when they are already, none.
+  void toggleDeletedRows(int r, CellRange rows) => _edit(r, (e) {
+    e.step(() {
+      final all = [for (var i = rows.top; i <= rows.bottom; i++) i];
+      final gone = all.every(e.isDeleted);
+      // From the last: those added move up.
+      for (final i in all.reversed) {
+        if (gone || !e.isDeleted(i)) e.toggleDeleted(i);
+      }
+    });
+  });
+
+  void undoEdit(int r) {
+    if (editsOf(r)?.canUndo ?? false) _edit(r, (e) => e.undo());
+  }
+
+  /// As many rows are changed by one step at most: each is a statement.
+  static const mostRows = 5000;
+
+  /// The whole values of cells, as they are seen now.
+  Future<List<List<String?>>> cellsOf(int r, CellRange at) async {
+    final columns = [for (var c = at.left; c <= at.right; c++) c];
+    final out = <List<String?>>[];
+    while (out.length < at.rows) {
+      final first = at.top + out.length;
+      final e = editsOf(r);
+      if (e != null && e.isAdded(first)) {
+        out.add([for (final c in columns) e.value(first, c)]);
+        continue;
+      }
+      final n = math.min(math.min(200, at.bottom - first + 1), rowsOf(r) - first);
+      final w = n < 1 ? null : Core.window(r, first, n, columns);
+      if (w == null || w.rows == 0) throw CoreError(tr('The rows are not there any more.'));
+      for (var i = 0; i < w.rows; i++) {
+        final row = <String?>[];
+        for (final (k, c) in columns.indexed) {
+          if (e != null && e.has(first + i, c)) {
+            row.add(e.value(first + i, c));
+          } else if (w.isMissing(i, k) || w.isCut(i, k)) {
+            row.add(await Core.value(r, first + i, c));
+          } else {
+            row.add(w.isNull(i, k) ? null : w.text(i, k));
+          }
+        }
+        out.add(row);
+      }
+      await Future<void>.delayed(Duration.zero); // the window goes on
+    }
+    return out;
+  }
+
+  /// Puts the clipboard's cells into [at] and on from its first cell; one
+  /// value into all of it. Rows past the end are new ones. Gives what was
+  /// filled, or why nothing was, and what is to be said about it.
+  ({CellRange? filled, String? say}) paste(int r, CellRange at, String text) {
+    ({CellRange? filled, String? say}) no(String why) => (filled: null, say: why);
+    final why = cannotEdit(r);
+    if (why != null) return no(tr('Nothing can be pasted here: {0}', [why]));
+    if (text.isEmpty) return no(tr('There is no text on the clipboard.'));
+    var cells = parseCells(text);
+    // The same again and again, where the place is so many times as large.
+    final high = cells.length, wide = cells.first.length;
+    if (!at.single && at.rows % high == 0 && at.columns % wide == 0) {
+      if (at.rows > mostRows) return no(tr('At most {0} rows are changed at once.', [count(mostRows)]));
+      cells = [
+        for (var i = 0; i < at.rows; i++) [for (var k = 0; k < at.columns; k++) cells[i % high][k % wide]],
+      ];
+    }
+    if (cells.length > mostRows) {
+      return no(tr('At most {0} rows are pasted at once. For more there is the import of a file.', [count(mostRows)]));
+    }
+    final room = columnsOf(r).length - at.left;
+    if (cells.first.length > room) {
+      return no(
+        tr('{0} columns are on the clipboard, and from here on there are only {1}.', [cells.first.length, room]),
+      );
+    }
+    return _fillIn(r, at.top, at.left, cells);
+  }
+
+  /// Draws [from] on into the rest of [to].
+  ({CellRange? filled, String? say}) drawOn(int r, CellRange from, CellRange to, List<List<String?>> had) {
+    ({CellRange? filled, String? say}) no(String why) => (filled: null, say: why);
+    final why = cannotEdit(r);
+    if (why != null) return no(tr('It cannot be changed here: {0}', [why]));
+    if (to.rows > mostRows) return no(tr('At most {0} rows are changed at once.', [count(mostRows)]));
+    final columns = columnsOf(r);
+    bool steps(int c) => columns[c].numeric || columns[c].type.toLowerCase() == 'date';
+    late final List<List<String?>> cells;
+    late final int top, left;
+    if (to.rows > from.rows) {
+      final up = to.top < from.top, n = to.rows - from.rows;
+      final drawn = [
+        for (var k = 0; k < from.columns; k++)
+          drawnOn([for (final row in had) row[k]], n, back: up, steps: steps(from.left + k)),
+      ];
+      cells = [
+        for (var i = 0; i < n; i++) [for (final d in drawn) d[up ? n - 1 - i : i]],
+      ];
+      (top, left) = (up ? to.top : from.bottom + 1, from.left);
+    } else if (to.columns > from.columns) {
+      final back = to.left < from.left, n = to.columns - from.columns;
+      cells = [
+        for (final row in had)
+          () {
+            final all = [for (var c = to.left; c <= to.right; c++) c];
+            final d = drawnOn(row, n, back: back, steps: all.every(steps));
+            return back ? d.reversed.toList() : d;
+          }(),
+      ];
+      (top, left) = (from.top, back ? to.left : from.right + 1);
+    } else {
+      return (filled: null, say: null);
+    }
+    final done = _fillIn(r, top, left, cells, exact: true);
+    return (filled: done.filled == null ? null : to, say: done.say);
+  }
+
+  /// [exact]: null is NULL. Otherwise an empty cell is one where that can
+  /// be, and in a new row its default.
+  ({CellRange? filled, String? say}) _fillIn(
+    int r,
+    int top,
+    int left,
+    List<List<String?>> cells, {
+    bool exact = false,
+  }) {
+    final columns = columnsOf(r);
+    final wide = cells.first.length;
+    var computed = 0;
+    _edit(r, (e) {
+      e.step(() {
+        while (e.rows + e.added < top + cells.length) {
+          e.add();
+        }
+        for (var k = 0; k < wide; k++) {
+          final c = left + k;
+          if (!e.canChange(c)) {
+            computed++;
+            continue;
+          }
+          final nullable = e.source[c]!['nullable'] == true;
+          var all = [for (final row in cells) row[k]];
+          if (!exact && columns[c].numeric) all = plainNumbers(all);
+          for (final (i, v) in all.indexed) {
+            final row = top + i;
+            if (e.isDeleted(row)) continue;
+            if (v == null && !exact && e.isAdded(row)) {
+              e.unset(row, c);
+            } else {
+              e.set(row, c, v ?? (exact || nullable || columns[c].numeric ? null : ''));
+            }
+          }
+        }
+      });
+    });
+    return (
+      filled: CellRange((top, left), (top + cells.length - 1, left + wide - 1)),
+      say: computed == 0
+          ? null
+          : computed == 1
+          ? tr('One column is computed, and was left as it is.')
+          : tr('{0} columns are computed, and were left as they are.', [computed]),
+    );
+  }
 
   /// What a cell leads to by the tables' relations.
   List<({String label, String sql})> related(int r, int row, int column) {

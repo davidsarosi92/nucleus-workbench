@@ -19,6 +19,35 @@ class Edits {
   /// Grows with each change.
   int revision = 0;
 
+  /// How to take back each step, the last one last.
+  final _back = <List<void Function()>>[];
+  bool _within = false;
+  bool get canUndo => _back.isNotEmpty;
+
+  /// What [f] changes is one step.
+  void step(void Function() f) {
+    if (_within) return f();
+    _back.add([]);
+    _within = true;
+    try {
+      f();
+    } finally {
+      _within = false;
+      if (_back.last.isEmpty) _back.removeLast();
+      if (_back.length > 100) _back.removeAt(0);
+    }
+  }
+
+  void _did(void Function() back) => _within ? _back.last.add(back) : step(() => _back.last.add(back));
+
+  void undo() {
+    if (_back.isEmpty) return;
+    for (final f in _back.removeLast().reversed) {
+      f();
+    }
+    revision++;
+  }
+
   int get added => _added.length;
   int get count => _added.length + {..._changed.keys, ..._deleted}.length;
   bool get isEmpty => count == 0;
@@ -33,22 +62,33 @@ class Edits {
   String? value(int row, int column) => _of(row)?[column];
 
   void set(int row, int column, String? value) {
-    (_of(row) ?? (_changed[row] = {}))[column] = value;
+    final had = has(row, column), was = this.value(row, column);
+    _put(row, column, value);
+    _did(() => had ? _put(row, column, was) : _take(row, column));
     revision++;
   }
 
   /// As it was, or for a new row its default.
   void unset(int row, int column) {
-    final of = _of(row);
-    if (of == null) return;
-    of.remove(column);
-    if (of.isEmpty && !isAdded(row)) _changed.remove(row);
+    if (!has(row, column)) return;
+    final was = value(row, column);
+    _take(row, column);
+    _did(() => _put(row, column, was));
     revision++;
+  }
+
+  void _put(int row, int column, String? value) => (_of(row) ?? (_changed[row] = {}))[column] = value;
+
+  void _take(int row, int column) {
+    final of = _of(row);
+    of?.remove(column);
+    if (of != null && of.isEmpty && !isAdded(row)) _changed.remove(row);
   }
 
   /// The new row's number.
   int add() {
     _added.add({});
+    _did(_added.removeLast);
     revision++;
     return rows + _added.length - 1;
   }
@@ -56,9 +96,13 @@ class Edits {
   /// Marks a row to be deleted, or not any more; a new one is just left out.
   void toggleDeleted(int row) {
     if (isAdded(row)) {
-      _added.removeAt(row - rows);
-    } else if (!_deleted.remove(row)) {
+      final was = _added.removeAt(row - rows);
+      _did(() => _added.insert(row - rows, was));
+    } else if (_deleted.remove(row)) {
+      _did(() => _deleted.add(row));
+    } else {
       _deleted.add(row);
+      _did(() => _deleted.remove(row));
     }
     revision++;
   }

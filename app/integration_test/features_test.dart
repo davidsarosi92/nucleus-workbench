@@ -5,10 +5,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/cells.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
@@ -1319,6 +1321,172 @@ void main() {
     expect(() => Core.run(reads.conn, 'CREATE TABLE x (id int)'), throwsA(isA<CoreError>()));
     await t.run('SELECT 1 AS one');
     t.app.close(reads);
+    await t.pumpUntilSettled();
+  });
+
+  test('cells as spreadsheets pass them on', () {
+    expect(parseCells('a\tb\r\n1\t\r\n'), [
+      ['a', 'b'],
+      ['1', null],
+    ]);
+    expect(parseCells('"two\nlines"\t"say ""hi"""\t""\nx'), [
+      ['two\nlines', 'say "hi"', ''],
+      ['x', null, null],
+    ]);
+    expect(parseCells('5" pipe\t"open'), [
+      ['5" pipe', '"open'],
+    ]);
+    expect(parseCells('a\n\nb'), [
+      ['a'],
+      [null],
+      ['b'],
+    ]);
+    final all = [
+      ['a\tb', null, '', '"q"', '5" x'],
+      ['two\nlines', 'plain', ' ', 'ő', null],
+    ];
+    expect(parseCells(writeCells(all)), all);
+
+    // As the pasted numbers were written, all of them together.
+    expect(plainNumbers(['1 234,50', '1\u00a0234', '7', null, 'x']), ['1234.50', '1234', '7', null, 'x']);
+    expect(plainNumbers(['1.234,50', '1.234']), ['1234.50', '1234']);
+    expect(plainNumbers(['1,234.50', '1,234']), ['1234.50', '1234']);
+    expect(plainNumbers(['1,234,567', '1,234']), ['1234567', '1234']);
+    expect(plainNumbers(['0,125', '-3,5', '1,234']), ['0.125', '-3.5', '1.234']);
+    expect(plainNumbers(['1.50', '-2', '.5']), ['1.50', '-2', '.5']);
+    // Not certain: neither is taken for the other.
+    expect(plainNumbers(['1,234']), ['1,234']);
+    expect(plainNumbers(['1.5', '2,5']), ['1.5', '2,5']);
+
+    expect(drawnOn(['7'], 3), ['7', '7', '7']);
+    expect(drawnOn(['1', '2'], 3), ['3', '4', '5']);
+    expect(drawnOn(['1', '2'], 3, back: true), ['0', '-1', '-2']);
+    expect(drawnOn(['0.10', '0.2', '0.3'], 2), ['0.40', '0.50']);
+    expect(drawnOn(['1', '2', '4'], 4), ['1', '2', '4', '1']);
+    expect(drawnOn(['a', null], 3), ['a', null, 'a']);
+    expect(drawnOn(['1', '2'], 2, steps: false), ['1', '2']);
+    expect(drawnOn(['2024-02-28', '2024-02-29'], 2), ['2024-03-01', '2024-03-02']);
+    expect(drawnOn(['99999999999999999998', '99999999999999999999'], 1), ['100000000000000000000']);
+  });
+
+  testWidgets('cells copied, pasted from a spreadsheet, drawn on, and taken back', (t) async {
+    t.testTextInput.register();
+    String? board;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') board = (call.arguments as Map)['text'] as String;
+      if (call.method == 'Clipboard.getData') return {'text': board};
+      return null;
+    });
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await start(t);
+    await t.until('what is saved', () => t.app.trouble == null);
+    final w = t.app.scratch('X');
+    await t.run(
+      'CREATE TABLE goods (id int PRIMARY KEY, price numeric(10,2), name text, stock int NOT NULL DEFAULT 5)',
+    );
+    await t.run("INSERT INTO goods SELECT i, i, 'n' || i, i FROM generate_series(1, 40) AS g(i)");
+    await t.until('the table', () => w.tables.isNotEmpty);
+    await t.run('SELECT id, price, name, stock, price * 2 AS twice FROM goods ORDER BY id');
+    final run = w.run!;
+    String? now(int row, int column) => w.editsOf(run)?.value(row, column);
+
+    // By the model: a phone does the same from a cell's sheet.
+    var done = w.paste(run, CellRange((1, 1), (1, 1)), '1 234,50\tkörte\r\n2,5\t\r\n');
+    expect((done.say, done.filled), (null, CellRange((1, 1), (2, 2))));
+    expect([now(1, 1), now(1, 2), now(2, 1), now(2, 2)], ['1234.50', 'körte', '2.5', null]);
+    expect(w.unsaved, 2);
+    w.undoEdit(run);
+    expect(w.unsaved, 0);
+    // Past the end new rows are made; an empty cell there is the default.
+    done = w.paste(run, CellRange((39, 0), (39, 0)), '40\t1\ta\t1\n41\t2\tb\t\n42\t3\tc\t7');
+    expect(w.editsOf(run)!.added, 2);
+    expect((w.editsOf(run)!.has(40, 3), now(41, 3)), (false, '7'));
+    await t.pumpUntilSettled();
+    expect((await w.editScript(run)).last, "INSERT INTO goods (id, price, name, stock) VALUES (42, 3, 'c', 7)");
+    // One value into all of what is selected; what is computed stays.
+    done = w.paste(run, CellRange((0, 3), (2, 4)), '9');
+    expect(done.say, contains('computed'));
+    expect([for (var r = 0; r < 4; r++) now(r, 3)], ['9', '9', '9', null]);
+    expect(w.paste(run, CellRange((0, 3), (0, 3)), '1\t2\t3').filled, isNull);
+    expect(w.paste(run, CellRange((0, 0), (0, 0)), 'x\n' * 6000).say, contains('import'));
+    w.undoEdit(run);
+    expect(now(0, 3), isNull);
+    expect(w.editsOf(run)!.added, 2);
+    w.toggleDeletedRows(run, CellRange((38, 0), (41, 0)));
+    expect((w.editsOf(run)!.added, w.editsOf(run)!.isDeleted(38)), (0, true));
+    w.undoEdit(run);
+    expect((w.editsOf(run)!.added, now(41, 0)), (2, '42'));
+    w.discardEdits(run);
+    await t.pumpUntilSettled();
+
+    final grid = find.byType(DataGrid);
+    if (small(t.element(grid))) {
+      board = '3,5\tszilva';
+      await t.tapAt(t.getTopLeft(grid) + const Offset(200, 60));
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(t.getTopLeft(grid) + const Offset(200, 60));
+      await t.pumpUntilSettled();
+      await t.reach(find.text('Paste cells from here'));
+      expect((now(0, 1), now(0, 2)), ('3.5', 'szilva'));
+    } else {
+      // With the mouse and the keys.
+      final body = t.renderObject(find.byWidgetPredicate((x) => '${x.runtimeType}' == '_GridBody')) as dynamic;
+      Offset middle(int row, int column) => (body as RenderBox).localToGlobal(
+        (body as dynamic).rangeRect(CellRange((row, column), (row, column))).center as Offset,
+      );
+      Offset corner(int row, int column) => (body as RenderBox).localToGlobal(
+        (body as dynamic).rangeRect(CellRange((row, column), (row, column))).bottomRight as Offset,
+      );
+      Future<void> draw(Offset from, Offset to) async {
+        final g = await t.startGesture(from, kind: PointerDeviceKind.mouse);
+        for (var i = 1; i <= 5; i++) {
+          await g.moveTo(Offset.lerp(from, to, i / 5)!);
+          await t.pump(const Duration(milliseconds: 16));
+        }
+        await g.up();
+        await t.pumpUntilSettled();
+      }
+
+      Future<void> command(LogicalKeyboardKey k) async {
+        final by = Platform.isMacOS ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
+        await t.sendKeyDownEvent(by);
+        await t.sendKeyEvent(k);
+        await t.sendKeyUpEvent(by);
+        await t.pumpUntilSettled();
+      }
+
+      await draw(middle(0, 0), middle(1, 2));
+      await command(LogicalKeyboardKey.keyC);
+      await t.until('the copy', () => board != null);
+      expect(board, '1\t1.00\tn1\n2\t2.00\tn2');
+      // Two numbers go on by their step, one text is repeated.
+      await draw(middle(0, 3), middle(1, 3));
+      await draw(corner(1, 3), middle(4, 3));
+      await t.until('them drawn on', () => w.unsaved == 3);
+      expect([for (var r = 2; r < 5; r++) now(r, 3)], ['3', '4', '5']);
+      await t.tapAt(middle(0, 2));
+      await t.pumpUntilSettled();
+      await draw(corner(0, 2), middle(3, 2));
+      await t.until('the text', () => now(3, 2) == 'n1');
+      expect(find.byType(EditBar), findsOneWidget);
+      await command(LogicalKeyboardKey.keyZ);
+      expect(now(3, 2), isNull);
+      board = '7,5\tkék\n8,5\tzöld';
+      await t.tapAt(middle(5, 1));
+      await t.pumpUntilSettled();
+      await command(LogicalKeyboardKey.keyV);
+      await t.until('what was pasted', () => now(6, 2) == 'zöld');
+      // Then what was pasted is selected, and goes as rows.
+      await t.sendKeyEvent(LogicalKeyboardKey.delete);
+      await t.pumpUntilSettled();
+      expect([for (var r = 4; r < 8; r++) w.editsOf(run)!.isDeleted(r)], [false, true, true, false]);
+      await t.tap(find.text('Undo'));
+      await t.pumpUntilSettled();
+      expect(w.editsOf(run)!.isDeleted(5), isFalse);
+    }
+    expect(await w.saveEdits(run), isNull);
+    await t.until('it saved', () => w.run != run && !w.running && w.rows == 40);
+    t.app.close(w);
     await t.pumpUntilSettled();
   });
 

@@ -22,7 +22,8 @@ The first preview is being made.  In it so far:
   statement comes back with other values;
 - results of any size under a memory budget; sorting, filtering; rows
   changed, added and deleted in the grid, looked over as SQL before they are
-  saved; export as CSV, Excel,
+  saved; cells pasted from a spreadsheet, drawn on by the corner, and taken
+  back; export as CSV, Excel,
   JSON and `INSERT`s, with the columns chosen and ordered;
 - tables designed; the schema as a diagram, saved as SVG or PNG; a schema
   drawn on paper, kept as a file, and applied to a database;

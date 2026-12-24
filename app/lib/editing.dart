@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'cells.dart';
 import 'core.dart';
 import 'model.dart';
 import 'status_bar.dart';
@@ -42,6 +43,8 @@ class EditBar extends StatelessWidget {
             Wrap(
               spacing: 4,
               children: [
+                if (w.editsOf(run)!.canUndo)
+                  TextButton(onPressed: free ? () => w.undoEdit(run) : null, child: Text(tr('Undo'))),
                 TextButton(onPressed: free ? () => w.discardEdits(run) : null, child: Text(tr('Discard'))),
                 FilledButton(
                   onPressed: free ? () => lookOver(context, w, run) : null,
@@ -71,8 +74,10 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
     builder: (context) {
       final c = Theme.of(context).colorScheme;
       final low = small(context) || MediaQuery.heightOf(context) < 700;
+      // A page of thousands could not be read, nor laid out in time.
+      const most = 300;
       final script = SelectableText(
-        '${all.join(';\n')};',
+        '${all.take(most).join(';\n')};${all.length > most ? '\n\n-- ${tr('and {0} more', [count(all.length - most)])}' : ''}',
         style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
       );
       return AlertDialog(
@@ -492,6 +497,18 @@ class _ValueSheetState extends State<ValueSheet> {
                       }),
                       child: Text(tr('Set to NULL')),
                     ),
+                  TextButton(
+                    onPressed: () async {
+                      await pasteCells(
+                        context,
+                        widget.w,
+                        widget.run,
+                        CellRange((widget.row, widget.column), (widget.row, widget.column)),
+                      );
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                    child: Text(tr('Paste cells from here')),
+                  ),
                   FilledButton(onPressed: _keep, child: Text(tr('Done'))),
                 ],
               )
@@ -504,6 +521,48 @@ class _ValueSheetState extends State<ValueSheet> {
         ),
       ),
     );
+  }
+}
+
+/// Several cells onto the clipboard, as spreadsheets take them.
+Future<void> copyCells(BuildContext context, Workspace w, int run, CellRange at) async {
+  if (at.rows * at.columns > 200000) {
+    return say(context, tr('That is too much for the clipboard: use Export…'));
+  }
+  try {
+    final text = writeCells(await w.cellsOf(run, at));
+    await Clipboard.setData(ClipboardData(text: text));
+  } on CoreError catch (e) {
+    if (context.mounted) say(context, e.message);
+  }
+}
+
+/// The clipboard's cells into [at] and on; nothing is saved by it.
+Future<CellRange?> pasteCells(BuildContext context, Workspace w, int run, CellRange at) async {
+  final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+  if (!context.mounted) return null;
+  w.focus(run);
+  final done = w.paste(run, at, text);
+  if (done.say case final s?) say(context, s);
+  return done.filled;
+}
+
+/// Draws cells on by their corner.
+Future<CellRange?> drawCells(BuildContext context, Workspace w, int run, CellRange from, CellRange to) async {
+  try {
+    w.focus(run);
+    if (from.rows > Workspace.mostRows) {
+      say(context, tr('At most {0} rows are changed at once.', [count(Workspace.mostRows)]));
+      return null;
+    }
+    final had = await w.cellsOf(run, from);
+    if (!context.mounted) return null;
+    final done = w.drawOn(run, from, to, had);
+    if (done.say case final s?) say(context, s);
+    return done.filled;
+  } on CoreError catch (e) {
+    if (context.mounted) say(context, e.message);
+    return null;
   }
 }
 
