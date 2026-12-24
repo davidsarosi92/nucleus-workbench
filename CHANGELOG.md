@@ -15,6 +15,9 @@ The first preview is being made.  In it so far:
 - any other database by its JDBC driver alone, in a general way;
 - SQL in colours that tell what is what: the tables and columns that are
   there, functions, types, and what changes something;
+- the pages open are there again at the next start, their text saved or
+  not; quitting asks when something is at work, and closes every session
+  properly;
 - find and replace in the editor, and SQL laid out;
 - views, functions, procedures, triggers and what else a database has:
   listed, opened as SQL, made and dropped;

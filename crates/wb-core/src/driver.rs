@@ -152,6 +152,8 @@ pub trait Session: Send {
         None
     }
     fn txn(&self) -> Txn;
+    /// Says goodbye to the server and closes.
+    fn leave(self: Box<Self>) {}
     fn caps(&self) -> Caps;
     fn server(&self) -> String;
     /// Stops the running statement; the session stays usable.

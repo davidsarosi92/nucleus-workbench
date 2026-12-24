@@ -55,6 +55,7 @@ void main() {
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = sizes.last;
+    forgetPages();
     await t.pumpWidget(const WorkbenchApp());
     await t.pump();
     final app = t.app;
@@ -545,7 +546,29 @@ void main() {
         await look('tour, part $part');
       }
       app.show(null);
+      t.app.held = [
+        for (var i = 0; i < 2; i++)
+          {
+            'name': 'A connection with a rather long name',
+            'target': {
+              'driver': 'nucleus',
+              'host': 'database.example.com',
+              'port': 20035,
+              'user': 'u',
+              'database': 'd',
+            },
+            'locked': true,
+            'sql': 'SELECT * FROM somewhere;\n' * 5,
+          },
+      ];
+      t.app.changed();
+      await t.pumpUntilSettled();
       await look('connections');
+      await t.tap(find.byTooltip(tr('Discard')));
+      await t.pumpUntilSettled();
+      await look('pages of the last time discarded');
+      await t.tap(find.widgetWithText(FilledButton, tr('Discard')));
+      await t.pumpUntilSettled();
       // With a statement at work, and others that wait for it.
       other.sql.text =
           'SELECT count(*) FROM generate_series(1, 100000000000) AS a_long_name_for_the_rows; SELECT 1; SELECT 2';

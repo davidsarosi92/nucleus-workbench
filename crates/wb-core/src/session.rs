@@ -229,6 +229,8 @@ impl Sink for Keeper<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Link {
+    /// Not connected before it is asked to be, or a statement is run.
+    Asleep,
     Connecting,
     Ready,
     Busy,
@@ -259,6 +261,8 @@ struct ConnState {
     inside: bool,
     canceller: Option<Aim>,
     breaker: Option<Signal>,
+    /// Its session is closed, if there was one, and its thread over.
+    gone: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -282,6 +286,7 @@ enum Order {
     Run(Arc<Run>),
     Catalog,
     Schema(String),
+    Leave,
 }
 
 /// Where results may put what memory does not hold, and how much it may.
@@ -301,11 +306,20 @@ pub type Opener = Box<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send>;
 
 impl Conn {
     pub fn open(opener: Opener, limits: Limits) -> Self {
+        Self::new(opener, limits, Link::Connecting)
+    }
+
+    /// Connects when it is first needed: at a statement or a refresh.
+    pub fn later(opener: Opener, limits: Limits) -> Self {
+        Self::new(opener, limits, Link::Asleep)
+    }
+
+    fn new(opener: Opener, limits: Limits, link: Link) -> Self {
         let (orders, inbox) = channel();
         let state = Arc::new(Mutex::new(ConnState {
-            link: Link::Connecting,
+            link,
             since: Instant::now(),
-            doing: "connecting",
+            doing: if link == Link::Connecting { "connecting" } else { "" },
             error: None,
             txn: Txn::Idle,
             server: String::new(),
@@ -318,6 +332,7 @@ impl Conn {
             inside: false,
             canceller: None,
             breaker: None,
+            gone: false,
         }));
         let worker = Worker { opener, limits, state: Arc::clone(&state), session: None, schema: None };
         std::thread::Builder::new()
@@ -396,13 +411,14 @@ impl Conn {
         });
     }
 
-    /// Leaves the connection as it is, whatever it waits for: the way out
-    /// when even cancelling does not help. An open transaction is the
-    /// server's to roll back. What runs is asked to stop first: a server may
+    /// Closes the connection, whatever it waits for: the way out when even
+    /// cancelling does not help, broken off if it does not end by itself. An
+    /// open transaction is the server's to roll back. What runs is asked to stop first: a server may
     /// not notice before its end that nobody waits for it.
     pub fn abandon(&self) {
         let (run, aim, breaker) = {
             let mut s = lock(&self.state);
+            let _ = self.orders.send(Order::Leave);
             s.link = Link::Closed;
             s.since = Instant::now();
             s.doing = "";
@@ -428,10 +444,21 @@ impl Conn {
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            if let Some(b) = breaker {
+            // Out of its last statement it closes by itself.
+            while !lock(&state).inside && !lock(&state).gone && Instant::now() < until + LEAVE / 2 {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if let Some(b) = breaker.filter(|_| !lock(&state).gone) {
                 b();
             }
         });
+    }
+
+    /// Whether, once left, nothing of it is open any more: what never came
+    /// to be connected has nothing to close.
+    pub fn is_gone(&self) -> bool {
+        let s = lock(&self.state);
+        s.gone || s.link == Link::Closed && s.server.is_empty()
     }
 
     pub fn status(&self) -> ConnStatus {
@@ -499,7 +526,7 @@ fn guarded<T>(f: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
 
 impl Worker {
     fn serve(mut self, inbox: Receiver<Order>) {
-        if self.connect().is_ok() {
+        if lock(&self.state).link != Link::Asleep && self.connect().is_ok() {
             self.read_catalog();
         }
         for order in inbox {
@@ -508,9 +535,11 @@ impl Worker {
                     let e = Failure::lost("the connection is closed");
                     r.finish(Phase::Failed, Done::default(), Some(e));
                 }
+                self.close();
                 continue;
             }
             match order {
+                Order::Leave => {}
                 // Asked for with no connection: a wish to have one again.
                 Order::Catalog => {
                     if self.session.is_some() || self.connect().is_ok() {
@@ -522,6 +551,17 @@ impl Worker {
                 Order::Run(r) => self.execute(&r),
             }
         }
+        self.close();
+    }
+
+    fn close(&mut self) {
+        if let Some(s) = self.session.take() {
+            let _ = guarded(|| {
+                s.leave();
+                Ok(())
+            });
+        }
+        lock(&self.state).gone = true;
     }
 
     /// Changes the state, unless the connection was abandoned meanwhile.
@@ -542,14 +582,23 @@ impl Worker {
         let schema = self.schema.clone();
         let open = || {
             let mut s = (self.opener)()?;
-            if let Some(name) = &schema {
-                s.choose_schema(name)?;
-            }
-            Ok(s)
+            // One that is not there any more must not keep us out.
+            let not = match &schema {
+                Some(name) => match s.choose_schema(name) {
+                    Err(e) if e.lost => return Err(e),
+                    r => r.err(),
+                },
+                None => None,
+            };
+            Ok((s, not))
         };
         match guarded(open) {
-            Ok(session) => {
+            Ok((session, not)) => {
+                if not.is_some() {
+                    self.schema = None;
+                }
                 self.set(|s| {
+                    s.error = not;
                     s.link = Link::Ready;
                     s.doing = "";
                     s.server = session.server();

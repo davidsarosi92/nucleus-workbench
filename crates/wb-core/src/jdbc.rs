@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use arrow_array::*;
 use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
@@ -74,6 +75,8 @@ pub fn profiles() -> Vec<Profile> {
 }
 
 const FETCH: i32 = 5_000;
+/// How long the driver's process may take to close its connection.
+const BYE: Duration = Duration::from_millis(1500);
 const LARGEST_FRAME: usize = 1 << 30;
 
 pub struct Jdbc {
@@ -285,7 +288,16 @@ impl Jdbc {
 }
 
 impl Drop for Jdbc {
+    /// The process closes its connection and ends by itself; not for long.
     fn drop(&mut self) {
+        let asked = self.send(b"B").is_ok();
+        let until = Instant::now() + BYE;
+        while asked && Instant::now() < until {
+            if !matches!(lock(&self.child).try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let mut c = lock(&self.child);
         let _ = c.kill();
         let _ = c.wait();

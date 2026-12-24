@@ -138,6 +138,7 @@ void main() {
   useOwnFolder();
   for (final (name, width, height) in [('desktop', 1200.0, 760.0), ('phone', 390.0, 800.0)]) {
     testWidgets(name, (t) async {
+      forgetPages();
       final key = GlobalKey();
       await t.pumpWidget(
         Align(
@@ -235,6 +236,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 500));
         await shot('dark-live');
         showMigrate(t.element(find.byType(WorkspaceView)), app, first);
+        await t.until('the form', () => find.byType(MigrateForm).evaluate().isNotEmpty);
         await t.pump(const Duration(milliseconds: 500));
         await shot('dark-copy');
         Navigator.pop(t.element(find.byType(MigrateForm)));
@@ -411,7 +413,7 @@ void main() {
       await t.run('CREATE TABLE customers (id integer PRIMARY KEY, name text)');
       await t.run('CREATE TABLE no_longer_used (id integer PRIMARY KEY)');
       ComparePage.show(t.element(find.byType(Home)), app, like).ignore();
-      await t.pump();
+      await t.until('the page', () => find.byType(ComparePage).evaluate().isNotEmpty);
       await t.pump(const Duration(milliseconds: 500));
       await t.tap(find.text('Compare'));
       final compare = t.state<ComparePageState>(find.byType(ComparePage));

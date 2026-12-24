@@ -11,6 +11,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wb_core::driver::{Failure, Session, Target};
@@ -41,6 +42,8 @@ struct App {
     sorted: HashMap<u64, Arc<ResultSet>>,
     /// Work under way, by the number the UI gave it.
     jobs: HashMap<u64, Arc<Progress>>,
+    /// Disconnected, their sessions perhaps not closed yet.
+    leaving: Vec<Arc<Conn>>,
 }
 
 fn app() -> MutexGuard<'static, App> {
@@ -292,7 +295,8 @@ fn answer(q: &Value) -> Result<Value, String> {
             let reads = q["read_only"] == true;
             let opener = if reads { guarded(opener) } else { opener };
             let own = Arc::clone(&opener);
-            let c = Conn::open(Box::new(move || own()) as Opener, limits);
+            let own = Box::new(move || own()) as Opener;
+            let c = if q["later"] == true { Conn::later(own, limits) } else { Conn::open(own, limits) };
             let mut a = app();
             a.conns.insert(id, Arc::new(c));
             a.openers.insert(id, opener);
@@ -343,14 +347,37 @@ fn answer(q: &Value) -> Result<Value, String> {
             let id = number("conn")?;
             let c = {
                 let mut a = app();
+                a.leaving.retain(|c| !c.is_gone());
                 a.openers.remove(&id);
                 a.guarded.remove(&id);
                 a.conns.remove(&id)
             };
             if let Some(c) = c {
                 c.abandon();
+                app().leaving.push(c);
             }
             Value::Null
+        }
+        // The app ends: every connection is closed, those left just before
+        // too; what does not answer is not waited for long.
+        "leave" => {
+            *gate() = None;
+            let all = {
+                let mut a = app();
+                a.runs.clear();
+                a.sorted.clear();
+                a.openers.clear();
+                a.jobs.values().for_each(|j| j.stop.store(true, Ordering::Relaxed));
+                let open: Vec<_> = a.conns.drain().map(|(_, c)| c).collect();
+                open.iter().for_each(|c| c.abandon());
+                a.leaving.drain(..).chain(open).collect::<Vec<_>>()
+            };
+            let until = Instant::now() + Duration::from_secs(3);
+            let left = || all.iter().filter(|c| !c.is_gone()).count();
+            while left() > 0 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            json!(left())
         }
         "run" => {
             let (c, sql) = (conn()?, text("sql")?);

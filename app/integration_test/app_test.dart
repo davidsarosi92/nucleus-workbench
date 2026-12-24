@@ -28,6 +28,7 @@ void main() {
 
   testWidgets('a session: schema, suggestions, a large result, an error, a stop', (t) async {
     t.testTextInput.register(); // on its own only in debug builds
+    forgetPages();
     await t.pumpWidget(const WorkbenchApp());
     await t.tap(find.text('Scratch database'));
     await t.pump();
@@ -158,6 +159,7 @@ void main() {
 
   testWidgets('connections side by side, saved, named and favourite', (t) async {
     t.testTextInput.register();
+    forgetPages();
     await t.pumpWidget(const WorkbenchApp());
     final app = t.app;
     await t.until('what is saved', () => app.trouble == null && app.log.isNotEmpty);

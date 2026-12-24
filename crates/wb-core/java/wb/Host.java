@@ -111,7 +111,10 @@ public final class Host {
         for (;;) {
             int op = in.read();
             switch (op) {
-                case -1 -> System.exit(0); // the workbench is gone: so is its connection
+                case -1, 'B' -> { // the workbench leaves, or is gone: so is its connection
+                    leaveFor(worker);
+                    return;
+                }
                 case 'C' -> {
                     String[] jars = new String[in.readInt()];
                     for (int i = 0; i < jars.length; i++) jars[i] = text();
@@ -151,10 +154,52 @@ public final class Host {
         }
     }
 
+    /** Stops what runs, closes the connection and ends: soon, whatever the driver does. */
+    private void leaveFor(Thread worker) throws InterruptedException {
+        work.clear();
+        work.add(new Object[] {'B'});
+        steps.add('X');
+        Thread stop = new Thread(() -> {
+            Statement s;
+            synchronized (running) {
+                cancelled = Long.MAX_VALUE;
+                s = statement;
+            }
+            try {
+                if (s != null) s.cancel();
+            } catch (Throwable t) {
+                System.err.println("cancel: " + t);
+            }
+        });
+        stop.setDaemon(true);
+        stop.start();
+        worker.join(1200);
+        Runtime.getRuntime().halt(0);
+    }
+
+    /** What is not committed is not wanted: a driver may commit it when closed (Oracle's). */
+    private void bye() {
+        if (connection == null) return;
+        try {
+            if (!connection.getAutoCommit()) connection.rollback();
+        } catch (Throwable t) {
+            System.err.println("rolling back: " + t);
+        }
+        try {
+            connection.close();
+        } catch (Throwable t) {
+            System.err.println("closing: " + t);
+        }
+    }
+
     private void work() {
         try {
             for (;;) {
                 Object[] w = work.take();
+                if ((char) w[0] == 'B') {
+                    bye();
+                    return;
+                }
                 try {
                     switch ((char) w[0]) {
                         case 'C' -> connect((String[]) w[1], (String) w[2], (String) w[3], (Properties) w[4]);

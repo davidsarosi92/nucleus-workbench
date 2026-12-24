@@ -400,12 +400,14 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   @override
   void initState() {
     super.initState();
+    widget.app.guards.add(_leave);
     _draw();
     if (widget.plan != null) unawaited(_place());
   }
 
   @override
   void dispose() {
+    widget.app.guards.remove(_leave);
     drawing?.forget();
     _changes.dispose();
     _text.dispose();

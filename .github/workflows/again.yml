@@ -1,0 +1,30 @@
+name: Again
+
+# GitHub has not always a machine for every job: a run that failed for that
+# alone is started again, a few times.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq '.jobs[]')
+          failed=$(jq -s '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length' <<< "$jobs")
+          unmanned=$(jq -s '[.[] | select(.conclusion == "cancelled" and ((.runner_id // 0) == 0))] | length' <<< "$jobs")
+          echo "$failed failed, $unmanned without a machine"
+          if [ "$failed" = 0 ] && [ "$unmanned" != 0 ]; then
+            sleep 900
+            gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
+          fi

@@ -241,3 +241,32 @@ fn a_live_query_follows_another_session() {
     let t = Target::Local { path: ":memory:live".into(), database: Some("side".into()) };
     assert_eq!(wb_core::connect(&t, &std::env::temp_dir()).unwrap().catalog().unwrap().branch, "side");
 }
+
+#[test]
+fn asleep_until_needed_and_closed_when_left() {
+    let opened = Arc::new(AtomicBool::new(false));
+    let o = Arc::clone(&opened);
+    let c = Conn::later(
+        Box::new(move || {
+            o.store(true, Ordering::Relaxed);
+            let t = Target::Local { path: ":memory:".into(), database: None };
+            wb_core::connect(&t, &std::env::temp_dir())
+        }),
+        limits(),
+    );
+    // One that is not there does not keep it from connecting.
+    c.choose_schema("nowhere_at_all");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!((c.status().link, opened.load(Ordering::Relaxed)), (Link::Asleep, false));
+    c.refresh();
+    until("connected", || c.status().link == Link::Ready && c.status().catalog_version > 0);
+    ok(&c, "SELECT 1");
+    assert!(!c.is_gone());
+    c.abandon();
+    until("closed", || c.is_gone());
+
+    // Never connected: nothing to wait for.
+    let c = Conn::later(Box::new(|| Err(Failure::lost("no"))), limits());
+    c.abandon();
+    assert!(c.is_gone());
+}

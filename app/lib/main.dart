@@ -73,7 +73,9 @@ class HomeState extends State<Home> {
     if (_leaving) return AppExitResponse.cancel;
     _leaving = true;
     try {
-      return mounted && await closeAll(context, app) ? AppExitResponse.exit : AppExitResponse.cancel;
+      if (mounted && await closeAll(context, app)) return AppExitResponse.exit;
+      app.leaving = false;
+      return AppExitResponse.cancel;
     } finally {
       _leaving = false;
     }
@@ -82,7 +84,7 @@ class HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onExitRequested: leave);
+    _life = AppLifecycleListener(onExitRequested: leave, onHide: app.keepPages);
     app.tell = (text) => mounted ? say(context, text) : null;
     app.fail = (why) => mounted ? fail(context, why) : null;
     app.compare = (to, like) => mounted ? ComparePage.show(context, app, to, like: like) : null;
@@ -107,6 +109,7 @@ class HomeState extends State<Home> {
 
   Future<void> _start() async {
     await app.load();
+    if (mounted) await app.restore();
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
     final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
     if (!mounted || url == null || url.scheme != 'nucleus' || url.host.isEmpty) return;
@@ -259,6 +262,7 @@ class LinkDot extends StatelessWidget {
             color: switch (w.linkState) {
               'ready' => const Color(0xFF2DA44E),
               'busy' || 'connecting' => const Color(0xFFD29922),
+              'asleep' => Theme.of(context).colorScheme.outline,
               _ => Theme.of(context).colorScheme.error,
             },
           ),

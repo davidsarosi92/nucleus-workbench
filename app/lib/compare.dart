@@ -32,8 +32,11 @@ class ComparePage extends StatefulWidget {
   /// The one it is to be like, if that is known.
   final Workspace? like;
 
-  static Future<void> show(BuildContext context, AppState app, Workspace w, {Workspace? like}) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ComparePage(app, w, like: like)));
+  static Future<void> show(BuildContext context, AppState app, Workspace w, {Workspace? like}) async {
+    await app.wakeAll();
+    if (!context.mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ComparePage(app, w, like: like)));
+  }
 
   @override
   State<ComparePage> createState() => ComparePageState();

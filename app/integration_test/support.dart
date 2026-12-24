@@ -15,6 +15,9 @@ import 'package:workbench/status_bar.dart';
 /// The app's folder for a test: never the user's own.
 void useOwnFolder() => Core.init(data: Directory.systemTemp.createTempSync('wb-test').path);
 
+/// So that a test does not begin with the pages of the one before.
+void forgetPages() => Core.ask({'op': 'set_setting', 'name': 'pages', 'value': null});
+
 extension Driving on WidgetTester {
   AppState get app => state<HomeState>(find.byType(Home, skipOffstage: false)).app;
   Workspace get workspace => app.active!;

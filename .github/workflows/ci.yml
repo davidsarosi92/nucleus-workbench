@@ -54,25 +54,34 @@ jobs:
             target
           key: test-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/drivers
+          key: drivers-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: drivers-
+      - if: runner.os == 'Linux'
         name: Servers to test against
         run: |
+          mkdir -p ~/drivers
+          # Kept from the last time; a busy server is asked again.
+          get() {
+            if ! echo "$3  $HOME/drivers/$1" | sha256sum -c --status 2>/dev/null; then
+              curl -fsSL --retry 8 --retry-all-errors --retry-max-time 300 -o "$HOME/drivers/$1" "$2"
+              echo "$3  $HOME/drivers/$1" | sha256sum -c
+            fi
+            cp "$HOME/drivers/$1" "$RUNNER_TEMP/$1"
+          }
           docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=test postgres:18
           docker run -d -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=wb -e MYSQL_DATABASE=shop mysql:8.4
           docker run -d -p 127.0.0.1:3307:3306 -e MARIADB_ROOT_PASSWORD=wb -e MARIADB_DATABASE=shop mariadb:11.4
-          curl -fsSL -o "$RUNNER_TEMP/mysql.jar" https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/9.4.0/mysql-connector-j-9.4.0.jar
-          curl -fsSL -o "$RUNNER_TEMP/mariadb.jar" https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.6/mariadb-java-client-3.5.6.jar
-          echo "49ed93c8b2bea9cb0929b85a8a28837b191d0f8eac6919fdcef16e36e2cd53b3  $RUNNER_TEMP/mysql.jar" | sha256sum -c
-          echo "a129703efd7b0f334564d46753de999f09b3a361489a2eb647e6020390981cc9  $RUNNER_TEMP/mariadb.jar" | sha256sum -c
-          curl -fsSL -o "$RUNNER_TEMP/postgresql.jar" https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar
-          echo "2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7  $RUNNER_TEMP/postgresql.jar" | sha256sum -c
+          get mysql.jar https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/9.4.0/mysql-connector-j-9.4.0.jar 49ed93c8b2bea9cb0929b85a8a28837b191d0f8eac6919fdcef16e36e2cd53b3
+          get mariadb.jar https://repo1.maven.org/maven2/org/mariadb/jdbc/mariadb-java-client/3.5.6/mariadb-java-client-3.5.6.jar a129703efd7b0f334564d46753de999f09b3a361489a2eb647e6020390981cc9
+          get postgresql.jar https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar 2a32a9dcbc42d67a50ad3a0de5efd102c8d2be46720045f2cbd6689f160ab7c7
           # Databases the workbench has no profile for.
-          curl -fsSL -o "$RUNNER_TEMP/h2.jar" https://repo1.maven.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar
-          curl -fsSL -o "$RUNNER_TEMP/sqlite.jar" https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.50.3.0/sqlite-jdbc-3.50.3.0.jar
-          curl -fsSL -o "$RUNNER_TEMP/duckdb.jar" https://repo1.maven.org/maven2/org/duckdb/duckdb_jdbc/1.3.2.0/duckdb_jdbc-1.3.2.0.jar
-          echo "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3  $RUNNER_TEMP/h2.jar" | sha256sum -c
-          echo "a3f53a2aa15ae9425a9e793bbe9c8e5288febeb4b65ef5c1a4e80d4c2045cf08  $RUNNER_TEMP/sqlite.jar" | sha256sum -c
-          echo "f327f63e15e49b827966756d8ccc504f615e6abc382b131dcade415b4a920421  $RUNNER_TEMP/duckdb.jar" | sha256sum -c
-          curl -fsSL https://github.com/davidsarosi92/nucleus/releases/download/v0.4.8/nucleus-0.4.8-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          get h2.jar https://repo1.maven.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar 8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3
+          get sqlite.jar https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.50.3.0/sqlite-jdbc-3.50.3.0.jar a3f53a2aa15ae9425a9e793bbe9c8e5288febeb4b65ef5c1a4e80d4c2045cf08
+          get duckdb.jar https://repo1.maven.org/maven2/org/duckdb/duckdb_jdbc/1.3.2.0/duckdb_jdbc-1.3.2.0.jar f327f63e15e49b827966756d8ccc504f615e6abc382b131dcade415b4a920421
+          curl -fsSL --retry 8 --retry-all-errors https://github.com/davidsarosi92/nucleus/releases/download/v0.4.8/nucleus-0.4.8-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
           timeout 60 sh -c 'until pg_isready -h 127.0.0.1; do sleep 1; done'
           # Over TCP: while they set themselves up they listen on a socket only.
           for port in 3306 3307; do

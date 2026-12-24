@@ -503,6 +503,12 @@ impl Session for Nucleus {
     fn breaker(&self) -> Option<Signal> {
         self.breaker.clone()
     }
+
+    fn leave(self: Box<Self>) {
+        // What it leads through, and the engine itself, go after it.
+        let Self { client, _local, _tunnel, .. } = *self;
+        let _ = client.close();
+    }
 }
 
 fn type_name(t: &Type) -> String {

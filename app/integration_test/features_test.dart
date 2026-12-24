@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
@@ -46,7 +47,8 @@ void main() {
   /// asks for, and what a test touches must be in sight there too.
   const window = String.fromEnvironment('WINDOW');
 
-  Future<void> start(WidgetTester t, {bool sized = false}) async {
+  Future<void> start(WidgetTester t, {bool sized = false, bool again = false}) async {
+    if (!again) forgetPages();
     if (window.isNotEmpty && !sized) {
       final [w, h] = [for (final n in window.split('x')) double.parse(n)];
       t.view.devicePixelRatio = 1;
@@ -198,6 +200,7 @@ void main() {
     await t.until('the tables', () => from.tables.length == 2);
     Future<void> copy({required bool branch}) async {
       showMigrate(t.element(find.byType(Home)), t.app, from);
+      await t.until('the form', () => find.byType(MigrateForm).evaluate().isNotEmpty);
       await t.pump(const Duration(milliseconds: 400));
       final f = t.state<MigrateFormState>(find.byType(MigrateForm));
       expect(f.target, to);
@@ -599,19 +602,123 @@ void main() {
     await t.until('it is closed', () => !app.open.contains(three));
     expect(await gone, AppExitResponse.exit);
     await t.pump();
-    await t.run('SELECT * FROM t');
-    expect(two.rows, 1);
+    // Every session is closed.
+    expect(app.open, isEmpty);
 
-    // Nothing to lose: closed at once, though it reads.
-    two.execute('SELECT count(*) FROM generate_series(1, 100000000000)');
+    // A page that only reads is closed at once; the app asks: it is at work.
+    app.leaving = false;
+    final four = app.connect('Four', target: target);
+    await t.until('it', () => four.linkState == 'ready');
+    four.execute('SELECT count(*) FROM generate_series(1, 100000000000)');
     await t.pump();
-    expect(await closePage(home.context, app, two), isTrue);
+    gone = home.leave();
+    await t.pumpUntilSettled();
+    expect(find.textContaining('Four: SELECT count(*)'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect((await gone, four.running), (AppExitResponse.cancel, true));
+    expect(await closePage(home.context, app, four), isTrue);
     await t.pump();
     expect(app.open, isEmpty);
 
     expect(onlyReads('/* a */ -- b\n SELECT 1'), isTrue);
     expect(onlyReads('WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x'), isFalse);
     expect(onlyReads('CALL p()'), isFalse);
+  });
+
+  testWidgets('the pages of the last time are there at the next start', (t) async {
+    await start(t);
+    var home = t.state<HomeState>(find.byType(Home));
+    var app = t.app;
+    final dir = Directory.systemTemp.createTempSync('wb-pages').path;
+    final path = '$dir/a.sql';
+    File(path).writeAsStringSync('SELECT 1;\n');
+    final (:id, warning: _) = await app.save(
+      name: 'Kept',
+      favourite: false,
+      target: {'driver': 'local', 'path': '$dir/db'},
+    );
+    final one = app.connect('Kept', saved: id);
+    await t.until('it', () => one.linkState == 'ready');
+    await t.run('CREATE TABLE only_there (id int)');
+    one.sql.value = const TextEditingValue(
+      text: 'SELECT * FROM only_there WHERE id = :id -- é',
+      selection: TextSelection.collapsed(offset: 6),
+    );
+    one.params.single
+      ..type = 'number'
+      ..value = '7'
+      ..said = true;
+    one.gave(one.params.single);
+    // A file, changed and not saved; one with a password; one in memory.
+    final two = app.another(one);
+    await openSqlAt(home.context, app, two, path);
+    two.sql.text = 'SELECT 2;\n';
+    final secret = {
+      'driver': 'nucleus',
+      'host': '127.0.0.1',
+      'port': 1,
+      'user': 'u',
+      'database': 'd',
+      'password': 'hidden-7',
+    };
+    app.connect('Far', target: secret).sql.text = "SELECT 'far'";
+    app.scratch('Scratch').sql.text = "SELECT 'scratch'";
+    app.scratch('Empty');
+    app.show(one);
+    await t.pump();
+
+    // Left: nothing is lost, so nothing is asked, though a file is not saved.
+    expect(await home.leave(), AppExitResponse.exit);
+    final there = jsonEncode(Core.ask({'op': 'setting', 'name': 'pages'}));
+    expect((there.contains('far'), there.contains('hidden-7')), (true, false));
+
+    // The next start.
+    await t.pumpWidget(const SizedBox());
+    await start(t, again: true);
+    home = t.state<HomeState>(find.byType(Home));
+    app = t.app;
+    await t.until('the pages', () => app.open.length == 3 && app.active != null);
+    expect([for (final w in app.open) w.title], ['Kept', 'Kept (2)', 'Scratch']);
+    final first = app.active!;
+    expect((first, first.run), (app.open.first, null));
+    await t.until('its connection', () => first.linkState == 'ready');
+    expect(first.sql.text, 'SELECT * FROM only_there WHERE id = :id -- é');
+    expect(first.sql.selection.baseOffset, 6);
+    expect((first.params.single.type, first.params.single.value), ('number', '7'));
+    first.executeAll();
+    await t.until('its end', () => first.run != null && !first.running);
+    expect(first.phase, 'done', reason: '${first.error}');
+    // The others connect when they are turned to.
+    final other = app.open[1];
+    expect((other.linkState, other.file?.path, other.edited), ('asleep', path, true));
+    expect((app.open[2].linkState, app.open[2].sql.text), ('asleep', "SELECT 'scratch'"));
+    app.show(other);
+    await t.until('the second', () => other.linkState == 'ready');
+    expect(other.sql.text, 'SELECT 2;\n');
+
+    // The one with a password waits for it.
+    app.show(null);
+    await t.pumpUntilSettled();
+    await t.reach(find.textContaining('It comes back when you give the password'));
+    expect(find.widgetWithText(TextField, 'Far'), findsOneWidget);
+    Navigator.pop(t.element(find.byType(ConnectionForm)));
+    await t.pumpUntilSettled();
+    final far = app.connect('Far', target: secret);
+    expect((far.sql.text, app.held.length), ("SELECT 'far'", 0));
+
+    // Not kept when that is not wanted: then what is not saved is asked about.
+    await app.setKeeps(false);
+    expect(Core.ask({'op': 'setting', 'name': 'pages'}), isNull);
+    final gone = home.leave();
+    await t.pumpUntilSettled();
+    expect(find.text('Save a.sql?'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect(await gone, AppExitResponse.cancel);
+    await app.setKeeps(true);
+    await app.forget(app.saved.single);
+    other.sql.text = other.file!.text;
   });
 
   testWidgets('SQL files, a backup made and loaded, a result as INSERTs', (t) async {
@@ -1157,6 +1264,7 @@ void main() {
     await t.run('CREATE TABLE customers (id int PRIMARY KEY)');
     await t.run('CREATE TABLE unknown (id int PRIMARY KEY)');
     ComparePage.show(t.element(find.byType(Home)), app, two).ignore();
+    await t.until('the page', () => find.byType(ComparePage).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     final compare = t.state<ComparePageState>(find.byType(ComparePage));
     expect(compare.from!.w, w);
@@ -1186,6 +1294,7 @@ void main() {
 
   testWidgets('rows changed, found, and a connection kept from harm', (t) async {
     t.testTextInput.register();
+    forgetPages();
     await t.pumpWidget(const WorkbenchApp());
     await t.until('what is saved', () => t.app.trouble == null);
     final w = t.app.scratch('E');
@@ -1537,6 +1646,7 @@ void main() {
 
   testWidgets('a file of rows into a new table, and into one that is there', (t) async {
     t.testTextInput.register();
+    forgetPages();
     await t.pumpWidget(const WorkbenchApp());
     await t.until('what is saved', () => t.app.trouble == null);
     final w = t.app.scratch('I');

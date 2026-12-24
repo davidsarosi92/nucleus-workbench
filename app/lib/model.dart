@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show TextEditingValue, TextSelection;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'agents.dart';
@@ -16,6 +18,8 @@ import 'edits.dart';
 import 'status_bar.dart' show count;
 import 'tour.dart';
 import 'words.dart';
+
+part 'pages.dart';
 
 /// Memory a result may take before its rows go to a file.
 final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 << 20;
@@ -297,6 +301,31 @@ class AppState extends ChangeNotifier {
   /// How results are exported unless said otherwise.
   ExportOptions export = const ExportOptions({});
 
+  /// The pages open are written down, for the next start.
+  bool keeps = true;
+
+  /// Those of the last time whose password is not known, as they were kept:
+  /// they come back when their address is connected again.
+  List<Map<String, Object?>> held = [];
+  bool _restored = false;
+  Timer? _keeping;
+  String? _keptAs;
+  Future<bool> _writing = Future.value(true);
+
+  /// The app is asked to end: what was written down stays as it was then.
+  bool _leaving = false;
+  set leaving(bool on) {
+    _leaving = on;
+    if (!on) touch();
+  }
+
+  /// Asked before the app ends, the last first; false: it stays.
+  final guards = <Future<bool> Function()>[];
+
+  void changed() {
+    if (!_disposed) notifyListeners();
+  }
+
   /// Why nothing can be remembered, if so.
   String? trouble;
 
@@ -350,6 +379,7 @@ class AppState extends ChangeNotifier {
       final d = await Core.slow({'op': 'setting', 'name': 'declined'});
       final r = await Core.slow({'op': 'setting', 'name': 'runs_all'});
       final k = await Core.slow({'op': 'setting', 'name': 'asks'});
+      final p = await Core.slow({'op': 'setting', 'name': 'keeps_pages'});
       if (_disposed) return;
       themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
       if (g is String && g != language.value) await speak(g);
@@ -359,6 +389,7 @@ class AppState extends ChangeNotifier {
       offers = o != false;
       runsAll = r == true;
       asks = k != false;
+      keeps = p != false;
       if (d is List) _declined = d.cast();
       if (connections == _connectionsRead) {
         saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
@@ -496,21 +527,29 @@ class AppState extends ChangeNotifier {
   }
 
   Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch}) {
+    final w = _add(name, target: target, saved: saved, branch: branch);
+    _give(w);
+    active = w;
+    notifyListeners();
+    touch();
+    return w;
+  }
+
+  Workspace _add(String name, {Map<String, Object?>? target, String? saved, String? branch, bool asleep = false}) {
     final base = branch == null ? name : '$name · $branch';
     var title = base;
     for (var n = 2; open.any((w) => w.title == title); n++) {
       title = '$base ($n)';
     }
-    final w = Workspace(this, name, title, target: target, saved: saved, branch: branch);
+    final w = Workspace(this, name, title, target: target, saved: saved, branch: branch, asleep: asleep);
     open.add(w);
-    active = w;
-    notifyListeners();
     return w;
   }
 
   void show(Workspace? w) {
-    active = w;
+    active = w?..wake();
     notifyListeners();
+    touch();
   }
 
   void close(Workspace w) {
@@ -518,7 +557,9 @@ class AppState extends ChangeNotifier {
     if (i < 0) return;
     open.removeAt(i);
     if (active == w) active = open.isEmpty ? null : open[i.clamp(0, open.length - 1)];
+    active?.wake();
     notifyListeners();
+    touch();
     // After the frame that stops showing it.
     scheduleMicrotask(w.dispose);
   }
@@ -526,6 +567,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _keeping?.cancel();
     agents.dispose();
     for (final w in open) {
       w.dispose();
@@ -538,7 +580,7 @@ class AppState extends ChangeNotifier {
 /// them. The core is asked for news while there may be some: ten times a
 /// second at work, once a second at rest.
 class Workspace extends ChangeNotifier {
-  Workspace(this._app, this._name, this.title, {this._target, this._saved, String? branch})
+  Workspace(this._app, this._name, this.title, {this._target, this._saved, String? branch, bool asleep = false})
     : _openedBranch = branch,
       readOnly = _setting(_app, _target, _saved, 'read_only') == true,
       mark = _setting(_app, _target, _saved, 'mark') as String?,
@@ -546,6 +588,7 @@ class Workspace extends ChangeNotifier {
         target: _target,
         saved: _saved,
         branch: branch,
+        later: asleep,
         readOnly: _setting(_app, _target, _saved, 'read_only') == true,
         temp: Directory.systemTemp.path,
         memory: resultMemory,
@@ -581,10 +624,10 @@ class Workspace extends ChangeNotifier {
   SavedQuery? query;
 
   /// What its file or query has, if it is of one.
-  String? get _kept => file?.text ?? query?.sql;
+  String? get _original => file?.text ?? query?.sql;
 
   /// Its file's or query's text was changed here.
-  bool get edited => _kept != null && sql.text != _kept;
+  bool get edited => _original != null && sql.text != _original;
 
   /// What it is called on its tab.
   String get label => switch (file?.name ?? query?.name) {
@@ -596,6 +639,7 @@ class Workspace extends ChangeNotifier {
     file = f;
     query = null;
     if (f != null && sql.text != f.text) sql.text = f.text;
+    _app.touch();
     notifyListeners();
   }
 
@@ -615,6 +659,7 @@ class Workspace extends ChangeNotifier {
         _readParams();
       }
     }
+    _app.touch();
     notifyListeners();
   }
 
@@ -630,6 +675,7 @@ class Workspace extends ChangeNotifier {
 
   void _typed() {
     if (sql.text == _read) return;
+    _app.touch();
     final had = params.map((p) => p.name).join(' ');
     _readParams();
     if (had != params.map((p) => p.name).join(' ')) notifyListeners();
@@ -658,6 +704,7 @@ class Workspace extends ChangeNotifier {
   /// A value or a type was changed.
   void gave(QueryParam p) {
     p.wrong = null;
+    _app.touch();
     notifyListeners();
   }
 
@@ -1535,7 +1582,12 @@ class Workspace extends ChangeNotifier {
     _timer = Timer(const Duration(milliseconds: 50), poll);
   }
 
+  /// The schema the user chose, if one.
+  String? _chosenSchema;
+
   void chooseSchema(String name) {
+    _chosenSchema = name;
+    _app.touch();
     Core.chooseSchema(conn, name);
     poll();
   }
@@ -1592,7 +1644,7 @@ class Workspace extends ChangeNotifier {
   void _record() {
     final now = DateTime.now();
     final state = linkState == 'busy' ? 'ready' : linkState;
-    if (state != _linked && state != 'connecting') {
+    if (state != _linked && state != 'connecting' && state != 'asleep') {
       _linked = state;
       final e = (link!['error'] as Map?)?['message'] as String?;
       _app.record(

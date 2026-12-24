@@ -46,6 +46,32 @@ stopped first, and you are asked when a transaction is open or a write is
 running.  The live sessions show what each runs and what waits, with a
 Stop beside each.
 
+## Leaving, and coming back
+
+**The pages are there again at the next start**: the text in each editor,
+saved or not, the cursor, its file or kept query, the values of its
+parameters, its schema.  They are written down a moment after each change,
+so a crash costs a second of typing at most.  Results are not kept, and
+nothing is run again.
+
+- Only the page you see connects; the others when you turn to them.
+- A connection that is not saved has no password to come back with: its
+  pages wait under **From the last time** on the first page, until you give
+  it.
+- A scratch database is empty again; the text of its page is there.
+
+The text stays on this computer, in the app's own folder, as you typed it:
+a password written into a statement too.  **Settings › Queries › Open the
+pages of the last time** turns it off, and removes what was kept.
+
+**Quitting asks first** when something is at work: a statement, an export,
+a copy, a backup, an agent's change; and, page by page, when a transaction
+is open, a write is running or changed rows are not saved.  A design or a
+diagram that is not saved is asked about too.  Then every session is
+closed: what runs is stopped, an open transaction is rolled back, and the
+server is told goodbye.  One that does not answer is left after three
+seconds.
+
 ## Running
 
 | | |

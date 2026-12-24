@@ -219,6 +219,18 @@ class _Queries extends StatelessWidget {
         onChanged: app.setRunsAll,
       ),
       const SizedBox(height: 8),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(tr('Open the pages of the last time')),
+        subtitle: Text(
+          tr(
+            'What is in the editors is kept on this computer and is there again at the next start, saved or not. Nothing is run again.',
+          ),
+        ),
+        value: app.keeps,
+        onChanged: app.setKeeps,
+      ),
+      const SizedBox(height: 8),
       _offers(),
       const SizedBox(height: 8),
       SwitchListTile(

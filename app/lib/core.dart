@@ -104,12 +104,14 @@ abstract final class Core {
   /// Another folder than the user's own, passwords kept in memory: for tests.
   static void init({required String data}) => _ask({'op': 'init', 'data': data, 'forgetful': true});
 
-  /// [target] or the [saved] connection's id; [branch]: of its database.
+  /// [target] or the [saved] connection's id; [branch]: of its database;
+  /// [later]: when it is first needed.
   static int connect({
     Map<String, Object?>? target,
     String? saved,
     String? branch,
     bool readOnly = false,
+    bool later = false,
     required String temp,
     required int memory,
   }) => _ask({
@@ -118,6 +120,7 @@ abstract final class Core {
     'saved': saved,
     'branch': branch,
     'read_only': readOnly,
+    'later': later,
     'temp': temp,
     'memory': memory,
   }) as int;

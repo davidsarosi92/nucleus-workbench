@@ -58,7 +58,7 @@
 | `sql`, `colour`, `complete` | tokens and statements by dialect; what each word is, for the editor; suggestions |
 | `pretty` | SQL laid out; given back unchanged unless every token is still there |
 | `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
-| `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
+| `home` | the app's own nucleus: connections, queries, log, settings, the pages left open; the keychain |
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
 | `import` | CSV, Excel and JSON read row by row, types guessed, into a table |
 | `gate`, `place` | AI agents: an MCP server on `127.0.0.1`, both of its protocol's eras; its tools, the changes that wait for the user; where its port and key are written |
@@ -95,7 +95,13 @@ back as an error, not as the app's end.
 `model.dart` holds the state: `AppState` (connections, pages, queries,
 settings) and `Workspace` (one page: its session, text, results).
 A page works with one result (`run`) and may show another (`beside`); those
-`pinned` outlive the next run.  `main.dart` lays it out, wide or as a phone's parts; `ui.dart` has
+`pinned` outlive the next run.  `pages.dart` writes the open
+pages into the settings, without passwords, and opens them at the next
+start: they are `asleep` (`Conn::later` in the core) until shown.
+`closing.dart` asks before a page or the app goes; a page that holds work
+of its own adds itself to `AppState.guards`.  At the end `leave` closes
+every session: `Session::leave` says goodbye, `Conn::abandon` breaks off
+what does not end.  `main.dart` lays it out, wide or as a phone's parts; `ui.dart` has
 the buttons, messages and empty states all pages share (the rules are in
 `CONTRIBUTING.md`); the other files are a
 panel or a dialog each.  `core.dart` is the only one that talks to the core.

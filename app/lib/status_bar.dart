@@ -88,6 +88,7 @@ class StatusBar extends StatelessWidget {
       return '${j.stopping ? tr('Stopping') : j.what}$part';
     }
     if (w.linkState == 'connecting') return tr('Connecting · {0}', [since]);
+    if (w.linkState == 'asleep') return tr('Not connected yet');
     if (w.linkState == 'lost' && !w.running) {
       return tr('Connection lost: {0}', [(w.link?['error'] as Map?)?['message'] ?? tr('unknown reason')]);
     }
@@ -140,6 +141,7 @@ class StatusBar extends StatelessWidget {
     final dot = switch (w.linkState) {
       'ready' => const Color(0xFF2DA44E),
       'busy' || 'connecting' => const Color(0xFFD29922),
+      'asleep' => c.outline,
       _ => c.error,
     };
     final state = switch (txn) {

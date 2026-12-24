@@ -59,7 +59,7 @@ through their makers' drivers.
 - **Safe**: passwords in the system's keychain, TLS with client
   certificates, databases behind an SSH server; production asked about
   before each change, connections that only read; nothing uncommitted closed unasked, a write that broke off
-  never repeated by itself.
+  never repeated by itself; your pages there again at the next start.
 - **One app everywhere**: macOS, Linux, Windows, and a layout for phones.
   Light and dark.  In English, German, Spanish, French, Italian and
   Hungarian.

@@ -301,11 +301,13 @@ class DesignPageState extends State<DesignPage> {
   @override
   void initState() {
     super.initState();
+    widget.app.guards.add(_may);
     _load();
   }
 
   @override
   void dispose() {
+    widget.app.guards.remove(_may);
     _soon?.cancel();
     super.dispose();
   }
@@ -386,7 +388,12 @@ class DesignPageState extends State<DesignPage> {
     if (ok) Navigator.pop(context);
   }
 
-  Future<void> _leave() async {
+  /// Whether the page may go: nothing was changed, or it is not wanted.
+  Future<bool> _may() async {
+    while (_busy) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (!mounted) return true;
     if (_planned
         ? jsonEncode(draft!.after) != _first
         : statements.isNotEmpty && draft?.before != null ||
@@ -398,9 +405,13 @@ class DesignPageState extends State<DesignPage> {
           actions: [cancelButton(context), MainButton(tr('Discard'), () => Navigator.pop(context, true), loses: true)],
         ),
       );
-      if (yes != true) return;
+      if (yes != true) return false;
     }
-    if (mounted) Navigator.pop(context);
+    return true;
+  }
+
+  Future<void> _leave() async {
+    if (await _may() && mounted) Navigator.pop(context);
   }
 
   // ------------------------------------------------------------- the parts

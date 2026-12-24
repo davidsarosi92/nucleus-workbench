@@ -15,17 +15,21 @@ import 'status_bar.dart';
 import 'words.dart';
 import 'ui.dart';
 
-Future<void> showMigrate(BuildContext context, AppState app, Workspace from, {DbTable? table}) => showDialog(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) => Dialog(
-    insetPadding: const EdgeInsets.all(16),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
-      child: MigrateForm(app, from, table: table),
+Future<void> showMigrate(BuildContext context, AppState app, Workspace from, {DbTable? table}) async {
+  await app.wakeAll();
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
+        child: MigrateForm(app, from, table: table),
+      ),
     ),
-  ),
-);
+  );
+}
 
 class MigrateForm extends StatefulWidget {
   const MigrateForm(this.app, this.from, {super.key, this.table});

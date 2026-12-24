@@ -65,6 +65,39 @@ class ConnectionsPage extends StatelessWidget {
     ),
   );
 
+  Widget _heldTile(BuildContext context, List<Map<String, Object?>> pages) {
+    final (name, target) = (pages.first['name'] as String, (pages.first['target'] as Map).cast<String, Object?>());
+    return ListTile(
+      onTap: () => showConnectionForm(context, app, again: (name: name, target: target)),
+      leading: DbMark(target, size: 26),
+      title: Text(name),
+      subtitle: Text(
+        pages.length == 1
+            ? tr('One page. It comes back when you give the password.')
+            : tr('{0} pages. They come back when you give the password.', [pages.length]),
+      ),
+      trailing: IconButton(
+        tooltip: tr('Discard'),
+        icon: const Icon(Icons.close),
+        onPressed: () async {
+          final yes = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              scrollable: true,
+              title: Text(tr('Discard the pages of “{0}”?', [name])),
+              content: SqlView(null, pages.map((p) => p['sql']).join('\n\n'), maxLines: 8),
+              actions: [
+                cancelButton(context),
+                MainButton(tr('Discard'), () => Navigator.pop(context, true), loses: true),
+              ],
+            ),
+          );
+          if (yes == true) app.dropHeld(pages);
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
@@ -139,6 +172,8 @@ class ConnectionsPage extends StatelessWidget {
             if (app.open.isNotEmpty || app.copies.isNotEmpty) head(tr('Live sessions')),
             for (final j in app.copies) CopyTile(j, key: ObjectKey(j)),
             for (final w in app.open) SessionTile(app, w, key: ObjectKey(w)),
+            if (app.held.isNotEmpty) head(tr('From the last time')),
+            for (final p in app.heldPlaces) _heldTile(context, p),
             if (favourites.isNotEmpty) head(tr('Favourites')),
             for (final c in favourites) _tile(context, c),
             if (others.isNotEmpty) head(favourites.isEmpty ? tr('Connections') : tr('Others')),
@@ -212,29 +247,37 @@ Future<String?> addDriver(BuildContext context) async {
   return d['id'] as String;
 }
 
-Future<void> showConnectionForm(BuildContext context, AppState app, {SavedConnection? edit}) => showDialog(
+Future<void> showConnectionForm(
+  BuildContext context,
+  AppState app, {
+  SavedConnection? edit,
+  ({String name, Map<String, Object?> target})? again,
+}) => showDialog(
   context: context,
   builder: (_) => Dialog(
     insetPadding: const EdgeInsets.all(16),
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 520),
-      child: ConnectionForm(app, edit: edit),
+      child: ConnectionForm(app, edit: edit, again: again),
     ),
   ),
 );
 
 class ConnectionForm extends StatefulWidget {
-  const ConnectionForm(this.app, {super.key, this.edit});
+  const ConnectionForm(this.app, {super.key, this.edit, this.again});
   final AppState app;
   final SavedConnection? edit;
+
+  /// Not saved, connected before: only its password is to be given.
+  final ({String name, Map<String, Object?> target})? again;
 
   @override
   State<ConnectionForm> createState() => _ConnectionFormState();
 }
 
 class _ConnectionFormState extends State<ConnectionForm> {
-  late final Map<String, Object?> _t = widget.edit?.target ?? const {};
-  late final _name = TextEditingController(text: widget.edit?.name);
+  late final Map<String, Object?> _t = widget.edit?.target ?? widget.again?.target ?? const {};
+  late final _name = TextEditingController(text: widget.edit?.name ?? widget.again?.name);
   late final _host = TextEditingController(text: '${_t['host'] ?? '127.0.0.1'}');
   late final _port = TextEditingController(text: '${_t['port'] ?? 20035}');
   late final _database = TextEditingController(text: '${_t['database'] ?? 'nucleus'}');

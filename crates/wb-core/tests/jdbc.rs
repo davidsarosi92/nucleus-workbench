@@ -40,6 +40,48 @@ fn row(r: &Run, columns: usize) -> Vec<String> {
     (0..columns).map(|c| set.value(0, c).unwrap().unwrap_or("NULL".into())).collect()
 }
 
+/// Left with a transaction open: rolled back, and the server told goodbye.
+fn leaves_properly(make: impl Fn(bool) -> Conn) {
+    let open = || make(false);
+    let (c, other) = (open(), open());
+    ok(&other, "DROP SCHEMA IF EXISTS wb_left CASCADE");
+    // Of its own: other tests read the schemas they share meanwhile.
+    ok(&other, "CREATE SCHEMA wb_left");
+    ok(&other, "CREATE TABLE wb_left.t (id int)");
+    ok(&c, "BEGIN");
+    ok(&c, "INSERT INTO wb_left.t VALUES (1)");
+    let pid = row(&ok(&c, "SELECT pg_backend_pid()"), 1).remove(0);
+    let from = Instant::now();
+    c.abandon();
+    until("closed", || c.is_gone());
+    assert!(from.elapsed() < Duration::from_millis(1200), "{:?}", from.elapsed());
+    until("the server's end of it", || {
+        row(&ok(&other, &format!("SELECT count(*) FROM pg_stat_activity WHERE pid = {pid}")), 1)[0] == "0"
+    });
+    assert_eq!(row(&ok(&other, "SELECT count(*) FROM wb_left.t"), 1)[0], "0");
+    // Asleep, and told its schema first: it is in it when it connects.
+    let later = make(true);
+    later.choose_schema("wb_left");
+    assert_eq!(later.status().link, Link::Asleep);
+    assert_eq!(row(&ok(&later, "SELECT current_schema()"), 1)[0], "wb_left");
+    // In the middle of a statement too.
+    let long = c_running(&open);
+    let from = Instant::now();
+    long.abandon();
+    until("closed", || long.is_gone());
+    assert!(from.elapsed() < Duration::from_secs(3), "{:?}", from.elapsed());
+    ok(&other, "DROP SCHEMA wb_left CASCADE");
+}
+
+fn c_running(open: &impl Fn() -> Conn) -> Conn {
+    let c = open();
+    ok(&c, "SELECT 1");
+    let r = c.run("SELECT pg_sleep(60)", 0);
+    until("it runs", || r.status().phase == Phase::Waiting);
+    std::thread::sleep(Duration::from_millis(100));
+    c
+}
+
 #[test]
 fn postgresqls_driver() {
     let var = |k: &str| std::env::var(k).ok();
@@ -63,6 +105,15 @@ fn postgresqls_driver() {
     let limits = Limits { spill: std::env::temp_dir(), memory: 16 << 20 };
     let (to_url, to_user, to_password) = (url.clone(), user.clone(), password.clone());
     let (at, id) = (data.clone(), d.id.clone());
+    leaves_properly(|later| {
+        let (at, id, limits) = (at.clone(), id.clone(), limits.clone());
+        let (url, user, password) = (url.clone(), user.clone(), password.clone());
+        let open: Opener = Box::new(move || {
+            let l = Library::open(&at).map_err(Failure::lost)?;
+            Ok(Box::new(Jdbc::connect(&l, &id, &url, &user, &password)?))
+        });
+        if later { Conn::later(open, limits) } else { Conn::open(open, limits) }
+    });
     let c = Conn::open(
         Box::new(move || {
             let l = Library::open(&at).map_err(Failure::lost)?;
