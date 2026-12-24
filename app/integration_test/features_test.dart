@@ -281,11 +281,18 @@ void main() {
     /// Chooses from a menu, once it is there: a slow machine takes its time.
     Future<void> choose(String field, String item) async {
       final before = find.text(item).evaluate().length;
-      await t.tap(find.text(field));
-      await t.until('the menu', () => find.text(item).evaluate().length > before);
-      await t.pumpAndSettle();
-      await t.tap(find.text(item).last);
-      await t.pumpAndSettle();
+      // It is in the field then; a tap a slow machine lost is made again.
+      for (var i = 0; i < 3; i++) {
+        await t.tap(find.text(field));
+        await t.until('the menu', () => find.text(item).evaluate().length > before);
+        await t.pumpUntilSettled();
+        await t.pumpAndSettle();
+        await t.tap(find.text(item).last);
+        await t.pumpUntilSettled();
+        await t.pumpAndSettle();
+        if (find.text(item).evaluate().length > before) return;
+      }
+      fail('$item was not chosen for $field: ${d.problem}');
     }
 
     await choose('Refers to', 'customers');

@@ -404,9 +404,9 @@ impl Kind {
                 Admin {
                     kind: self,
                     load: if maria {
-                        "SELECT LOWER(VARIABLE_NAME) AS name, CAST(VARIABLE_VALUE AS DOUBLE) AS value FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ('Threads_connected', 'Threads_running', 'Questions', 'Com_commit', 'Com_rollback', 'Innodb_row_lock_current_waits', 'Innodb_deadlocks', 'Innodb_rows_read', 'Slow_queries', 'Bytes_sent', 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_bytes_data')"
+                        "SELECT LOWER(VARIABLE_NAME) AS name, CAST(VARIABLE_VALUE AS DOUBLE) AS value FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME IN ('Threads_connected', 'Threads_running', 'Questions', 'Com_commit', 'Com_rollback', 'Innodb_row_lock_current_waits', 'Innodb_deadlocks', 'Rows_read', 'Slow_queries', 'Bytes_sent', 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_bytes_data')"
                     } else {
-                        "SELECT LOWER(VARIABLE_NAME) AS name, CAST(VARIABLE_VALUE AS DOUBLE) AS value FROM performance_schema.global_status WHERE VARIABLE_NAME IN ('Threads_connected', 'Threads_running', 'Questions', 'Com_commit', 'Com_rollback', 'Innodb_row_lock_current_waits', 'Innodb_rows_read', 'Slow_queries', 'Bytes_sent', 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_bytes_data') UNION ALL SELECT 'innodb_deadlocks', CAST(COUNT AS DOUBLE) FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks'"
+                        "SELECT LOWER(VARIABLE_NAME) AS name, CAST(VARIABLE_VALUE AS DOUBLE) AS value FROM performance_schema.global_status WHERE VARIABLE_NAME IN ('Threads_connected', 'Threads_running', 'Questions', 'Innodb_row_lock_current_waits', 'Innodb_rows_read', 'Slow_queries', 'Bytes_sent', 'Innodb_buffer_pool_read_requests', 'Innodb_buffer_pool_reads', 'Innodb_buffer_pool_bytes_data') UNION ALL SELECT REPLACE(EVENT_NAME, 'statement/sql/', 'com_'), CAST(COUNT_STAR AS DOUBLE) FROM performance_schema.events_statements_summary_global_by_event_name WHERE EVENT_NAME IN ('statement/sql/commit', 'statement/sql/rollback') UNION ALL SELECT 'innodb_deadlocks', CAST(COUNT AS DOUBLE) FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks'"
                     },
                     measures: vec![
                         m("threads_connected", "Sessions"),
@@ -417,7 +417,7 @@ impl Kind {
                         grows("com_commit", "Commits"),
                         grows("com_rollback", "Rollbacks"),
                         alarm(grows("slow_queries", "Slow statements")),
-                        grows("innodb_rows_read", "Rows read"),
+                        grows(if maria { "rows_read" } else { "innodb_rows_read" }, "Rows read"),
                         unit(grows("bytes_sent", "Sent"), "bytes"),
                         unit(m("innodb_buffer_pool_bytes_data", "Cache"), "bytes"),
                         grows("innodb_buffer_pool_read_requests", "Cache reads"),
@@ -433,7 +433,7 @@ impl Kind {
                     cancel: true,
                     end: true,
                     roles: if maria {
-                        "SELECT CASE WHEN u.is_role = 'Y' THEN u.User ELSE CONCAT(u.User, '@', u.Host) END AS name, u.is_role = 'N' AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(m.Role SEPARATOR ', ') FROM mysql.roles_mapping m WHERE m.User = u.User AND m.Host = u.Host) AS member_of, u.User IN ('mariadb.sys', 'PUBLIC') AS built_in, u.is_role = 'N' AS account FROM mysql.user u ORDER BY built_in, name"
+                        "SELECT CASE WHEN u.is_role = 'Y' THEN u.User ELSE CONCAT(u.User, '@', u.Host) END AS name, (u.is_role = 'N' AND NOT EXISTS (SELECT 1 FROM mysql.global_priv g WHERE g.User = u.User AND g.Host = u.Host AND JSON_VALUE(g.Priv, '$.account_locked') IN ('1', 'true'))) AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(m.Role SEPARATOR ', ') FROM mysql.roles_mapping m WHERE m.User = u.User AND m.Host = u.Host) AS member_of, u.User IN ('mariadb.sys', 'PUBLIC') AS built_in, u.is_role = 'N' AS account FROM mysql.user u ORDER BY built_in, name"
                     } else {
                         "SELECT CONCAT(u.User, '@', u.Host) AS name, u.account_locked = 'N' AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(CONCAT(e.FROM_USER, '@', e.FROM_HOST) SEPARATOR ', ') FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host) AS member_of, u.User IN ('mysql.sys', 'mysql.session', 'mysql.infoschema') AS built_in, 1 = 1 AS account FROM mysql.user u ORDER BY built_in, name"
                     },
@@ -538,9 +538,11 @@ impl Kind {
                 "SELECT k.kind, k.object, a.privilege_type AS privilege, a.is_grantable AS grantable FROM pg_roles r, (SELECT CASE relkind WHEN 'S' THEN 'sequence' WHEN 'v' THEN 'view' WHEN 'm' THEN 'view' ELSE 'table' END AS kind, c.oid::regclass::text AS object, c.relacl AS acl FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') UNION ALL SELECT 'schema', quote_ident(nspname), nspacl FROM pg_namespace UNION ALL SELECT 'database', quote_ident(datname), datacl FROM pg_database UNION ALL SELECT 'function', oid::regprocedure::text, proacl FROM pg_proc WHERE pronamespace <> 'pg_catalog'::regnamespace) k, LATERAL aclexplode(k.acl) a WHERE r.rolname = {r} AND a.grantee = r.oid ORDER BY 1, 2, 3"
             ),
             Self::Mysql | Self::Mariadb => {
-                let g = lit(self, &self.account(role));
+                // A role's host is empty where roles have none.
+                let a = self.account(role);
+                let g = format!("({}, {})", lit(self, &a), lit(self, &format!("{a}@''")));
                 format!(
-                    "SELECT 'server' AS kind, '*.*' AS object, PRIVILEGE_TYPE AS privilege, IS_GRANTABLE = 'YES' AS grantable FROM information_schema.USER_PRIVILEGES WHERE GRANTEE = {g} UNION ALL SELECT 'schema', TABLE_SCHEMA, PRIVILEGE_TYPE, IS_GRANTABLE = 'YES' FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE = {g} UNION ALL SELECT 'table', CONCAT(TABLE_SCHEMA, '.', TABLE_NAME), PRIVILEGE_TYPE, IS_GRANTABLE = 'YES' FROM information_schema.TABLE_PRIVILEGES WHERE GRANTEE = {g} ORDER BY 1, 2, 3"
+                    "SELECT 'server' AS kind, '*.*' AS object, PRIVILEGE_TYPE AS privilege, IS_GRANTABLE = 'YES' AS grantable FROM information_schema.USER_PRIVILEGES WHERE GRANTEE IN {g} UNION ALL SELECT 'schema', TABLE_SCHEMA, PRIVILEGE_TYPE, IS_GRANTABLE = 'YES' FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE IN {g} UNION ALL SELECT 'table', CONCAT(TABLE_SCHEMA, '.', TABLE_NAME), PRIVILEGE_TYPE, IS_GRANTABLE = 'YES' FROM information_schema.TABLE_PRIVILEGES WHERE GRANTEE IN {g} ORDER BY 1, 2, 3"
                 )
             }
             Self::Sqlserver => format!(
