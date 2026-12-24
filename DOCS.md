@@ -53,6 +53,7 @@
 | `sort` | a result in another order, runs merged from disk |
 | `filter`, `edit`, `guard` | rows of a result chosen; changed rows as statements, all or none; what writes, what is dangerous |
 | `sql`, `complete` | tokens and statements by dialect; suggestions |
+| `pretty` | SQL laid out; given back unchanged unless every token is still there |
 | `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
 | `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
@@ -60,6 +61,8 @@
 | `tunnel` | a database behind an SSH server, whose key must be known |
 | `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
 | `design` | a table as data, and the statements that make or change it, by database |
+| `objects` | views, functions, procedures, triggers: listed, and told as the script that makes them again |
+| `compare` | two schemas' designs, and the statements that make one like the other |
 | `diagram` | the schema's layout, and its SVG |
 | `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
 | `migrate` | tables from one database into another |

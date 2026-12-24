@@ -364,6 +364,8 @@ class _ValueSheetState extends State<ValueSheet> {
   String? _was;
   String? _error;
 
+  late final _related = widget.w.related(widget.run, widget.row, widget.column);
+
   /// Why it cannot be changed.
   late final String? _why = widget.w.cannotEdit(widget.run, widget.column);
 
@@ -445,6 +447,27 @@ class _ValueSheetState extends State<ValueSheet> {
                   enableSuggestions: false,
                   onChanged: (_) => _null ? setState(() => _null = false) : null,
                   decoration: InputDecoration(border: const OutlineInputBorder(), hintText: _null ? 'NULL' : null),
+                ),
+              ),
+            if (_ready && _related.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final r in _related)
+                      ActionChip(
+                        avatar: const Icon(Icons.link, size: 16),
+                        label: Text(r.label),
+                        onPressed: widget.w.running
+                            ? null
+                            : () {
+                                Navigator.pop(context);
+                                widget.w.go(widget.run, r.sql);
+                              },
+                      ),
+                  ],
                 ),
               ),
             const SizedBox(height: 8),

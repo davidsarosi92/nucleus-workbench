@@ -21,7 +21,10 @@ use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
-use wb_core::{admin, complete, design, diagram, edit, filter, guard, import, params, script, sql, tunnel};
+use wb_core::{
+    admin, compare, complete, design, diagram, edit, filter, guard, import, objects, params, pretty, script,
+    sql, tunnel,
+};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -218,6 +221,11 @@ fn answer(q: &Value) -> Result<Value, String> {
     let table = |k: &str| {
         serde_json::from_value::<Option<design::TableDesign>>(q[k].clone()).map_err(|e| e.to_string())
     };
+    macro_rules! given {
+        ($k:expr) => {
+            serde_json::from_value(q[$k].clone()).map_err(|e| e.to_string())?
+        };
+    }
     Ok(match text("op")? {
         "connect" => {
             // A branch of what is named, instead of its own database.
@@ -397,6 +405,15 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         // A result's cells changed: of which table it is, the statements,
         // and their running. The last waits for the server.
+        "related" => {
+            let (id, _) = run()?;
+            let c = app().conns.get(&id).cloned().ok_or("the connection is closed")?;
+            let set = shown(number("run")?).ok_or("no result")?;
+            let caps = c.status().caps;
+            let db = caps.design.as_ref().map_or(design::Kind::Postgres, |d| d.kind);
+            let at = (number("row")?, number("column")? as usize);
+            json(&edit::related(db, &caps.syntax, &c.catalog(), text("sql")?, &set, at)?)
+        }
         "source" | "edit_script" | "edit_apply" => {
             let (id, _) = run()?;
             let c = app().conns.get(&id).cloned().ok_or("the connection is closed")?;
@@ -452,11 +469,6 @@ fn answer(q: &Value) -> Result<Value, String> {
                 return Ok(json(&r.map_err(|e| e.message)?));
             }
             let kind = kind.ok_or("this database cannot be backed up here yet")?;
-            macro_rules! given {
-                ($k:expr) => {
-                    serde_json::from_value(q[$k].clone()).map_err(|e| e.to_string())?
-                };
-            }
             match text("op")? {
                 "backup" => {
                     let (of, choice): (_, script::Choice) = (text("of")?.to_string(), given!("choice"));
@@ -506,8 +518,9 @@ fn answer(q: &Value) -> Result<Value, String> {
             json(&r.map_err(|e| e.message)?)
         }
         // Tables designed: in a session of its own, off the UI's thread.
-        "design" | "design_apply" | "create" => {
-            if text("op")? != "design" {
+        "design" | "design_apply" | "create" | "compare_apply" | "objects" | "object_text"
+        | "object_drop" => {
+            if !matches!(text("op")?, "design" | "objects" | "object_text") {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -523,6 +536,22 @@ fn answer(q: &Value) -> Result<Value, String> {
             let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
             match text("op")? {
                 "design" => json(&design::read(&mut *s, kind).map_err(|e| e.message)?),
+                "objects" => json(&objects::list(&mut *s).map_err(|e| e.message)?),
+                "object_text" => {
+                    json(&objects::definition(&mut *s, &given!("object")).map_err(|e| e.message)?)
+                }
+                "object_drop" => {
+                    let sql = objects::dropped(kind, &given!("object"))?;
+                    json(&design::run(&mut *s, kind, &[sql], false))
+                }
+                "compare_apply" => {
+                    let (to, all): (Vec<design::TableDesign>, Vec<String>) =
+                        (given!("to"), given!("statements"));
+                    if design::read(&mut *s, kind).map_err(|e| e.message)? != to {
+                        return Err("The tables were changed meanwhile: compare them again.".into());
+                    }
+                    json(&design::run(&mut *s, kind, &all, true))
+                }
                 "create" => {
                     let what = if text("what")? == "schema" { "SCHEMA" } else { "DATABASE" };
                     let sql = format!("CREATE {what} {}", caps.syntax.name(text("name")?.trim()));
@@ -535,6 +564,15 @@ fn answer(q: &Value) -> Result<Value, String> {
                 }
             }
         }
+        "compare" => {
+            let caps = conn()?.status().caps;
+            let kind = caps.design.ok_or("tables of this database cannot be compared here")?.kind;
+            let (from, to): (Vec<design::TableDesign>, Vec<design::TableDesign>) =
+                (given!("from"), given!("to"));
+            let only: Option<Vec<String>> = given!("only");
+            json(&compare::compare(kind, &caps.syntax, &from, &to, only.as_deref())?)
+        }
+        "format" => json!(pretty::format(text("sql")?, &syntax()?)),
         "design_script" => {
             let caps = conn()?.status().caps;
             let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;

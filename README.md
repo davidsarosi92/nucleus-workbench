@@ -24,9 +24,13 @@ through their makers' drivers.
 - **Results of any size** in a fixed amount of memory: 10 million rows
   scroll, sort and export.
 - **An editor that knows the schema**: names and whole `JOIN … ON`
-  conditions from the foreign keys.  What is selected runs, or the
-  statement at the cursor, or all — each with a result of its own, two of
-  them side by side, one pinned to compare the next with.
+  conditions from the foreign keys; find and replace; SQL laid out.  What
+  is selected runs, or the statement at the cursor, or all — each with a
+  result of its own, two of them side by side, one pinned to compare the
+  next with.
+- **Views, functions, procedures and triggers** opened, changed and made;
+  a row's relations followed; **two schemas compared**, and one made like the
+  other.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
   by the column's type.  A statement that comes back with other values is
   offered to be kept.  They are shared as plain `.sql` files.

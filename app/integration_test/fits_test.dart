@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/compare.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/design.dart';
@@ -290,6 +291,35 @@ void main() {
       await look('a transaction open');
       await t.run('ROLLBACK');
       await t.run('SELECT * FROM ${table.sql}');
+      w.sql.text = 'SELECT c, c, c FROM ${table.sql} WHERE c = 5';
+      w.sql.look('c');
+      t.part.show(1);
+      await look('looking for something');
+      w.sql.look(null);
+      await t.run('CREATE MATERIALIZED VIEW a_view_with_quite_a_long_name_for_a_panel AS SELECT 1 AS one');
+      t.part.show(0);
+      await t.pump();
+      await t.tap(find.textContaining('Materialized views'));
+      await t.until('the view', () => find.textContaining('a_view_with').evaluate().isNotEmpty);
+      await look('objects');
+      await t.tap(find.textContaining('Materialized views'));
+      await t.run('DROP MATERIALIZED VIEW a_view_with_quite_a_long_name_for_a_panel');
+      final like = app.scratch('Another with quite a long name');
+      await t.until('it', () => like.linkState == 'ready');
+      app.show(w);
+      await t.pump();
+      await dialog(
+        'schemas compared',
+        (c) => ComparePage.show(c, app, w),
+        then: () async {
+          await t.tap(find.text('Compare'));
+          final page = t.state<ComparePageState>(find.byType(ComparePage));
+          await t.until('the differences', () => !page.busy && page.found != null, told: () => '${page.error}');
+          await page.choose(table.name, true);
+        },
+      );
+      app.close(like);
+      await t.pump();
       await dialog('as it was', (c) => showPast(c, w, table));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
       await dialog(

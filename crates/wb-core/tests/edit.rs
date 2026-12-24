@@ -11,7 +11,7 @@ use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use wb_core::design::Kind;
 use wb_core::driver::*;
-use wb_core::edit::{Change, apply, source, statements};
+use wb_core::edit::{Change, apply, related, source, statements};
 use wb_core::guard;
 use wb_core::jdbc::Jdbc;
 use wb_core::library::Library;
@@ -53,7 +53,43 @@ fn some(s: &str) -> Option<String> {
     Some(s.into())
 }
 
+/// From a row to the one it refers to, and back to those that refer to it.
+fn followed(s: &mut dyn Session, kind: Option<Kind>) {
+    for t in ["wb_leaf", "wb_root"] {
+        let _ = run(s, &format!("DROP TABLE {t}"));
+    }
+    run(s, "CREATE TABLE wb_root (a INTEGER NOT NULL, b VARCHAR(20) NOT NULL, PRIMARY KEY (a, b))").unwrap();
+    run(
+        s,
+        "CREATE TABLE wb_leaf (id INTEGER NOT NULL, x INTEGER, y VARCHAR(20), PRIMARY KEY (id), \
+         CONSTRAINT wb_leaf_root FOREIGN KEY (x, y) REFERENCES wb_root (a, b))",
+    )
+    .unwrap();
+    run(s, "INSERT INTO wb_root (a, b) VALUES (1, 'it''s')").unwrap();
+    for r in ["(1, 1, 'it''s')", "(2, 1, 'it''s')", "(3, NULL, NULL)"] {
+        run(s, &format!("INSERT INTO wb_leaf (id, x, y) VALUES {r}")).unwrap();
+    }
+    let (caps, catalog, db) = (s.caps(), s.catalog().unwrap(), kind.unwrap_or(Kind::Postgres));
+    let mut go = |sql: &str, row, column| -> Vec<(String, usize)> {
+        let set = read(s, sql);
+        let all = related(db, &caps.syntax, &catalog, sql, &set, (row, column)).unwrap();
+        all.into_iter().map(|r| (r.label.to_lowercase(), cells(&read(s, &r.sql)).len())).collect()
+    };
+    let leaf = "SELECT y, x, id FROM wb_leaf ORDER BY id";
+    assert_eq!(go(leaf, 0, 1), [("its row in wb_root".to_string(), 1)], "{kind:?}");
+    assert_eq!(go(leaf, 0, 0), [("its row in wb_root".to_string(), 1)], "{kind:?}");
+    assert_eq!(go(leaf, 0, 2), [], "{kind:?}: nothing refers to it");
+    assert_eq!(go(leaf, 2, 1), [], "{kind:?}: NULL refers to nothing");
+    assert_eq!(go("SELECT x FROM wb_leaf", 0, 0), [], "{kind:?}: half of what it refers by");
+    assert_eq!(go("SELECT * FROM wb_root", 0, 0), [("rows of wb_leaf by x, y".to_string(), 2)], "{kind:?}");
+    run(s, "DROP TABLE wb_leaf").unwrap();
+    run(s, "DROP TABLE wb_root").unwrap();
+}
+
 fn changed(s: &mut dyn Session, kind: Option<Kind>, create: &str) {
+    if kind.is_some() {
+        followed(s, kind);
+    }
     let name = "wb_edited";
     let _ = run(s, &format!("DROP TABLE {name}"));
     run(s, create).unwrap();

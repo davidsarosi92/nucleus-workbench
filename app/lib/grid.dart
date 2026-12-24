@@ -250,6 +250,10 @@ class _DataGridState extends State<DataGrid> {
     }
     final (row, column) = _selected ?? (-1, -1);
     if (row < 0) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.enter && keys.isShiftPressed) {
+      widget.onOpen(row, column);
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.f2) {
       _edit(row, column);
       return KeyEventResult.handled;
@@ -310,6 +314,12 @@ class _DataGridState extends State<DataGrid> {
               axisDirection: AxisDirection.right,
               viewportBuilder: (context, horizontal) => GestureDetector(
                 onTapUp: (d) => _tap(null, d.localPosition, key.currentContext!.findRenderObject()! as _RenderGrid),
+                onSecondaryTapUp: (d) {
+                  final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
+                  if (cell == null) return;
+                  setState(() => _selected = cell);
+                  widget.onOpen(cell.$1, cell.$2);
+                },
                 onLongPressStart: (d) {
                   final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
                   if (cell != null) widget.onOpen(cell.$1, cell.$2);

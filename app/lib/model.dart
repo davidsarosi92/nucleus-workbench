@@ -99,6 +99,9 @@ class ExportOptions {
   }
 }
 
+/// A path's last part; Windows takes either slash.
+String fileName(String path) => path.split(Platform.isWindows ? RegExp(r'[\\/]') : '/').last;
+
 /// The file a page's text is from.
 class SqlFile {
   SqlFile(this.path, this.text, {this.crlf = false});
@@ -107,7 +110,7 @@ class SqlFile {
   /// As it is there.
   final String text;
   final bool crlf;
-  String get name => path.split(Platform.pathSeparator).last;
+  String get name => fileName(path);
 }
 
 /// A value a statement asks for: `:name`.
@@ -439,6 +442,21 @@ class AppState extends ChangeNotifier {
   Workspace another(Workspace w, {String? branch}) {
     final b = branch ?? w._openedBranch;
     return connect(w._name, target: w._target, saved: w._saved, branch: b);
+  }
+
+  /// A new page beside [of] with [text] in its editor, in the same [schema];
+  /// nothing is run.
+  Workspace page(Workspace of, String text, {String? schema}) {
+    final w = another(of), wanted = schema ?? of.schema;
+    w.sql.text = text;
+    late final VoidCallback look;
+    look = () {
+      if (w.linkState == 'connecting') return;
+      w.removeListener(look);
+      if (w.schema != wanted && w.schemas.contains(wanted)) scheduleMicrotask(() => w.chooseSchema(wanted));
+    };
+    w.addListener(look);
+    return w;
   }
 
   /// What to call a connection that was given no name: as the saved one to
@@ -885,6 +903,23 @@ class Workspace extends ChangeNotifier {
 
   void setCell(int r, int row, int column, String? value) => _edit(r, (e) => e.set(row, column, value));
   void toggleDeleted(int r, int row) => _edit(r, (e) => e.toggleDeleted(row));
+
+  /// What a cell leads to by the tables' relations.
+  List<({String label, String sql})> related(int r, int row, int column) {
+    if (editsOf(r)?.isAdded(row) ?? false) return const [];
+    try {
+      return Core.related(r, results.firstWhere((x) => x.run == r).sql, row, column);
+    } on CoreError {
+      return const [];
+    }
+  }
+
+  /// Shows them, and keeps the result they were reached from.
+  void go(int from, String sql) {
+    if (running) return;
+    if (!pinned.contains(from)) pin(from);
+    execute(sql);
+  }
 
   /// The new row's number.
   int addRow(int r) {

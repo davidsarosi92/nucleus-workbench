@@ -190,6 +190,14 @@ abstract final class Core {
   }
 
   /// Kind, start and end of each token.
+  static String format(int conn, String sql) => _ask({'op': 'format', 'conn': conn, 'sql': sql}) as String;
+
+  /// The rows elsewhere a cell leads to, each with the query that shows them.
+  static List<({String label, String sql})> related(int run, String sql, int row, int column) => [
+    for (final r in _ask({'op': 'related', 'run': run, 'sql': sql, 'row': row, 'column': column}) as List)
+      (label: (r as Map)['label'] as String, sql: r['sql'] as String),
+  ];
+
   static List<int> tokens(int conn, String sql) =>
       (_ask({'op': 'tokens', 'conn': conn, 'sql': sql}) as List).cast<int>();
 

@@ -568,7 +568,7 @@ fn left_out(s: &mut dyn Session, sql: &str, notes: &mut Vec<String>) {
 
 /// `CREATE … name` as `CREATE … IF NOT EXISTS name`.
 fn if_not_there(sql: &str) -> String {
-    for word in ["TABLE ", "INDEX ", "SEQUENCE "] {
+    for word in ["TABLE ", "INDEX ", "SEQUENCE ", "MATERIALIZED VIEW "] {
         let at = sql.find(word).map(|i| i + word.len());
         if let Some(at) = at
             && ["CREATE ", "CREATE UNIQUE "].contains(&&sql[..at - word.len()])
@@ -711,10 +711,29 @@ fn around(
                 s,
                 "SELECT kind, definition, name, table_name FROM nc_catalog.definitions ORDER BY position",
             )?;
+            // Views are of the schema: only with all of its tables.
+            let views: Vec<String> =
+                words.iter().filter(|r| r[0] == "materialized view").map(|r| r[2].clone()).collect();
+            let whole = !views.is_empty() && design::names(s, kind)?.len() == all.len();
+            if !whole {
+                let left =
+                    |v: &String| format!("left out: the view {v}, as not all tables are in the backup");
+                a.notes.extend(views.iter().map(left));
+            } else if there == There::Replace {
+                let drop = |v: &String| {
+                    let sql = format!("DROP MATERIALIZED VIEW IF EXISTS {}", syntax.name(v));
+                    piece(Part::Drop, "", sql)
+                };
+                a.before.splice(0..0, views.iter().map(drop));
+            }
             let mut types = Vec::new();
             for r in words {
                 let (sql, name, table) = (r[1].clone(), &*r[2], &*r[3]);
                 let own = all.iter().find(|t| t.name == table);
+                if whole && views.iter().any(|v| v == table) {
+                    a.after.push(piece(Part::Other, "", if_not_there(&sql)));
+                    continue;
+                }
                 if !table.is_empty() && own.is_none() {
                     continue;
                 }

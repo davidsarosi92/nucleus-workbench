@@ -15,10 +15,12 @@ import 'export.dart';
 import 'files.dart';
 import 'main.dart';
 import 'migrate.dart';
+import 'compare.dart';
 import 'design.dart';
 import 'diagram.dart';
 import 'closing.dart';
 import 'model.dart';
+import 'objects.dart';
 import 'queries.dart';
 import 'server.dart';
 import 'settings.dart';
@@ -104,6 +106,15 @@ class Menus extends StatelessWidget {
           ),
         ],
         [
+          item('Find and replace', () => w!.sql.open(), on: w != null, keys: _keys(LogicalKeyboardKey.keyF)),
+          item(
+            'Lay out the SQL',
+            () => w!.sql.layOut(),
+            on: w != null,
+            keys: _keys(LogicalKeyboardKey.keyL, shift: true),
+          ),
+        ],
+        [
           item('Explain', () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
           item('Run and measure', () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
           item('Examine', () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
@@ -117,12 +128,18 @@ class Menus extends StatelessWidget {
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyD),
           ),
+          item('Compare with another schema…', () => ComparePage.show(context, app, w!), on: w?.design != null),
           item('New table…', () => DesignPage.show(context, app, w!), on: w?.design != null),
         ],
         [
           for (final what in ['schema', 'database'])
             item('New $what…', () => createPlace(context, app, w!, what), on: w?.design?['create_$what'] == true),
         ],
+        if (w != null && objectSorts(w).isNotEmpty)
+          [
+            for (final s in objectSorts(w))
+              item('New ${(s['word'] as String).toLowerCase()}…', () => app.page(w, s['template'] as String)),
+          ],
         [item('Read it again', () => w!.reconnect(), on: idle)],
       ],
       'Server': [

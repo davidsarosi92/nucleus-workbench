@@ -494,6 +494,26 @@ fn backups() {
     assert!(run(&mut b, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap().error.is_none());
     assert_eq!(ask(&mut b, "SELECT count(*), max(t) FROM many"), ["200000|row 99999|"]);
     assert_eq!(ask(&mut b, "SELECT nextval('s')"), ["42|"]);
+    // Views come after the rows they are made of; without all tables they
+    // stay out, and that is said.
+    ask(&mut a, "CREATE MATERIALIZED VIEW counted AS SELECT count(*) AS n FROM many");
+    ask(&mut a, "CREATE INDEX counted_n ON counted (n)");
+    ask(&mut a, "CREATE TABLE other (id int PRIMARY KEY)");
+    let all = Choice { there: There::Replace, ..Choice::default() };
+    let r = backup(&mut a, Kind::Nucleus, "", &p, &all, &Default::default()).unwrap();
+    assert_eq!((r.tables, r.rows), (2, 200_000), "{r:?}");
+    for _ in 0..2 {
+        assert!(run(&mut b, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap().error.is_none());
+        assert_eq!(ask(&mut b, "SELECT n FROM counted"), ["200000|"]);
+        assert_eq!(
+            ask(&mut b, "SELECT name FROM nc_catalog.indexes WHERE table_name = 'counted'"),
+            ["counted_n|"]
+        );
+    }
+    let some = Choice { tables: Some(vec![(String::new(), "many".into())]), ..Choice::default() };
+    let r = backup(&mut a, Kind::Nucleus, "", &p, &some, &Default::default()).unwrap();
+    assert!(r.notes.iter().any(|n| n.contains("the view counted")), "{r:?}");
+    assert!(!std::fs::read_to_string(&p).unwrap().contains("counted AS"));
     let r = backup(
         &mut a,
         Kind::Nucleus,

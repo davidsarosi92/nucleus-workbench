@@ -9,6 +9,7 @@ import 'export.dart';
 import 'files.dart';
 import 'migrate.dart';
 import 'model.dart';
+import 'objects.dart';
 import 'server.dart';
 import 'past.dart';
 import 'status_bar.dart';
@@ -31,10 +32,12 @@ class TablesPanel extends StatefulWidget {
 class _TablesPanelState extends State<TablesPanel> {
   final _filter = TextEditingController();
   final _expanded = <String>{};
+  late final _objects = ObjectList(widget.app, widget.w)..addListener(() => setState(() {}));
 
   @override
   void dispose() {
     _filter.dispose();
+    _objects.dispose();
     super.dispose();
   }
 
@@ -85,6 +88,7 @@ class _TablesPanelState extends State<TablesPanel> {
       }
     }
     final size = touch ? 15.0 : 13.0;
+    final objects = _objects.lines(context, words: words, touch: touch);
     return Column(
       children: [
         if (w.canBranch && w.branches.isNotEmpty)
@@ -187,6 +191,11 @@ class _TablesPanelState extends State<TablesPanel> {
                         value: () => showImport(context, widget.app, w),
                         child: const Text('Table from a file…'),
                       ),
+                    for (final s in objectSorts(w))
+                      PopupMenuItem(
+                        value: () => widget.app.page(w, s['template'] as String),
+                        child: Text('New ${(s['word'] as String).toLowerCase()}…'),
+                      ),
                     for (final what in ['schema', 'database'])
                       if (rules['create_$what'] == true)
                         PopupMenuItem(
@@ -199,17 +208,24 @@ class _TablesPanelState extends State<TablesPanel> {
           ),
         ),
         Expanded(
-          child: lines.isEmpty
+          child: lines.isEmpty && !_objects.open
               ? Center(
-                  child: Text(
-                    words.isEmpty ? 'No tables yet' : 'No table by this name',
-                    style: TextStyle(color: c.outline, fontSize: size),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        words.isEmpty ? 'No tables yet' : 'No table by this name',
+                        style: TextStyle(color: c.outline, fontSize: size),
+                      ),
+                      for (final o in objects) SizedBox(height: touch ? 48 : 26, child: o),
+                    ],
                   ),
                 )
               : ListView.builder(
-                  itemCount: lines.length,
+                  itemCount: lines.length + objects.length,
                   itemExtent: touch ? 48 : 26,
                   itemBuilder: (_, i) {
+                    if (i >= lines.length) return objects[i - lines.length];
                     final (t, column) = lines[i];
                     if (column >= 0) {
                       final col = t.columns[column];

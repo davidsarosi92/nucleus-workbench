@@ -80,6 +80,11 @@ transaction a `ROLLBACK` is needed after it, as after any error.  When a
 connection broke during a write, the workbench says that it cannot know
 whether it was done, and does not send it again.
 
+**Find and replace** (⌘F) looks through the editor's text, **Lay out the
+SQL** (⇧⌘L) gives each clause its line and keywords their capitals, for what
+is selected or for all.  It changes nothing else: a statement it cannot be
+sure of, and the body of a procedure, stays as it is.
+
 ## Queries kept
 
 Write `:name` where a value is to be asked for:
@@ -125,6 +130,13 @@ column, or conditions on chosen ones, all of which must hold.  Case and
 accents do not matter.  It looks through the rows received; the server is
 not asked again.  What is copied and exported is what is shown.
 
+### Following relations
+
+Open a cell — right-click it, press ⇧Enter, or hold it on a phone.  Where
+the tables have foreign keys it offers **Its row in …** for the row the
+value refers to, and **Rows of … by …** for those that refer to it.  They
+come beside the result you came from, which is pinned.
+
 ### Changing rows
 
 Double-click a cell, press Enter, or just type over it; Tab and Enter keep
@@ -149,6 +161,17 @@ columns.  A cell that cannot be changed says why when it is opened.
   lost.
 - **Diagram** draws the schema.  Tables can be dragged, found, and one's
   relations lit; it is saved as SVG or PNG.
+- **Views, functions, procedures, triggers…** are under the tables, in a
+  line that opens: those the database has (nucleus: materialized views,
+  sequences and types).  A click opens one's SQL on a page of its own, so
+  written that running it puts it in place of what is there.  Where the
+  database cannot replace one, the script drops it first: **Run all** does
+  both.  **+** begins a new one.
+- **Compare with another schema…** (the Schema menu, or ⋯) shows how this
+  schema's tables differ from another's — of this connection, or of another
+  open one of the same kind of database — and the statements that would make
+  it alike.  You tick the tables; one that would be dropped is not ticked by
+  itself.  Rows, views and functions are not compared.
 - **As it was…** shows a table at an earlier time, or restores it into a new
   one (a nucleus that keeps its history).
 - **Copy tables to another database…** makes them there in that database's
@@ -270,7 +293,10 @@ Good to know:
 | ⌘D | the diagram |
 | ⌘⇧U | the server |
 | ⌘E, ⌘⇧E | quick export, Export… |
+| ⌘F | find and replace in the editor |
+| ⌘⇧L | lay out the SQL |
 | ⌘⇧F | find in the result |
+| ⇧Enter | the cell's whole value, and where it leads |
 | Enter or F2, Delete, Esc | in the grid: change the cell, delete the row, leave it as it was |
 | ⌘, | settings |
 

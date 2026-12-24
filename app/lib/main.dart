@@ -7,6 +7,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:material_ui/material_ui.dart';
 
 import 'closing.dart';
+import 'compare.dart';
 import 'connections.dart';
 import 'core.dart';
 import 'design.dart';
@@ -324,6 +325,13 @@ class MoreMenu extends StatelessWidget {
       PopupMenuItem(value: () => app.another(w), child: const Text('Another page on this connection')),
       PopupMenuItem(enabled: !w.running, value: w.executeAll, child: const Text('Run all')),
       PopupMenuItem(value: () => showQueryForm(context, app, w), child: const Text('Keep as a query…')),
+      PopupMenuItem(
+        value: () {
+          w.sql.open();
+        },
+        child: const Text('Find and replace'),
+      ),
+      PopupMenuItem(value: w.sql.layOut, child: const Text('Lay out the SQL')),
       if (w.canLive)
         PopupMenuItem(
           enabled: !w.running,
@@ -375,6 +383,11 @@ class MoreMenu extends StatelessWidget {
       PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: const Text('Diagram')),
       if (w.design != null)
         PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
+      if (w.design != null)
+        PopupMenuItem(
+          value: () => ComparePage.show(context, app, w),
+          child: const Text('Compare with another schema…'),
+        ),
       PopupMenuItem(value: () => showMigrate(context, app, w), child: const Text('Copy tables to another database…')),
       if (hasFiles) ...[
         const PopupMenuDivider(),
@@ -814,12 +827,24 @@ class WorkspaceViewState extends State<WorkspaceView> {
       },
     );
     if (edits == null && !w.filtering.contains(run)) return grid;
-    return Column(
-      children: [
-        if (w.filtering.contains(run)) FilterBar(w, run, touch: touch, key: ValueKey(('filter', run))),
-        if (edits != null) EditBar(w, run),
-        Expanded(child: grid),
-      ],
+    // Both scroll before they take the grid's last place.
+    return LayoutBuilder(
+      builder: (_, box) => Column(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: box.maxHeight * 0.65),
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  if (w.filtering.contains(run)) FilterBar(w, run, touch: touch, key: ValueKey(('filter', run))),
+                  if (edits != null) EditBar(w, run),
+                ],
+              ),
+            ),
+          ),
+          Expanded(child: grid),
+        ],
+      ),
     );
   }
 

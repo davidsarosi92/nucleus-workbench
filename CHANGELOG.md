@@ -13,6 +13,11 @@ The first preview is being made.  In it so far:
   cursor, or all, each with a result of its own; two results in view, one
   pinned beside the next; SQL files;
 - any other database by its JDBC driver alone, in a general way;
+- find and replace in the editor, and SQL laid out;
+- views, functions, procedures, triggers and what else a database has:
+  listed, opened as SQL, made and dropped;
+- the rows a value refers to, and those that refer to it, one click away;
+- two schemas compared, and the statements that make them alike;
 - queries kept, with parameters asked for in a form, and offered when a
   statement comes back with other values;
 - results of any size under a memory budget; sorting, filtering; rows

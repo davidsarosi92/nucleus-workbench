@@ -73,6 +73,28 @@ pub fn source(
     catalog: &Catalog,
     columns: &[ColumnInfo],
 ) -> Result<Source, String> {
+    let (table, columns) = origin(text, syntax, catalog, columns, true)?;
+    let missing: Vec<_> = table
+        .columns
+        .iter()
+        .filter(|k| k.primary_key && !columns.iter().flatten().any(|c| c.name == k.name))
+        .map(|k| &*k.name)
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("Add {} to the query: a row is found again by it.", missing.join(", ")));
+    }
+    Ok(Source { table: syntax.path(&table.schema, &table.name), columns })
+}
+
+/// The table each row is a row of, and which of its columns each of the
+/// result's is.
+fn origin<'a>(
+    text: &str,
+    syntax: &Syntax,
+    catalog: &'a Catalog,
+    columns: &[ColumnInfo],
+    keyed: bool,
+) -> Result<(&'a Table, Vec<Option<SourceColumn>>), String> {
     let all: Vec<_> = sql::tokens_in(text, syntax).into_iter().filter(|t| t.kind != Kind::Comment).collect();
     let end = all.iter().rposition(|t| &text[t.span.clone()] != ";").map_or(0, |i| i + 1);
     let all = &all[..end];
@@ -149,8 +171,7 @@ pub fn source(
         .filter(fits)
         .max_by_key(|t| (t.schema == catalog.schema, t.name == unquoted(part(last))))
         .ok_or_else(|| format!("{} is not among the tables known here.", part(last)))?;
-    let key: Vec<&str> = table.columns.iter().filter(|c| c.primary_key).map(|c| &*c.name).collect();
-    if key.is_empty() {
+    if keyed && !table.columns.iter().any(|c| c.primary_key) {
         return Err(format!("{} has no primary key: a row could not be found again.", table.name));
     }
 
@@ -193,12 +214,62 @@ pub fn source(
     if changed {
         return Err(format!("{} is not as it was read: refresh the tables and run it again.", table.name));
     }
-    let missing: Vec<_> =
-        key.iter().filter(|k| !is.iter().flatten().any(|c| c.name == **k)).copied().collect();
-    if !missing.is_empty() {
-        return Err(format!("Add {} to the query: a row is found again by it.", missing.join(", ")));
+    Ok((table, is))
+}
+
+/// Rows elsewhere that belong to a row of the result.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Related {
+    pub label: String,
+    pub sql: String,
+}
+
+/// What the value of `column` in `row` leads to: the row it refers to, and
+/// those that refer to it.
+pub fn related(
+    db: Db,
+    syntax: &Syntax,
+    catalog: &Catalog,
+    text: &str,
+    set: &ResultSet,
+    (row, column): (u64, usize),
+) -> Result<Vec<Related>, String> {
+    let (table, columns) = origin(text, syntax, catalog, &set.columns, false)?;
+    let Some(Some(this)) = columns.get(column) else { return Ok(Vec::new()) };
+    // The rows of `to` whose columns have the values of this row's `own`.
+    let find = |to: &str, theirs: &[String], own: &[String]| -> Result<Option<String>, String> {
+        let there = catalog
+            .tables
+            .iter()
+            .filter(|t| t.name == to)
+            .max_by_key(|t| t.schema.is_empty() || t.schema == catalog.schema);
+        let Some(there) = there else { return Ok(None) };
+        let mut parts = Vec::new();
+        for (theirs, own) in theirs.iter().zip(own) {
+            let at = columns.iter().position(|c| c.as_ref().is_some_and(|c| c.name == *own));
+            let Some(at) = at else { return Ok(None) };
+            let Some(v) = set.value(row, at).map_err(|e| e.to_string())? else { return Ok(None) };
+            let ty = columns[at].as_ref().map_or("", |c| &c.type_name);
+            parts.push(format!("{} = {}", syntax.name(theirs), literal(db, syntax, ty, Some(&v))?));
+        }
+        let path = syntax.path(&there.schema, &there.name);
+        Ok(Some(format!("SELECT * FROM {path} WHERE {}", parts.join(" AND "))))
+    };
+    let mut out = Vec::new();
+    for k in catalog.foreign_keys.iter().filter(|k| k.table == table.name && k.columns.contains(&this.name)) {
+        if let Some(sql) = find(&k.references, &k.referenced_columns, &k.columns)? {
+            out.push(Related { label: format!("Its row in {}", k.references), sql });
+        }
     }
-    Ok(Source { table: syntax.path(&table.schema, &table.name), columns: is })
+    let to_this = |k: &&crate::driver::ForeignKey| {
+        k.references == table.name && k.referenced_columns.contains(&this.name)
+    };
+    for k in catalog.foreign_keys.iter().filter(to_this) {
+        if let Some(sql) = find(&k.table, &k.columns, &k.referenced_columns)? {
+            out.push(Related { label: format!("Rows of {} by {}", k.table, k.columns.join(", ")), sql });
+        }
+    }
+    Ok(out)
 }
 
 fn unquoted(s: &str) -> String {

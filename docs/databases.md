@@ -42,6 +42,16 @@ needs an account that may read the dictionary (`SELECT ANY DICTIONARY`), as
 its own tools do.  SQL Server has no way to stop another
 session's statement, only to end the session.
 
+What each has beside its tables, listed under them:
+
+| | Views | Materialized | Functions, procedures | Triggers | Others |
+|---|---|---|---|---|---|
+| nucleus | | yes | | | sequences, types |
+| PostgreSQL | yes | yes | yes | yes | |
+| MySQL, MariaDB | yes | | yes | yes | events |
+| SQL Server | yes | | yes | yes | |
+| Oracle | yes | yes | yes | yes | packages |
+
 ## Copying tables between them
 
 Any two can be used, tested as the list above says.  What differs:
@@ -75,9 +85,10 @@ four lines: it adds plans, and that SQLite writes a day as a text.
 |---|---|
 | connecting, several pages, the log | tables designed |
 | queries, Stop, results of any size, sorting | the server page |
+| results filtered; SQL laid out | views and functions listed, schemas compared |
 | tables, columns and keys in the list, in completion and in the diagram | plans (type its own `EXPLAIN` and run it) |
 | export, as `INSERT`s for a database you choose too | backups |
-| queries kept, with parameters | being copied into |
+| queries kept, with parameters | being copied into, files imported |
 | its tables copied into any of the six above | live queries, branches, tables as they were |
 
 What to know about it:

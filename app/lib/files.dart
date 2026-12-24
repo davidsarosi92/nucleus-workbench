@@ -24,7 +24,7 @@ const _sql = [
   XTypeGroup(label: 'SQL', extensions: ['sql']),
 ];
 
-String _name(String path) => path.split(Platform.pathSeparator).last;
+String _name(String path) => fileName(path);
 
 Future<void> openSql(BuildContext context, AppState app, Workspace w) async {
   final f = await openFile(acceptedTypeGroups: _sql);

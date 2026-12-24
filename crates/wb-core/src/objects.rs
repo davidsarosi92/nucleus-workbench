@@ -244,7 +244,7 @@ fn replacing(text: &str, syntax: &Syntax, how: &str) -> String {
             if text[a.span.clone()].eq_ignore_ascii_case("create")
                 && !text[b.span.clone()].eq_ignore_ascii_case("or") =>
         {
-            format!("{}CREATE {how}{}", &text[..a.span.start], &text[a.span.end..])
+            format!("{}CREATE {how} {}", &text[..a.span.start], &text[b.span.start..])
         }
         _ => text.into(),
     }

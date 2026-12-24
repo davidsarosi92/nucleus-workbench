@@ -140,6 +140,7 @@ GO"
         Kind::Oracle => {
             r#"CREATE TABLE wbo_t (a NUMBER PRIMARY KEY, b NUMBER);
 /*!*/ CREATE VIEW "Wbo é" (a, "B b") AS SELECT a, b FROM wbo_t WHERE b > 1;
+/*!*/ CREATE MATERIALIZED VIEW wbo_m AS SELECT a, count(*) AS n FROM wbo_t GROUP BY a;
 /*!*/ CREATE FUNCTION wbo_f(x NUMBER) RETURN NUMBER IS y NUMBER; BEGIN y := x * 2; RETURN y; END;
 /
 /*!*/ CREATE PROCEDURE wbo_p(x NUMBER) IS BEGIN DELETE FROM wbo_t WHERE a = x; END;

@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/editor.dart';
+import 'package:workbench/compare.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/editing.dart';
@@ -1068,6 +1070,114 @@ void main() {
     for (final w in [...app.open]) {
       app.close(w);
     }
+    await t.pump();
+  });
+
+  testWidgets('other objects, relations followed, schemas compared, SQL laid out and searched', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('One');
+    await t.until('it', () => w.linkState == 'ready');
+    for (final q in [
+      'CREATE TABLE customers (id int PRIMARY KEY, name text)',
+      'CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers (id))',
+      "INSERT INTO customers VALUES (1, 'Anna'), (2, 'Béla')",
+      'INSERT INTO orders VALUES (10, 2), (11, 2), (12, 1)',
+      'CREATE MATERIALIZED VIEW busy AS SELECT customer_id, count(*) AS n FROM orders GROUP BY customer_id',
+    ]) {
+      await t.run(q);
+    }
+    await t.until('the tables', () => w.tables.where((x) => x.name == 'orders').isNotEmpty);
+
+    // From an order to its customer, and to all of that one's orders.
+    await t.run('SELECT * FROM orders ORDER BY id');
+    final orders = w.run!;
+    showValue(t.element(find.byType(WorkspaceView)), w, orders, 0, 1).ignore();
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Its row in customers'));
+    await t.until('the customer', () => !w.running && w.run != orders && w.rows == 1);
+    await t.pumpUntilSettled();
+    expect(Core.window(w.run!, 0, 1, [1])!.text(0, 0), 'Béla');
+    expect(w.pinned, contains(orders));
+    showValue(t.element(find.byType(WorkspaceView)), w, w.run!, 0, 0).ignore();
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Rows of orders by customer_id'));
+    await t.until('the orders', () => !w.running && w.rows == 2);
+    await t.pumpUntilSettled();
+
+    // Found under the tables, and its SQL on a page of its own.
+    t.part.show(0);
+    await t.pump();
+    await t.tap(find.textContaining('Materialized views'));
+    // Among the tables too, to see its rows.
+    await t.until('the view', () => find.byTooltip('materialized view').evaluate().isNotEmpty);
+    await t.tap(find.text('busy').last);
+    await t.until('its page', () => app.active != w);
+    final page = t.workspace;
+    expect(page.sql.text, allOf(contains('DROP MATERIALIZED VIEW busy'), contains('CREATE MATERIALIZED VIEW')));
+    await t.until('it', () => page.linkState == 'ready');
+
+    // Laid out, found and replaced.
+    t.part.show(1);
+    await t.pump();
+    page.sql.text = 'select name, name as again from customers where name like \'a%\' or name = \'name\' or id in (select customer_id from orders where id > 5) order by name';
+    page.sql.layOut();
+    expect(page.sql.text, startsWith('SELECT name, name AS again\nFROM customers\nWHERE\n  name LIKE'));
+    page.sql.open();
+    await t.pump();
+    final bar = find.byType(FindBar);
+    final fields = find.descendant(of: bar, matching: find.byType(TextField));
+    await t.enterText(fields.first, 'name');
+    await t.pump();
+    expect(find.text('6'), findsOneWidget);
+    await t.tap(find.byTooltip('The next one'));
+    await t.pump();
+    expect(find.textContaining(' of 6'), findsOneWidget);
+    await t.enterText(fields.last, 'title');
+    await t.tap(find.descendant(of: bar, matching: find.text('Replace')));
+    await t.pump();
+    expect(page.sql.found.length, 5);
+    await t.tap(find.descendant(of: bar, matching: find.text('All')));
+    await t.pump();
+    expect('title'.allMatches(page.sql.text).length, 6);
+    await t.tap(find.descendant(of: bar, matching: find.byTooltip('Close')));
+    await t.pump();
+    expect(bar, findsNothing);
+    app.close(page);
+    await t.pump();
+
+    // Another database made like it.
+    final two = app.scratch('Two');
+    await t.until('it', () => two.linkState == 'ready');
+    await t.run('CREATE TABLE customers (id int PRIMARY KEY)');
+    await t.run('CREATE TABLE unknown (id int PRIMARY KEY)');
+    ComparePage.show(t.element(find.byType(Home)), app, two).ignore();
+    await t.pumpUntilSettled();
+    final compare = t.state<ComparePageState>(find.byType(ComparePage));
+    expect(compare.from!.w, w);
+    await t.tap(find.text('Compare'));
+    await t.until('the differences', () => !compare.busy && compare.found != null, told: () => '${compare.error}');
+    await t.pump();
+    expect(find.text('3 of 3 tables are different.'), findsOneWidget);
+    expect(compare.chosen, {'customers', 'orders'}, reason: 'what loses rows is chosen by hand');
+    await compare.choose('unknown', true);
+    expect(compare.warnings.join(), contains('dropped with all its rows'));
+    await t.pump();
+    final change = find.textContaining('Change Two');
+    await t.ensureVisible(change);
+    await t.pump();
+    await t.tap(change);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Change it'));
+    await t.until(
+      'them alike',
+      () => find.text('They are alike: 2 tables.').evaluate().isNotEmpty,
+      told: () => '${compare.error} ${compare.found}',
+    );
+    Navigator.pop(t.element(find.byType(ComparePage)));
+    await t.pumpUntilSettled();
+    app
+      ..close(two)
+      ..close(w);
     await t.pump();
   });
 

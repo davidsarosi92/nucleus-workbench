@@ -46,6 +46,8 @@ pub struct Rules {
     pub create_database: bool,
     /// One script can hold several schemas, each entered by name.
     pub several_schemas: bool,
+    /// What a schema has beside tables.
+    pub objects: &'static [crate::objects::Sort],
 }
 
 const ACTIONS: [&str; 5] = ["no action", "restrict", "cascade", "set null", "set default"];
@@ -191,6 +193,7 @@ impl Kind {
             },
             create_schema: matches!(self, Self::Postgres | Self::Sqlserver),
             create_database: !matches!(self, Self::Nucleus | Self::Oracle),
+            objects: crate::objects::sorts(self),
         }
     }
 }
@@ -382,7 +385,8 @@ const POSTGRES: Questions = Questions {
 };
 
 const NUCLEUS: Questions = Questions {
-    tables: "SELECT name, comment FROM nc_catalog.tables ORDER BY name",
+    tables: "SELECT name, comment FROM nc_catalog.tables WHERE name NOT IN \
+        (SELECT name FROM nc_catalog.definitions WHERE kind = 'materialized view') ORDER BY name",
     columns: "SELECT table_name, name, type, CASE WHEN nullable THEN 'y' ELSE '' END, default_expr, comment, \
         generation_expr, '', '' FROM nc_catalog.columns ORDER BY table_name, position",
     // One row an index; its columns are an array.
