@@ -18,7 +18,6 @@ use nucleus_client::{
 };
 
 use crate::driver::*;
-use crate::migrate::Dialect;
 use crate::store::ColumnInfo;
 
 const CONNECT: Duration = Duration::from_secs(10);
@@ -423,16 +422,18 @@ impl Session for Nucleus {
         end.map(|()| Done { command: "LIVE".into(), count })
     }
 
-    fn load(&mut self, table: &str, columns: &str, page: &RecordBatch) -> Result<(), Failure> {
+    fn load(
+        &mut self,
+        table: &str,
+        columns: &str,
+        _: &[ColumnInfo],
+        page: &RecordBatch,
+    ) -> Result<(), Failure> {
         let csv = crate::migrate::csv(page);
         self.client
             .copy_in(&format!("COPY {table} ({columns}) FROM STDIN (FORMAT csv)"), &mut &csv[..])
             .map(|_| ())
             .map_err(failure)
-    }
-
-    fn dialect(&self) -> Dialect {
-        Dialect::Nucleus
     }
 
     fn txn(&self) -> Txn {

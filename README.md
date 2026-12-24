@@ -34,7 +34,8 @@ through their makers' drivers.
   the SQL in sight before it runs, and **the schema drawn** as a diagram
   that arranges itself, saved as SVG or PNG.
 - **Data moved**: exports as CSV, Excel, JSON and `INSERT`s with the
-  columns you choose; tables copied between databases; backups.
+  columns you choose; tables copied between
+  any two of the databases below, with what stands on them; backups.
 - **The server looked after**: its load as it changes, who is connected and
   what they run, who holds up whom and the way out, users, roles and
   rights, and each database's own statistics.
@@ -58,9 +59,9 @@ through their makers' drivers.
 |---|---|---|---|---|---|
 | nucleus | yes | yes | yes | yes | yes |
 | PostgreSQL | yes | yes | yes | yes | – |
-| MySQL, MariaDB | yes | yes | yes | not yet | – |
-| SQL Server, Oracle | yes, tested by hand | yes, tested by hand | not tried yet | not yet | – |
-| others with a JDBC driver | generally | – | – | – | – |
+| MySQL, MariaDB | yes | yes | yes | yes | – |
+| SQL Server, Oracle | yes, tested by hand | yes, tested by hand | yes, tested by hand | yes, tested by hand | – |
+| [others with a JDBC driver](docs/databases.md#a-database-it-does-not-know) | queries, export | – | – | – | – |
 
 nucleus is built in, as a client and as an engine: a scratch database or
 one in a folder needs no server.  For the others you add the maker's
@@ -72,7 +73,7 @@ one in a folder needs no server.  For the others you add the maker's
 | | |
 |---|---|
 | macOS, Linux, Windows | tested on every change |
-| iOS, Android | the layout is tested in a phone-sized window; not tried on devices yet, and JDBC drivers cannot run there |
+| iOS, Android | the app's main test passes in the iPhone simulator (iOS 18) and the Android emulator (15), not tried on real devices yet; nucleus only, as JDBC drivers cannot run there |
 
 ## Build and run
 

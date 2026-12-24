@@ -460,6 +460,29 @@ public final class Host {
             || system.contains(schema.toUpperCase(Locale.ROOT));
     }
 
+    private interface Question {
+        void ask() throws SQLException;
+    }
+
+    /** What a driver cannot tell is left out, not the end of all the rest. */
+    private boolean told(Question q) throws SQLException {
+        try {
+            q.ask();
+            return true;
+        } catch (SQLException | RuntimeException | LinkageError e) {
+            if (connection.isClosed()) throw e;
+            return false;
+        }
+    }
+
+    /** Drivers have words of their own for what can be read from. */
+    private static boolean readable(String kind) {
+        if (kind == null) return false;
+        String k = kind.toUpperCase(Locale.ROOT);
+        return (k.contains("TABLE") || k.contains("VIEW")) && !k.contains("SYSTEM") && !k.contains("TOAST")
+            && !k.contains("TEMPORARY");
+    }
+
     private void catalog() throws Exception {
         DatabaseMetaData m = connection.getMetaData();
         String here = connection.getCatalog(), home = null;
@@ -468,39 +491,44 @@ public final class Host {
         } catch (SQLException | AbstractMethodError e) {
             // an old driver
         }
-        List<String> schemas = schemas();
+        List<String> schemas = new ArrayList<>();
+        told(() -> schemas.addAll(schemas()));
         boolean databases = schemas.isEmpty();
         if (databases) {
-            try (ResultSet r = m.getCatalogs()) {
-                while (r.next()) schemas.add(r.getString(1));
-            }
+            told(() -> {
+                try (ResultSet r = m.getCatalogs()) {
+                    while (r.next()) schemas.add(r.getString(1));
+                }
+            });
         }
         schemas.removeIf(this::hidden);
         String only = ownSchemaOnly ? home : null;
         Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
-        Set<String> kinds = Set.of("TABLE", "BASE TABLE", "VIEW", "PARTITIONED TABLE", "MATERIALIZED VIEW", "FOREIGN TABLE");
         try (ResultSet r = m.getTables(here, only, "%", null)) {
             while (r.next()) {
-                String kind = r.getString("TABLE_TYPE");
-                if (kind == null || !kinds.contains(kind.toUpperCase(Locale.ROOT))) continue;
+                if (!readable(r.getString("TABLE_TYPE"))) continue;
                 if (r.getString("TABLE_SCHEM") != null && hidden(r.getString("TABLE_SCHEM"))) continue;
                 tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
             }
         }
-        try (ResultSet r = m.getColumns(here, only, "%", "%")) {
-            while (r.next()) {
-                List<String[]> t = tables.get(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")));
-                if (t == null) continue;
-                t.add(new String[] {
-                    r.getString("COLUMN_NAME"),
-                    r.getString("TYPE_NAME"),
-                    r.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls ? "" : "1",
-                });
+        told(() -> {
+            try (ResultSet r = m.getColumns(here, only, "%", "%")) {
+                while (r.next()) {
+                    List<String[]> t = tables.get(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")));
+                    if (t == null) continue;
+                    t.add(new String[] {
+                        r.getString("COLUMN_NAME"),
+                        r.getString("TYPE_NAME"),
+                        r.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls ? "" : "1",
+                    });
+                }
             }
-        }
+        });
         Frame f = new Frame();
         Frame keys = new Frame();
-        int foreign = 0, asked = 0;
+        int[] foreign = {0};
+        int asked = 0;
+        boolean primaries = true, relations = true;
         String current = databases ? here : home;
         if (fixedSchema) schemas.clear();
         f.text(current);
@@ -512,19 +540,27 @@ public final class Host {
             Set<String> primary = new HashSet<>();
             // A question a table: not for thousands of them.
             if (asked++ < 500) {
-                try (ResultSet r = m.getPrimaryKeys(here, schema, name)) {
-                    while (r.next()) primary.add(r.getString("COLUMN_NAME"));
-                }
-                try (ResultSet r = m.getImportedKeys(here, schema, name)) {
-                    while (r.next()) {
-                        keys.number(r.getInt("KEY_SEQ"));
-                        keys.text(name);
-                        keys.text(r.getString("FKCOLUMN_NAME"));
-                        keys.text(r.getString("PKTABLE_NAME"));
-                        keys.text(r.getString("PKCOLUMN_NAME"));
-                        foreign++;
+                primaries = primaries && told(() -> {
+                    try (ResultSet r = m.getPrimaryKeys(here, schema, name)) {
+                        while (r.next()) primary.add(r.getString("COLUMN_NAME"));
                     }
-                }
+                });
+                relations = relations && told(() -> {
+                    Frame own = new Frame();
+                    int n = 0;
+                    try (ResultSet r = m.getImportedKeys(here, schema, name)) {
+                        while (r.next()) {
+                            own.number(r.getInt("KEY_SEQ"));
+                            own.text(name);
+                            own.text(r.getString("FKCOLUMN_NAME"));
+                            own.text(r.getString("PKTABLE_NAME"));
+                            own.text(r.getString("PKCOLUMN_NAME"));
+                            n++;
+                        }
+                    }
+                    keys.writeBytes(own.toByteArray());
+                    foreign[0] += n;
+                });
             }
             f.text(schema == null || schema.equals(home) ? "" : schema);
             f.text(name);
@@ -536,7 +572,7 @@ public final class Host {
                 f.write(primary.contains(c[0]) ? 1 : 0);
             }
         }
-        f.number(foreign);
+        f.number(foreign[0]);
         keys.writeTo(f);
         f.send('T');
     }

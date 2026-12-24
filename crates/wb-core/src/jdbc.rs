@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver::*;
 use crate::library::{Library, java};
-use crate::migrate::Dialect;
 use crate::sql::Syntax;
 use crate::store::{ColumnInfo, lock};
 
@@ -86,7 +85,6 @@ pub struct Jdbc {
     number: Arc<AtomicU64>,
     explain: Option<String>,
     measure: Option<String>,
-    dialect: Dialect,
     types: HashMap<String, String>,
     syntax: Syntax,
     design: Option<crate::design::Kind>,
@@ -173,7 +171,6 @@ impl Jdbc {
             server: String::new(),
             txn: Txn::Idle,
             number: Arc::default(),
-            dialect: if url.starts_with("jdbc:postgresql:") { Dialect::Postgres } else { Dialect::Other },
             types: profile.types,
             syntax: profile.syntax,
             design: profile.design,
@@ -336,9 +333,14 @@ impl Session for Jdbc {
         for _ in 0..b.number()? {
             let mut t = Table { schema: b.text()?, name: b.text()?, columns: Vec::new() };
             for _ in 0..b.number()? {
+                let (name, mut type_name) = (b.text()?, b.text()?);
+                // SQL Server's driver tells there that it numbers itself.
+                if let Some(t) = type_name.strip_suffix(" identity") {
+                    type_name = t.trim_end_matches("()").into();
+                }
                 t.columns.push(TableColumn {
-                    name: b.text()?,
-                    type_name: b.text()?,
+                    name,
+                    type_name,
                     nullable: b.byte()? != 0,
                     primary_key: b.byte()? != 0,
                 });
@@ -372,11 +374,20 @@ impl Session for Jdbc {
         self.expect(b'D').map(|_| ())
     }
 
-    fn load(&mut self, table: &str, columns: &str, page: &RecordBatch) -> Result<(), Failure> {
-        if self.dialect != Dialect::Postgres {
-            return Err(Failure::new("this database cannot be copied into yet"));
-        }
-        for sql in crate::migrate::inserts(table, columns, page) {
+    fn load(
+        &mut self,
+        table: &str,
+        columns: &str,
+        infos: &[ColumnInfo],
+        page: &RecordBatch,
+    ) -> Result<(), Failure> {
+        let all = match self.design {
+            None => return Err(Failure::new("this database cannot be copied into yet")),
+            // It gives a literal in quotes the column's type by itself.
+            Some(crate::design::Kind::Postgres) => crate::migrate::inserts(table, columns, page),
+            Some(kind) => crate::script::inserts(kind, table, columns, infos, page).map_err(Failure::new)?,
+        };
+        for sql in all {
             crate::migrate::run(self, &sql)?;
         }
         Ok(())
@@ -386,10 +397,6 @@ impl Session for Jdbc {
         self.types.get(type_name).cloned()
     }
 
-    fn dialect(&self) -> Dialect {
-        self.dialect
-    }
-
     fn txn(&self) -> Txn {
         self.txn
     }
@@ -397,7 +404,7 @@ impl Session for Jdbc {
     fn caps(&self) -> Caps {
         Caps {
             cancel: true,
-            receives: self.dialect == Dialect::Postgres,
+            receives: self.design.is_some(),
             explain: self.explain.clone(),
             measure: self.measure.clone(),
             syntax: self.syntax.clone(),

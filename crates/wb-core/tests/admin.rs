@@ -156,7 +156,9 @@ fn who_waits(open: &dyn Fn() -> Box<dyn Session>, kind: Kind) {
         assert!(from.elapsed().as_secs() < 20, "{kind:?}: nobody waits");
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
-    assert!(row[11].contains("SET n = 2"), "{kind:?}: {row:?}");
+    // SQL Server tells it with its values taken out.
+    let part = if kind == Kind::Sqlserver { "UPDATE [wb_held]" } else { "SET n = 2" };
+    assert!(row[11].contains(part), "{kind:?}: {row:?}");
     ask(&mut *s, &kind.end(&row[9]).unwrap());
     assert!(waits.join().unwrap(), "{kind:?}: it went on once the other was ended");
     assert_eq!(ask(&mut *s, "SELECT n FROM wb_held").rows, [["2"]], "{kind:?}: the ended one was undone");
@@ -255,9 +257,7 @@ fn others() {
         let mut s = open();
         let kind = s.caps().design.unwrap().kind;
         looked_after(&mut *s, kind);
-        if kind != Kind::Oracle {
-            who_waits(&open, kind);
-        }
+        who_waits(&open, kind);
         _ = std::fs::remove_dir_all(root);
     }
 }

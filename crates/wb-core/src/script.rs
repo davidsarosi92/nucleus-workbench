@@ -40,7 +40,7 @@ impl Kind {
     fn rows(self) -> usize {
         match self {
             Self::Oracle => 1,
-            Self::Sqlserver => 500,
+            Self::Sqlserver => 150,
             _ => 1000,
         }
     }
@@ -48,8 +48,7 @@ impl Kind {
 
 /// The type for a column that is `from` in some database.
 pub fn type_in(kind: Kind, from: &str) -> String {
-    let to = if kind == Kind::Nucleus { migrate::Dialect::Nucleus } else { migrate::Dialect::Postgres };
-    let (t, _) = migrate::type_for(from, to);
+    let (t, _) = migrate::type_for(from, if kind == Kind::Nucleus { kind } else { Kind::Postgres });
     if matches!(kind, Kind::Nucleus | Kind::Postgres) {
         return t;
     }
@@ -255,6 +254,71 @@ impl Inserts {
             self.sql.push_str(self.newline);
         }
     }
+}
+
+/// A page as statements a driver takes, one by one.
+pub(crate) fn inserts(
+    kind: Kind,
+    table: &str,
+    columns: &str,
+    infos: &[ColumnInfo],
+    page: &RecordBatch,
+) -> Result<Vec<String>, String> {
+    if kind == Kind::Oracle {
+        return oracle(table, columns, infos, page);
+    }
+    let mut one = Inserts::new(kind, table, Some(columns), " ");
+    let mut out = Vec::new();
+    for r in 0..page.num_rows() {
+        one.row(infos, page, r)?;
+        if r + 1 == page.num_rows() {
+            one.end();
+        }
+        if one.rows == 0 {
+            out.push(one.take().trim_end().trim_end_matches(';').into());
+        }
+    }
+    Ok(out)
+}
+
+/// Its `VALUES` took a single row up to version 21: many go as a query.
+fn oracle(
+    table: &str,
+    columns: &str,
+    infos: &[ColumnInfo],
+    page: &RecordBatch,
+) -> Result<Vec<String>, String> {
+    let head = format!("INSERT INTO {table} ({columns}) ");
+    let (mut out, mut sql, mut n) = (Vec::new(), String::new(), 0);
+    let (mut row, mut cell) = (String::new(), String::new());
+    for r in 0..page.num_rows() {
+        row.clear();
+        let mut long = false;
+        for (i, c) in infos.iter().enumerate() {
+            if i > 0 {
+                row.push_str(", ");
+            }
+            let at = row.len();
+            literal(&mut row, Kind::Oracle, c, page.column(i), r, &mut cell)?;
+            long |= row[at..].starts_with("TO_CLOB(");
+        }
+        if long {
+            // No type a short text of the same column could stand beside.
+            out.push(format!("{head}VALUES ({row})"));
+            continue;
+        }
+        sql += if n == 0 { &head } else { " UNION ALL " };
+        sql += &format!("SELECT {row} FROM dual");
+        n += 1;
+        if n == 60 || sql.len() > 1 << 17 {
+            out.push(std::mem::take(&mut sql));
+            n = 0;
+        }
+    }
+    if n > 0 {
+        out.push(sql);
+    }
+    Ok(out)
 }
 
 /// A name the user wrote, `schema.table` too, as `kind` keeps it.

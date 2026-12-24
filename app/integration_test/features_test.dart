@@ -3,7 +3,7 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -32,7 +32,17 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(useOwnFolder);
 
-  Future<void> start(WidgetTester t) async {
+  /// The window's size, as 1024x680: on a small screen it is not what the app
+  /// asks for, and what a test touches must be in sight there too.
+  const window = String.fromEnvironment('WINDOW');
+
+  Future<void> start(WidgetTester t, {bool sized = false}) async {
+    if (window.isNotEmpty && !sized) {
+      final [w, h] = [for (final n in window.split('x')) double.parse(n)];
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(w, h);
+      addTearDown(t.view.reset);
+    }
     await t.pumpWidget(const WorkbenchApp());
     await t.pump(const Duration(milliseconds: 200));
   }
@@ -217,7 +227,7 @@ void main() {
       (const Size(480, 420), false),
     ]) {
       t.view.physicalSize = size;
-      await start(t);
+      await start(t, sized: true);
       showConnectionForm(t.element(find.byType(Home)), t.app);
       await t.pump(const Duration(milliseconds: 400));
       final all = Offset.zero & size;
@@ -278,27 +288,31 @@ void main() {
     expect(d.statements, isEmpty);
     expect(d.problem, isNotNull);
 
-    /// Chooses from a menu, once it is there: a slow machine takes its time.
-    Future<void> choose(String field, String item) async {
-      final before = find.text(item).evaluate().length;
-      // It is in the field then; a tap a slow machine lost is made again.
+    /// Chooses from a menu; that a tap got there is seen from the draft only.
+    Future<void> choose(String field, String item, bool Function(DraftPart) chosen) async {
       for (var i = 0; i < 3; i++) {
+        await t.ensureVisible(find.text(field));
+        await t.pumpAndSettle();
         await t.tap(find.text(field));
-        await t.until('the menu', () => find.text(item).evaluate().length > before);
         await t.pumpUntilSettled();
         await t.pumpAndSettle();
         await t.tap(find.text(item).last);
         await t.pumpUntilSettled();
         await t.pumpAndSettle();
-        if (find.text(item).evaluate().length > before) return;
+        if (chosen(d.draft!.foreign.first)) return;
       }
-      fail('$item was not chosen for $field: ${d.problem}');
+      debugDumpApp();
+      fail('$item was not chosen for $field: ${d.problem}, ${d.draft!.foreign.first.json}, ${t.view.physicalSize}');
     }
 
-    await choose('Refers to', 'customers');
-    await t.until('the next thing missing', () => d.problem?.contains('needs a column') ?? false);
+    await choose('Refers to', 'customers', (k) => k.json['to'] == 'customers');
+    await t.until(
+      'the next thing missing',
+      () => d.problem?.contains('needs a column') ?? false,
+      told: () => '${d.problem}, ${d.draft!.foreign.first.json}',
+    );
     await t.pumpAndSettle();
-    await choose('This column', 'customer');
+    await choose('This column', 'customer', (k) => k.columns.single == d.draft!.columns.last);
     await t.until('the statement', () => d.statements.length == 1 && d.problem == null);
     expect(d.statements.single, contains('FOREIGN KEY (customer) REFERENCES customers (id)'));
     await t.tap(find.text('Create table'));
@@ -912,14 +926,18 @@ void main() {
       100,
       scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first,
     );
-    await t.drag(find.text('Columns: all 3'), const Offset(0, -300));
+    // All three in sight, however low the window is, and room above them to
+    // drag to.  In a narrow one the form's own boxes are in this list too.
+    await Scrollable.ensureVisible(t.element(find.descendant(of: list, matching: find.text('day'))), alignment: 0.5);
     await t.pump();
     await t.tap(find.descendant(of: list, matching: find.text('day')));
     await t.pump();
     expect(find.text('Columns: 2 of 3'), findsOneWidget);
-    // By its handle, over the two before it.
+    // By its handle, over the two before it.  With a mouse: a finger so near
+    // the edge has hold of the scroll bar, where there is one.
     final handle = find.descendant(of: list, matching: find.byIcon(Icons.drag_indicator)).last;
-    final drag = await t.startGesture(t.getCenter(handle));
+    final at = t.getCenter(handle);
+    final drag = await t.startGesture(at, kind: PointerDeviceKind.mouse);
     await t.pump(const Duration(milliseconds: 50));
     for (var i = 0; i < 10; i++) {
       await drag.moveBy(const Offset(0, -9));
@@ -928,6 +946,11 @@ void main() {
     await drag.up();
     await t.pumpUntilSettled();
     final chosen = t.widget<ColumnsPicker>(list).chosen;
+    await t.until(
+      'the new order',
+      () => chosen.order.first == 2,
+      told: () => '${chosen.order}, the list ${t.getRect(list)}, from $at',
+    );
     expect(chosen.order, [2, 0, 1]);
     expect(chosen.only, [2, 0]);
     await t.tap(find.text('Cancel'));

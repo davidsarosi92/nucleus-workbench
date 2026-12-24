@@ -38,13 +38,68 @@ Server.  MySQL, MariaDB and Oracle commit each step by themselves: after an
 error the app says how far it came.
 
 The **Server** page is tested on every change on nucleus, PostgreSQL, MySQL
-and MariaDB.  For SQL Server and Oracle it is written after their makers'
-documentation and **not tried yet**.  SQL Server has no way to stop another
+and MariaDB, and by hand on SQL Server 2022 and Oracle 26ai.  On Oracle it
+needs an account that may read the dictionary (`SELECT ANY DICTIONARY`), as
+its own tools do.  SQL Server has no way to stop another
 session's statement, only to end the session.
 
-A database with no profile works in a general way: its queries run and its
-tables are listed as far as its driver tells, but plans, designing and
-backups are not offered.
+## Copying tables between them
+
+Any two can be used, tested as the list above says.  What differs:
+
+- **Texts**: MySQL, MariaDB, SQL Server and Oracle take no text of any
+  length into a key or an index: there it gets 255 characters, and a longer
+  value stops the copy of its table.
+- **Moments with a zone** are kept in UTC, without the zone, in MySQL and
+  MariaDB.
+- **Oracle** has no empty text and keeps NULL: the report counts them, and a
+  column that takes no NULL refuses them.  It takes no binary value over
+  2000 bytes this way yet.
+- **SQL Server** holds two missing values to be alike in a unique index: the
+  index made there leaves out the rows without a value, which means the same.
+- **Arrays** and other types only one database has are kept as text.
+- MySQL, MariaDB and Oracle commit when a table is made: if its rows do not
+  arrive, the copy drops the table it has made.
+- SQL Server and Oracle are the slow ones to write to: some ten thousand
+  rows a second, against a hundred thousand for the others.
+
+## A database it does not know
+
+Any database with a JDBC driver can be opened: add its `.jar` and give the
+address its documentation names.  What is particular to one database is kept
+in that database's profile and never applied to another, so an unknown one
+is not asked for things it may not have.  Every change is tested on **H2 and
+DuckDB**, which have no profile at all, and on **SQLite**, whose profile is
+four lines: it adds plans, and that SQLite writes a day as a text.
+
+| Works by the driver alone | Not offered |
+|---|---|
+| connecting, several pages, the log | tables designed |
+| queries, Stop, results of any size, sorting | the server page |
+| tables, columns and keys in the list, in completion and in the diagram | plans (type its own `EXPLAIN` and run it) |
+| export, as `INSERT`s for a database you choose too | backups |
+| queries kept, with parameters | being copied into |
+| its tables copied into any of the six above | live queries, branches, tables as they were |
+
+What to know about it:
+
+- What its driver cannot tell is missing, and the rest is there.  DuckDB's
+  tells no relations, so none are offered in `JOIN`s, drawn or copied.
+- Copied from it are columns, the primary key, rows, and relations if they
+  are told; the report says that indexes, defaults and checks are not taken.
+- Days and times given for parameters are written as `DATE '2024-02-29'` and
+  `TIMESTAMP '…'`, `true` as `TRUE`: standard SQL again.  Where one is not
+  understood, give the value as a text.
+- Names are taken to be quoted as `"this"`, and to need it unless they are in
+  small letters: standard SQL.  A database that quotes otherwise wants a
+  profile before its odd names can be completed for you.
+- Some drivers hand over a whole result at once.  Then a large one takes the
+  driver's process memory (at most 512 MB); the app itself goes on.  Such a
+  driver often has a setting for it, which a profile can hold.
+- On a phone no driver can be added.
+
+A few lines make it better known: see *Teaching it another* below.  Without
+`design` a profile already gives its quoting, its plans and its settings.
 
 ## Teaching it another
 
@@ -54,7 +109,7 @@ JDBC address begins:
 | Key | |
 |---|---|
 | `url`, `name`, `example` | how the address begins, what it is called, an example to show |
-| `syntax` | its quotes, whether `\` escapes, whether `#` begins a comment, whether it has blocks of statements, the words it lacks |
+| `syntax` | its quotes, whether `\` escapes, whether `#` begins a comment, whether it has blocks of statements, whether days are plain texts (`text_dates`), the words it lacks |
 | `explain`, `measure` | what goes before a statement to see its plan, and to run and measure it |
 | `system_schemas` | what is the database's own and not shown |
 | `reads_in_transaction`, `row_by_row` | what its driver needs to send rows as they come instead of all at once |
@@ -63,5 +118,5 @@ JDBC address begins:
 | `types`, `properties` | types whose names mislead; settings for its driver |
 | `design` | whose rules its tables are made by (`design.rs`); leave it out if none fits |
 
-Test it as `crates/wb-core/tests/others.rs` does, and say in the pull
+Test it as `crates/wb-core/tests/unknown.rs` does, or `others.rs` with a design, and say in the pull
 request which version you tried.

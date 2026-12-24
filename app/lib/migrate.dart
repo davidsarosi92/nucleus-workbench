@@ -250,7 +250,8 @@ class MigrateFormState extends State<MigrateForm> {
                 ? const Center(
                     child: Text(
                       'Open the database to copy into as well: it then appears here.\n\n'
-                      'Nucleus and PostgreSQL can be copied into; any database can be copied from.',
+                      'Nucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle can be copied into; '
+                      'any database can be copied from.',
                       textAlign: TextAlign.center,
                     ),
                   )

@@ -15,6 +15,8 @@ pub enum Plain {
     Lower,
     Upper,
     Any,
+    /// None: a program that writes them takes no chances.
+    Never,
 }
 
 /// Where databases write SQL differently; by itself nucleus's and
@@ -32,6 +34,8 @@ pub struct Syntax {
     /// Procedures and blocks have semicolons inside: one ends at a line of
     /// its own with `/` or `GO`.
     pub blocks: bool,
+    /// Days and times are texts, with no `DATE` or `TIMESTAMP` before them.
+    pub text_dates: bool,
     /// Keywords not offered.
     pub lacks: Vec<String>,
 }
@@ -44,10 +48,74 @@ impl Default for Syntax {
             backslash: false,
             hash: false,
             blocks: false,
+            text_dates: false,
             lacks: Vec::new(),
         }
     }
 }
+
+/// And those of Oracle alone.
+const ORACLE: &[&str] = &[
+    "ACCESS",
+    "ADD",
+    "AUDIT",
+    "CHAR",
+    "CLUSTER",
+    "COMMENT",
+    "COMPRESS",
+    "CONNECT",
+    "DECIMAL",
+    "EXCLUSIVE",
+    "FLOAT",
+    "IDENTIFIED",
+    "IMMEDIATE",
+    "INCREMENT",
+    "INITIAL",
+    "INTEGER",
+    "LEVEL",
+    "LOCK",
+    "LONG",
+    "MAXEXTENTS",
+    "MINUS",
+    "MODE",
+    "MODIFY",
+    "NOAUDIT",
+    "NOCOMPRESS",
+    "NOWAIT",
+    "NUMBER",
+    "OF",
+    "OFFLINE",
+    "ONLINE",
+    "OPTION",
+    "PCTFREE",
+    "PRIOR",
+    "PUBLIC",
+    "RAW",
+    "RENAME",
+    "RESOURCE",
+    "REVOKE",
+    "ROW",
+    "ROWID",
+    "ROWNUM",
+    "ROWS",
+    "SESSION",
+    "SHARE",
+    "SIZE",
+    "SMALLINT",
+    "START",
+    "SUCCESSFUL",
+    "SYNONYM",
+    "SYSDATE",
+    "TO",
+    "TRIGGER",
+    "UID",
+    "USER",
+    "VALIDATE",
+    "VARCHAR",
+    "VARCHAR2",
+    "VIEW",
+    "WHENEVER",
+];
 
 /// Words that are no name without quotes, in one database or another.
 const RESERVED: &[&str] = &[
@@ -159,10 +227,13 @@ impl Syntax {
             Plain::Lower => c.is_ascii_lowercase(),
             Plain::Upper => c.is_ascii_uppercase(),
             Plain::Any => c.is_ascii_alphabetic(),
+            Plain::Never => false,
         };
-        let plain = name.starts_with(|c| letter(c) || (c == '_' && self.plain != Plain::Upper))
+        let plain = name
+            .starts_with(|c| letter(c) || (c == '_' && matches!(self.plain, Plain::Lower | Plain::Any)))
             && name.chars().all(|c| letter(c) || c.is_ascii_digit() || c == '_')
-            && !RESERVED.contains(&&*name.to_ascii_uppercase());
+            && !RESERVED.contains(&&*name.to_ascii_uppercase())
+            && !(self.plain == Plain::Upper && ORACLE.contains(&name));
         if plain { name.into() } else { self.quoted(name) }
     }
 

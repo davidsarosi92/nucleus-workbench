@@ -27,16 +27,18 @@ String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'
 /// Says something for a moment, above the status bar: its Stop stays free.
 void say(BuildContext context, String text, {SnackBarAction? action}) {
   if (!context.mounted) return;
-  final phone = small(context);
+  // Under the bars of a phone is the strip its system keeps for gestures.
+  final view = View.of(context);
+  final bottom = small(context) ? 112 + view.viewPadding.bottom / view.devicePixelRatio : 44.0;
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        content: Text(text),
+        content: Text(text, maxLines: 5, overflow: TextOverflow.ellipsis),
         action: action,
         duration: const Duration(seconds: 6),
         behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(16, 0, 16, phone ? 112 : 44),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, bottom),
       ),
     );
 }

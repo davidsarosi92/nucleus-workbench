@@ -123,7 +123,7 @@ fn of_column(text: &str, all: &[Token], name: &str, catalog: &Catalog) -> Option
         .filter(|t| named.contains(&t.name.to_lowercase()))
         .flat_map(|t| &t.columns)
         .find(|c| c.name.to_lowercase() == name.to_lowercase())?;
-    let (t, _) = migrate::type_for(&c.type_name, migrate::Dialect::Nucleus);
+    let (t, _) = migrate::type_for(&c.type_name, crate::design::Kind::Nucleus);
     Some(match t.split('(').next().unwrap_or("") {
         "smallint" | "integer" | "bigint" | "real" | "double precision" | "numeric" => Type::Number,
         "date" => Type::Date,
@@ -272,10 +272,16 @@ pub fn fill(text: &str, syntax: &Syntax, db: Db, given: &[Param]) -> Result<Stri
     for (span, name) in places(text, syntax) {
         out.push_str(&text[from..span.start]);
         from = span.end;
-        let v = given
-            .iter()
-            .find(|p| p.name == name)
-            .map_or_else(|| Err("a value is needed".into()), |p| value(db, p));
+        let v = given.iter().find(|p| p.name == name).map_or_else(
+            || Err("a value is needed".into()),
+            |p| match p.kind {
+                // Of days and times only: a text may hold these very words.
+                Type::Date | Type::Timestamp if syntax.text_dates => {
+                    value(Db::Postgres, p).map(|v| v.replace("DATE '", "'").replace("TIMESTAMP '", "'"))
+                }
+                _ => value(db, p),
+            },
+        );
         match v {
             Ok(v) => out.push_str(&v),
             Err(_) if wrong.iter().any(|(n, _)| *n == name) => {}

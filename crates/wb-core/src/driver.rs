@@ -10,7 +10,6 @@ use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use serde::{Deserialize, Serialize};
 
-use crate::migrate::Dialect;
 use crate::store::ColumnInfo;
 
 /// An error as the user reads it.
@@ -139,15 +138,18 @@ pub trait Session: Send {
         Err(Failure::new("this database has no live queries"))
     }
     /// Writes a page into a table; both names as SQL.
-    fn load(&mut self, _table: &str, _columns: &str, _page: &RecordBatch) -> Result<(), Failure> {
+    fn load(
+        &mut self,
+        _table: &str,
+        _columns: &str,
+        _infos: &[ColumnInfo],
+        _page: &RecordBatch,
+    ) -> Result<(), Failure> {
         Err(Failure::new("this database cannot be copied into yet"))
     }
     /// What a type of its own name is elsewhere, where the name misleads.
     fn type_elsewhere(&self, _type_name: &str) -> Option<String> {
         None
-    }
-    fn dialect(&self) -> Dialect {
-        Dialect::Other
     }
     fn txn(&self) -> Txn;
     fn caps(&self) -> Caps;

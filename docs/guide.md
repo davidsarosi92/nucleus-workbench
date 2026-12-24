@@ -97,9 +97,12 @@ the list of columns or without, and a `CREATE TABLE` first if you want one.
   relations lit; it is saved as SVG or PNG.
 - **As it was…** shows a table at an earlier time, or restores it into a new
   one (a nucleus that keeps its history).
-- **Copy tables to another database…** makes them there with their keys and
-  rows and counts both sides.  Nothing already there is replaced.  Views,
-  indexes and default values are not taken yet.
+- **Copy tables to another database…** makes them there in that database's
+  own words — keys, rows, indexes, defaults, checks, relations, numbering —
+  and counts the rows on both sides.  Nothing already there is replaced.
+  What the other database has no equal for is named in the report: such an
+  index, default or check is left out, never guessed at.  Views, functions
+  and triggers are not taken.
 
 ## The server
 

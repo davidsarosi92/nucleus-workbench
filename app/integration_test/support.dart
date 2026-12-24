@@ -18,11 +18,13 @@ extension Driving on WidgetTester {
   Workspace get workspace => app.active!;
   WorkspaceViewState get part => state(find.byType(WorkspaceView));
 
-  Future<void> until(String what, bool Function() f) async {
+  Future<void> until(String what, bool Function() f, {String Function()? told}) async {
     final from = DateTime.now();
     while (!f()) {
       if (DateTime.now().difference(from).inSeconds > 50) {
-        fail('never: $what (${[for (final w in app.open) StatusBar.describe(w)]}, ${app.trouble})');
+        fail(
+          'never: $what (${[for (final w in app.open) StatusBar.describe(w)]}, ${app.trouble}, ${told?.call()}, in ${view.physicalSize / view.devicePixelRatio})',
+        );
       }
       await pump(const Duration(milliseconds: 20));
     }

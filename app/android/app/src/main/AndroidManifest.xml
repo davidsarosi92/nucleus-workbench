@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- To reach a server; only debug builds have it by themselves. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="workbench"
+        android:label="nucleus workbench"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -33,5 +33,10 @@
     "system_schemas": ["SYS", "SYSTEM", "XDB", "CTXSYS", "MDSYS", "MDDATA", "OUTLN", "DBSNMP", "APPQOSSYS", "AUDSYS", "GSMADMIN_INTERNAL", "GSMCATUSER", "GSMUSER", "GSMROOTUSER", "LBACSYS", "OLAPSYS", "ORDSYS", "ORDDATA", "ORDPLUGINS", "SI_INFORMTN_SCHEMA", "WMSYS", "DVSYS", "DVF", "OJVMSYS", "DIP", "ANONYMOUS", "XS$NULL", "REMOTE_SCHEDULER_AGENT", "DBSFWUSER", "SYSBACKUP", "SYSDG", "SYSKM", "SYSRAC", "SYS$UMF", "GGSYS", "DGPDB_INT", "BAASSYS", "VECSYS"],
     "types": { "DATE": "timestamp" },
     "syntax": { "plain": "upper", "blocks": true, "lacks": ["LIMIT", "ILIKE", "RETURNING"] }
+  },
+  {
+    "url": "jdbc:sqlite:", "name": "SQLite", "example": "jdbc:sqlite:/path/to/file.db",
+    "explain": "EXPLAIN QUERY PLAN",
+    "syntax": { "plain": "any", "text_dates": true, "lacks": ["ILIKE"] }
   }
 ]

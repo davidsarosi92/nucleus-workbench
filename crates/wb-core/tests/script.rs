@@ -86,7 +86,12 @@ fn made(kind: Kind) -> Vec<String> {
     };
     let int = if kind == Kind::Oracle { "NUMBER(10)" } else { "int" };
     let hard = "it''s; -- not /* a */ comment";
-    let slash = if matches!(kind, Kind::Mysql | Kind::Mariadb) { "\\\\" } else { "\\" };
+    let slash = match kind {
+        Kind::Mysql | Kind::Mariadb => "\\\\",
+        // At a line's end it would take the line's end with it.
+        Kind::Sqlserver => "\\'+N'",
+        _ => "\\",
+    };
     let n = if kind == Kind::Sqlserver { "N" } else { "" };
     let values = match kind {
         Kind::Nucleus => {

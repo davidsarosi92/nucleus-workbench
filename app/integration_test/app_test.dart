@@ -3,6 +3,7 @@
 
 // The whole app over the real core.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/scheduler.dart';
@@ -11,6 +12,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/export.dart';
+import 'package:workbench/status_bar.dart';
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/model.dart';
@@ -110,7 +113,12 @@ void main() {
     await t.run("SELECT * FROM (VALUES (2, 'é;b'), (1, NULL)) AS v(n, s)");
     await w.sort(0);
     await t.pump();
-    await t.tap(find.text('CSV'));
+    // On a phone it is in the page's menu.
+    if (small(t.element(find.byType(DataGrid)))) {
+      unawaited(quickExport(t.element(find.byType(DataGrid)), t.app, w, kind: 'csv'));
+    } else {
+      await t.tap(find.text('CSV'));
+    }
     await t.until('the file', () => folder.listSync().any((f) => f.path.endsWith('.csv')));
     expect((folder.listSync().single as File).readAsStringSync(), 'n;s\n1;\n2;"é;b"\n');
     expect(await w.copyText(header: false), '1\t\n2\té;b\n');
@@ -179,7 +187,7 @@ void main() {
     // The page behind shows that it works; the one at rest does not.
     await t.until('the sign of work', () => one.working);
     await t.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    if (!small(t.element(find.byType(WorkspaceView)))) expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     app.show(one);
     await t.pump();

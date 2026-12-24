@@ -12,6 +12,7 @@ The first preview is being made.  In it so far:
 - an editor with completion; what is selected run, or the statement at the
   cursor, or all, each with a result of its own; two results in view, one
   pinned beside the next; SQL files;
+- any other database by its JDBC driver alone, in a general way;
 - queries kept, with parameters asked for in a form, and offered when a
   statement comes back with other values;
 - results of any size under a memory budget; sorting; export as CSV, Excel,
@@ -19,7 +20,8 @@ The first preview is being made.  In it so far:
 - tables designed; the schema as a diagram, saved as SVG or PNG;
 - the server looked after: load, sessions, locks, users, roles and rights,
   and each database's own statistics;
-- tables copied between databases; backups made and loaded;
+- tables copied between any two of the six databases, with their indexes,
+  defaults, checks, relations and numbering; backups made and loaded;
 - of nucleus: live queries, branches, tables as they were, plans drawn,
   queries examined, a guided tour;
 - a log, a status bar, settings, light and dark, a layout for phones.

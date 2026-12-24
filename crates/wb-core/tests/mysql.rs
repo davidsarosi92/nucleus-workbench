@@ -72,11 +72,8 @@ fn works(i: usize, jar: &str, url: &str) {
     let c = Conn::open(Box::new(open.clone()), limits);
     until("the connection", || c.status().link != Link::Connecting);
     let caps = c.status().caps;
-    // None of nucleus's own.
-    assert!(
-        !caps.live && !caps.as_of && !caps.branches && !caps.receives && caps.check.is_none(),
-        "{caps:?}"
-    );
+    // None of nucleus's own; tables can be copied in.
+    assert!(!caps.live && !caps.as_of && !caps.branches && caps.receives && caps.check.is_none(), "{caps:?}");
     assert!(caps.views.is_empty());
     let syntax = caps.syntax;
 
@@ -181,9 +178,9 @@ fn works(i: usize, jar: &str, url: &str) {
     let names = to.client().rows("SELECT name FROM \"Vevő\" ORDER BY id", &[]).unwrap();
     assert_eq!(names.iter().map(|r| r[0].to_string()).collect::<Vec<_>>(), ["it's; one", "back\\slash"]);
     assert_eq!(to.catalog().unwrap().foreign_keys.len(), 1);
-    // The other way is refused, not tried.
-    let e = migrate(&mut to, &mut *from, &plan, &Default::default()).unwrap_err();
-    assert!(e.message.contains("can be copied into"));
+    // Back again nothing is touched: the tables are there.
+    let r = migrate(&mut to, &mut *from, &plan, &Default::default()).unwrap();
+    assert!(r.iter().all(|r| r.state == State::Skipped), "{r:?}");
 
     ok(&c, "DROP TABLE `order`, `Vevő`");
     drop((c, from));
