@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'closing.dart';
 import 'core.dart';
 import 'model.dart';
+import 'words.dart';
 
 /// Room for one part of a page at a time: a phone, upright or on its side.
 bool small(BuildContext context) {
@@ -22,13 +23,14 @@ Color? markColour(String? mark) => switch (mark) {
 };
 
 String duration(int ms) => switch (ms) {
-  < 1000 => '$ms ms',
+  < 1000 => tr('{0} ms', [ms]),
   < 60000 => '${(ms / 1000).toStringAsFixed(1)} s',
-  _ => '${ms ~/ 60000} min ${ms ~/ 1000 % 60} s',
+  _ => tr('{0} min {1} s', [ms ~/ 60000, ms ~/ 1000 % 60]),
 };
 
-String size(int bytes) =>
-    bytes < 1 << 20 ? '${bytes >> 10} KB' : '${(bytes / (1 << 20)).toStringAsFixed(bytes < 10 << 20 ? 1 : 0)} MB';
+String size(int bytes) => bytes < 1 << 20
+    ? tr('{0} KB', [bytes >> 10])
+    : tr('{0} MB', [(bytes / (1 << 20)).toStringAsFixed(bytes < 10 << 20 ? 1 : 0)]);
 
 String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]} ');
 
@@ -74,13 +76,21 @@ class WorkLine extends StatelessWidget {
         : LinearProgressIndicator(
             value: w.stalled ? 1 : _part,
             color: w.stalled ? const Color(0xFFD29922) : null,
-            semanticsLabel: 'Working',
+            semanticsLabel: tr('Working'),
           ),
   );
 }
 
 /// What the workbench does now and, when it seems stuck, where and since
 /// when, with the ways out.
+/// What a connection is marked as, in words.
+String _marked(String mark) => switch (mark) {
+  'production' => tr('production'),
+  'test' => tr('test'),
+  'development' => tr('development'),
+  _ => mark,
+};
+
 class StatusBar extends StatelessWidget {
   const StatusBar(this.app, this.w, {super.key});
   final AppState app;
@@ -94,41 +104,47 @@ class StatusBar extends StatelessWidget {
     if (w.job case final j? when !w.running) {
       final p = Core.progress(j.id);
       final part = p == null || p.$2 == 0 ? '' : ' · ${(p.$1 * 100 / p.$2).round()}%';
-      return '${j.stopping ? 'Stopping' : j.what}$part';
+      return '${j.stopping ? tr('Stopping') : j.what}$part';
     }
-    if (w.linkState == 'connecting') return 'Connecting · $since';
+    if (w.linkState == 'connecting') return tr('Connecting · {0}', [since]);
     if (w.linkState == 'lost' && !w.running) {
-      return 'Connection lost: ${(w.link?['error'] as Map?)?['message'] ?? 'unknown reason'}';
+      return tr('Connection lost: {0}', [(w.link?['error'] as Map?)?['message'] ?? tr('unknown reason')]);
     }
     if (w.running && s != null) {
       final time = duration(s['elapsed_ms'] as int);
       if (w.live && s['cancelling'] != true) {
         final [times as int, came, went] = s['changes'] as List;
-        final news = times < 2 ? 'no change yet' : 'changed ${times - 1}×, the last time +$came −$went';
-        return 'Live · ${count(w.rows)} rows · $news';
+        final news = times < 2
+            ? tr('no change yet')
+            : tr('changed {0}×, the last time +{1} −{2}', [times - 1, came, went]);
+        return tr('Live · {0} rows · {1}', [count(w.rows), news]);
       }
-      if (s['cancelling'] == true) return 'Stopping · $time';
+      if (s['cancelling'] == true) return tr('Stopping · {0}', [time]);
       if (s['stalled'] == true) {
-        final where = w.phase == 'waiting' ? 'No answer from the server yet' : 'Rows stopped coming';
-        return '$where · silent for ${duration(silent)}';
+        final where = w.phase == 'waiting' ? tr('No answer from the server yet') : tr('Rows stopped coming');
+        return tr('{0} · silent for {1}', [where, duration(silent)]);
       }
       return switch (w.phase) {
-        'queued' => 'Waiting for the connection',
-        'waiting' => 'Running · $time',
-        _ => 'Receiving · ${count(w.rows)} rows · $time',
+        'queued' => tr('Waiting for the connection'),
+        'waiting' => tr('Running · {0}', [time]),
+        _ => tr('Receiving · {0} rows · {1}', [count(w.rows), time]),
       };
     }
     if (w.linkState == 'busy') return '${w.link?['doing']} · $since';
     if (s != null) {
       final time = duration(s['elapsed_ms'] as int);
       return switch (w.phase) {
-        'failed' => 'Failed · $time',
-        'cancelled' => 'Stopped · ${count(w.rows)} rows kept · $time',
+        'failed' => tr('Failed · {0}', [time]),
+        'cancelled' => tr('Stopped · {0} rows kept · {1}', [count(w.rows), time]),
         _ when w.columns.isEmpty => '${s['command']} ${s['count']} · $time',
-        _ => '${count(w.rows)} rows · first in ${duration((s['first_row_ms'] as int?) ?? 0)} · all in $time',
+        _ => tr('{0} rows · first in {1} · all in {2}', [
+          count(w.rows),
+          duration((s['first_row_ms'] as int?) ?? 0),
+          time,
+        ]),
       };
     }
-    return 'Ready';
+    return tr('Ready');
   }
 
   @override
@@ -145,6 +161,7 @@ class StatusBar extends StatelessWidget {
       'busy' || 'connecting' => const Color(0xFFD29922),
       _ => c.error,
     };
+    final narrow = small(context) ? TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)) : null;
     return Semantics(
       liveRegion: stalled || lost,
       child: Material(
@@ -170,8 +187,9 @@ class StatusBar extends StatelessWidget {
                             padding: const EdgeInsets.only(right: 8),
                             child: Text(
                               [
-                                if (w.mark case final m?) small(context) ? m.substring(0, 4) : m,
-                                if (w.readOnly) small(context) ? 'reads' : 'only reads',
+                                if (w.mark case final m?)
+                                  small(context) ? _marked(m).characters.take(4).toString() : _marked(m),
+                                if (w.readOnly) small(context) ? tr('reads') : tr('only reads'),
                               ].join(' · ').toUpperCase(),
                               style: TextStyle(
                                 fontSize: 10.5,
@@ -186,36 +204,46 @@ class StatusBar extends StatelessWidget {
                             padding: const EdgeInsets.only(left: 12),
                             child: Text(
                               small(context)
-                                  ? (txn == 'open' ? 'Open' : 'Failed')
-                                  : (txn == 'open' ? 'Transaction open' : 'Transaction failed'),
+                                  ? (txn == 'open' ? tr('Open§transaction') : tr('Failed'))
+                                  : (txn == 'open' ? tr('Transaction open') : tr('Transaction failed')),
                               style: TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600),
                             ),
                           ),
                         if ((txn == 'open' || txn == 'failed') && !w.running && w.job == null) ...[
                           if (txn == 'open')
                             Tooltip(
-                              message: 'Makes the transaction’s changes final',
-                              child: TextButton(onPressed: () => w.execute('COMMIT'), child: const Text('Commit')),
+                              message: tr('Makes the transaction’s changes final'),
+                              child: TextButton(
+                                style: narrow,
+                                onPressed: () => w.execute('COMMIT'),
+                                child: Text(tr('Commit')),
+                              ),
                             ),
                           Tooltip(
-                            message: 'Undoes the transaction’s changes',
-                            child: TextButton(onPressed: () => w.execute('ROLLBACK'), child: const Text('Rollback')),
+                            message: tr('Undoes the transaction’s changes'),
+                            child: TextButton(
+                              style: narrow,
+                              onPressed: () => w.execute('ROLLBACK'),
+                              child: Text(tr('Rollback')),
+                            ),
                           ),
                         ],
                         if (usage != null && MediaQuery.sizeOf(context).width > 700)
                           Padding(
                             padding: const EdgeInsets.only(left: 12),
                             child: Text(
-                              '${size(usage['memory'] as int)} in memory'
-                              '${usage['disk'] == 0 ? '' : ' · ${size(usage['disk'] as int)} on disk'}',
+                              tr('{0} in memory{1}', [
+                                size(usage['memory'] as int),
+                                usage['disk'] == 0 ? '' : tr(' · {0} on disk', [size(usage['disk'] as int)]),
+                              ]),
                             ),
                           ),
                         if ((w.running && w.status?['cancelling'] != true) || (!w.running && w.job?.stopping == false))
-                          TextButton(onPressed: w.stop, child: const Text('Stop')),
+                          TextButton(onPressed: w.stop, child: Text(tr('Stop'))),
                         // The way out when stopping does not help.
-                        if (lost && !w.running) TextButton(onPressed: w.reconnect, child: const Text('Reconnect')),
+                        if (lost && !w.running) TextButton(onPressed: w.reconnect, child: Text(tr('Reconnect'))),
                         if (stalled)
-                          TextButton(onPressed: () => closePage(context, app, w), child: const Text('Disconnect')),
+                          TextButton(onPressed: () => closePage(context, app, w), child: Text(tr('Disconnect'))),
                       ],
                     ),
                   ),

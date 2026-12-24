@@ -11,6 +11,7 @@ import 'connections.dart';
 import 'core.dart';
 import 'export.dart';
 import 'model.dart';
+import 'words.dart';
 
 /// A category: with others under it, or with settings of its own. A new one
 /// is a line in [settings].
@@ -23,18 +24,18 @@ class Category {
 }
 
 final settings = [
-  Category('Appearance', Icons.palette_outlined, page: _Appearance.new),
+  Category(word('Appearance'), Icons.palette_outlined, page: _Appearance.new),
   Category(
-    'Results',
+    word('Results'),
     Icons.grid_on,
-    under: [Category('Quick export', Icons.file_download_outlined, page: _QuickExport.new)],
+    under: [Category(word('Quick export'), Icons.file_download_outlined, page: _QuickExport.new)],
   ),
-  Category('Queries', Icons.bookmark_outline, page: _Queries.new),
+  Category(word('Queries'), Icons.bookmark_outline, page: _Queries.new),
   if (hasDrivers)
     Category(
-      'Databases',
+      word('Databases'),
       Icons.storage_outlined,
-      under: [Category('Drivers', Icons.extension_outlined, page: _Drivers.new)],
+      under: [Category(word('Drivers'), Icons.extension_outlined, page: _Drivers.new)],
     ),
 ];
 
@@ -65,7 +66,7 @@ class _SettingsPageState extends State<SettingsPage> {
         contentPadding: EdgeInsets.only(left: 12 + depth * 20, right: 8),
         horizontalTitleGap: 10,
         leading: Icon(c.icon, size: 18),
-        title: Text(c.name, style: const TextStyle(fontSize: 14)),
+        title: Text(tr(c.name), style: const TextStyle(fontSize: 14)),
         trailing: c.under.isEmpty
             ? null
             : Icon(_closed.contains(c) ? Icons.chevron_right : Icons.expand_more, size: 18),
@@ -104,7 +105,10 @@ class _SettingsPageState extends State<SettingsPage> {
             key: ValueKey(c.name),
             padding: const EdgeInsets.all(24),
             children: [
-              if (!narrow) ...[Text(c.name, style: Theme.of(context).textTheme.titleLarge), const SizedBox(height: 16)],
+              if (!narrow) ...[
+                Text(tr(c.name), style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 16),
+              ],
               c.page!(widget.app),
             ],
           ),
@@ -115,7 +119,7 @@ class _SettingsPageState extends State<SettingsPage> {
       canPop: !narrow || _chosen == null,
       onPopInvokedWithResult: (gone, _) => gone ? null : setState(() => _chosen = null),
       child: Scaffold(
-        appBar: AppBar(title: Text(narrow && chosen != null ? chosen.name : 'Settings')),
+        appBar: AppBar(title: Text(narrow && chosen != null ? tr(chosen.name) : tr('Settings'))),
         body: narrow
             ? (chosen == null ? tree : page(chosen))
             : Row(
@@ -139,11 +143,20 @@ class _Appearance extends StatelessWidget {
     groupValue: themeMode.value,
     onChanged: (m) => app.setTheme(m!),
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (mode, name) in const [
-          (ThemeMode.system, 'As the system'),
-          (ThemeMode.light, 'Light'),
-          (ThemeMode.dark, 'Dark'),
+        DropdownButtonFormField<String>(
+          initialValue: language.value,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: tr('Language')),
+          items: [for (final l in languages.entries) DropdownMenuItem(value: l.key, child: Text(l.value))],
+          onChanged: (l) => app.setLanguage(l!),
+        ),
+        const SizedBox(height: 16),
+        for (final (mode, name) in [
+          (ThemeMode.system, tr('As the system')),
+          (ThemeMode.light, tr('Light')),
+          (ThemeMode.dark, tr('Dark')),
         ])
           RadioListTile(contentPadding: EdgeInsets.zero, value: mode, title: Text(name)),
       ],
@@ -159,26 +172,26 @@ class _QuickExport extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Text('What the export buttons do at once; the Export… window starts from here too.'),
+      Text(tr('What the export buttons do at once; the Export… window starts from here too.')),
       ExportForm(app.export, app.setExport),
       if (hasFiles)
         ListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Folder'),
+          title: Text(tr('Folder')),
           subtitle: Text(app.export.folder),
           trailing: TextButton(
             onPressed: () async {
               final d = await getDirectoryPath(initialDirectory: app.export.folder);
               if (d != null) await app.setExport(app.export.having('folder', d));
             },
-            child: const Text('Choose…'),
+            child: Text(tr('Choose…')),
           ),
         ),
       Align(
         alignment: Alignment.centerLeft,
         child: TextButton(
           onPressed: () => app.setExport(const ExportOptions({})),
-          child: const Text('Back to the defaults'),
+          child: Text(tr('Back to the defaults')),
         ),
       ),
     ],
@@ -195,10 +208,11 @@ class _Queries extends StatelessWidget {
     children: [
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Run runs all statements'),
-        subtitle: const Text(
-          'When nothing is selected; else only the one at the cursor. '
-          'What is selected is always run alone. Each statement has a result of its own.',
+        title: Text(tr('Run runs all statements')),
+        subtitle: Text(
+          tr(
+            'When nothing is selected; else only the one at the cursor. What is selected is always run alone. Each statement has a result of its own.',
+          ),
         ),
         value: app.runsAll,
         onChanged: app.setRunsAll,
@@ -208,10 +222,11 @@ class _Queries extends StatelessWidget {
       const SizedBox(height: 8),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Ask before what is hard to undo'),
-        subtitle: const Text(
-          'UPDATE and DELETE without a WHERE, TRUNCATE, DROP. '
-          'A connection marked as production asks before every change, whatever is set here.',
+        title: Text(tr('Ask before what is hard to undo')),
+        subtitle: Text(
+          tr(
+            'UPDATE and DELETE without a WHERE, TRUNCATE, DROP. A connection marked as production asks before every change, whatever is set here.',
+          ),
         ),
         value: app.asks,
         onChanged: app.setAsks,
@@ -221,10 +236,11 @@ class _Queries extends StatelessWidget {
 
   Widget _offers() => SwitchListTile(
     contentPadding: EdgeInsets.zero,
-    title: const Text('Offer to keep queries that come back'),
-    subtitle: const Text(
-      'When a statement was run three times with only its values changed. '
-      'It is found in the log on this computer; nothing leaves it.',
+    title: Text(tr('Offer to keep queries that come back')),
+    subtitle: Text(
+      tr(
+        'When a statement was run three times with only its values changed. It is found in the log on this computer; nothing leaves it.',
+      ),
     ),
     value: app.offers,
     onChanged: app.setOffers,
@@ -276,15 +292,15 @@ class _DriversState extends State<_Drivers> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('Remove ${d['name']} ${d['version']}?'),
+        title: Text(tr('Remove {0} {1}?', [d['name'], d['version']])),
         content: Text(
           used.isEmpty
-              ? 'No saved connection uses it.'
-              : 'These connections will not open without it: ${used.join(', ')}.',
+              ? tr('No saved connection uses it.')
+              : tr('These connections will not open without it: {0}.', [used.join(', ')]),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Remove'))),
         ],
       ),
     );
@@ -295,19 +311,23 @@ class _DriversState extends State<_Drivers> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text('Databases other than nucleus are reached through their makers’ JDBC drivers (.jar files).'),
+      Text(tr('Databases other than nucleus are reached through their makers’ JDBC drivers (.jar files).')),
       const SizedBox(height: 8),
       for (final d in _all ?? const <Map<String, dynamic>>[])
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text('${d['name']} ${d['version']}'),
           subtitle: Text('${d['class']}'),
-          trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline), onPressed: () => _remove(d)),
+          trailing: IconButton(
+            tooltip: tr('Remove'),
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => _remove(d),
+          ),
         ),
-      if (_all?.isEmpty ?? false) const Padding(padding: EdgeInsets.all(8), child: Text('None yet.')),
+      if (_all?.isEmpty ?? false) Padding(padding: EdgeInsets.all(8), child: Text(tr('None yet.'))),
       if (_error case final e?) Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       const SizedBox(height: 8),
-      OutlinedButton(onPressed: () => _do(() => addDriver(context)), child: const Text('Add driver…')),
+      OutlinedButton(onPressed: () => _do(() => addDriver(context)), child: Text(tr('Add driver…'))),
     ],
   );
 }

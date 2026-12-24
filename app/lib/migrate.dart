@@ -12,6 +12,7 @@ import 'core.dart';
 import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 Future<void> showMigrate(BuildContext context, AppState app, Workspace from, {DbTable? table}) => showDialog(
   context: context,
@@ -79,19 +80,19 @@ class MigrateFormState extends State<MigrateForm> {
 
   Future<void> start() async {
     var to = target!;
-    final job = _job = Job('Copying from ${widget.from.title} into ${to.title}');
+    final job = _job = Job(tr('Copying from {0} into {1}', [widget.from.title, to.title]));
     widget.app.copying(job, true);
     _moved = DateTime.now();
     _timer = Timer.periodic(const Duration(milliseconds: 150), (_) => _tick());
     setState(() => _error = null);
     try {
       if (branch && to.canBranch) {
-        if (to.running) throw CoreError('“${to.title}” is at work: wait for it, or stop it.');
+        if (to.running) throw CoreError(tr('“{0}” is at work: wait for it, or stop it.', [to.title]));
         final n = DateTime.now().toIso8601String().substring(0, 19).replaceAll(RegExp('[-:]'), '').replaceAll('T', '-');
         final name = 'copy-$n';
         to.createBranch(name);
         await _over(to);
-        if (to.phase != 'done') throw CoreError('The branch was not made: ${to.error?['message']}');
+        if (to.phase != 'done') throw CoreError(tr('The branch was not made: {0}', [to.error?['message']]));
         to = widget.app.another(to, branch: name);
         await _over(to);
       }
@@ -119,12 +120,12 @@ class MigrateFormState extends State<MigrateForm> {
           at: DateTime.now(),
           connection: from.title,
           outcome: 'done',
-          message: '${copied.length} tables copied into ${to.title}',
+          message: tr('{0} tables copied into {1}', [copied.length, to.title]),
           rows: copied.fold(0, (n, r) => n + (r['rows'] as int)),
         ),
       );
     } on CoreError catch (e) {
-      _error = job.stopping ? 'Stopped. ${e.message}' : e.message;
+      _error = job.stopping ? tr('Stopped. {0}', [e.message]) : e.message;
     }
     if (!to.running) to.reconnect();
     _timer?.cancel();
@@ -138,7 +139,7 @@ class MigrateFormState extends State<MigrateForm> {
       DropdownButtonFormField<Workspace>(
         initialValue: target,
         isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Into', border: OutlineInputBorder()),
+        decoration: InputDecoration(labelText: tr('Into'), border: OutlineInputBorder()),
         items: [
           for (final w in _targets)
             DropdownMenuItem(
@@ -163,16 +164,16 @@ class MigrateFormState extends State<MigrateForm> {
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
-          title: const Text('Try it on a new branch first'),
-          subtitle: const Text('The database itself is not touched.'),
+          title: Text(tr('Try it on a new branch first')),
+          subtitle: Text(tr('The database itself is not touched.')),
           value: branch,
           onChanged: (v) => setState(() => branch = v!),
         ),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,
         controlAffinity: ListTileControlAffinity.leading,
-        title: const Text('Add rows to tables already there'),
-        subtitle: const Text('Else such a table is left out. No row there is changed or removed either way.'),
+        title: Text(tr('Add rows to tables already there')),
+        subtitle: Text(tr('Else such a table is left out. No row there is changed or removed either way.')),
         value: append,
         onChanged: (v) => setState(() => append = v!),
       ),
@@ -180,7 +181,7 @@ class MigrateFormState extends State<MigrateForm> {
         contentPadding: EdgeInsets.zero,
         controlAffinity: ListTileControlAffinity.leading,
         tristate: true,
-        title: Text('${chosen.length} of ${_tables.length} tables'),
+        title: Text(tr('{0} of {1} tables', [chosen.length, _tables.length])),
         value: chosen.length == _tables.length ? true : (chosen.isEmpty ? false : null),
         onChanged: (_) => setState(() => chosen.length == _tables.length ? chosen.clear() : chosen.addAll(_tables)),
       ),
@@ -207,16 +208,19 @@ class MigrateFormState extends State<MigrateForm> {
           color: silent > 5 ? const Color(0xFFD29922) : null,
         ),
         const SizedBox(height: 12),
-        Text(at.isEmpty ? 'Connecting' : at),
-        Text(of == 0 ? '' : '${count(done)} of ${count(of)} rows', style: TextStyle(color: c.onSurfaceVariant)),
-        if (silent > 5) Text('No news for $silent s'),
+        Text(at.isEmpty ? tr('Connecting') : at),
+        Text(
+          of == 0 ? '' : tr('{0} of {1} rows', [count(done), count(of)]),
+          style: TextStyle(color: c.onSurfaceVariant),
+        ),
+        if (silent > 5) Text(tr('No news for {0} s', [silent])),
       ],
     );
   }
 
   Widget _reported(ColorScheme c) => ListView(
     children: [
-      Text('Into $_into. The rows were counted on both sides.'),
+      Text(tr('Into {0}. The rows were counted on both sides.', [_into])),
       for (final r in report!)
         ListTile(
           dense: true,
@@ -228,7 +232,7 @@ class MigrateFormState extends State<MigrateForm> {
           },
           title: Text(r['table'] as String),
           subtitle: (r['notes'] as List).isEmpty ? null : Text((r['notes'] as List).join('\n')),
-          trailing: r['state'] == 'copied' ? Text('${count(r['rows'] as int)} rows') : null,
+          trailing: r['state'] == 'copied' ? Text(tr('{0} rows', [count(r['rows'] as int)])) : null,
         ),
     ],
   );
@@ -243,15 +247,15 @@ class MigrateFormState extends State<MigrateForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Copy tables from ${widget.from.title}', style: t.textTheme.titleLarge),
+          Text(tr('Copy tables from {0}', [widget.from.title]), style: t.textTheme.titleLarge),
           const SizedBox(height: 16),
           Expanded(
             child: _targets.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      'Open the database to copy into as well: it then appears here.\n\n'
-                      'Nucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle can be copied into; '
-                      'any database can be copied from.',
+                      tr(
+                        'Open the database to copy into as well: it then appears here.\n\nNucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle can be copied into; any database can be copied from.',
+                      ),
                       textAlign: TextAlign.center,
                     ),
                   )
@@ -277,12 +281,12 @@ class MigrateFormState extends State<MigrateForm> {
                     _job!.stopping = true;
                     Core.stopJob(_job!.id);
                   },
-                  child: const Text('Stop'),
+                  child: Text(tr('Stop')),
                 )
               else
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+                TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close'))),
               if (!busy && report == null && _targets.isNotEmpty)
-                FilledButton(onPressed: chosen.isEmpty ? null : start, child: const Text('Copy')),
+                FilledButton(onPressed: chosen.isEmpty ? null : start, child: Text(tr('Copy'))),
             ],
           ),
         ],

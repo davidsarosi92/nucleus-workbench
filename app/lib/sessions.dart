@@ -14,6 +14,7 @@ import 'main.dart';
 import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// One session: tapped, it lists its statements, each with a way to stop it.
 class SessionTile extends StatefulWidget {
@@ -34,8 +35,8 @@ class _SessionTileState extends State<SessionTile> {
     builder: (context, _) {
       final (w, c) = (widget.w, Theme.of(context).colorScheme);
       final txn = switch (w.txn) {
-        'open' => 'Transaction open · ',
-        'failed' => 'Transaction failed · ',
+        'open' => tr('Transaction open · '),
+        'failed' => tr('Transaction failed · '),
         _ => '',
       };
       return Column(
@@ -56,9 +57,12 @@ class _SessionTileState extends State<SessionTile> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(_open ? Icons.expand_less : Icons.expand_more, semanticLabel: _open ? 'Fewer' : 'Statements'),
+                Icon(
+                  _open ? Icons.expand_less : Icons.expand_more,
+                  semanticLabel: _open ? tr('Fewer') : tr('Statements'),
+                ),
                 IconButton(
-                  tooltip: 'Disconnect, and close its page',
+                  tooltip: tr('Disconnect, and close its page'),
                   icon: const Icon(Icons.link_off),
                   onPressed: () => closePage(context, widget.app, w),
                 ),
@@ -80,13 +84,13 @@ class _SessionTileState extends State<SessionTile> {
                       stop: w.status?['cancelling'] == true ? null : w.stop,
                     )
                   else if (w.job == null)
-                    Text('Nothing is running.', style: TextStyle(color: c.outline)),
+                    Text(tr('Nothing is running.'), style: TextStyle(color: c.outline)),
                   for (final (i, s) in w.waiting.indexed)
-                    _Line(s, note: 'Waits for the one before', stop: () => w.leaveOut(i), label: 'Leave out'),
+                    _Line(s, note: tr('Waits for the one before'), stop: () => w.leaveOut(i), label: tr('Leave out')),
                   TextButton.icon(
                     onPressed: () => widget.app.show(w),
                     icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text('Go to its page'),
+                    label: Text(tr('Go to its page')),
                   ),
                 ],
               ),
@@ -99,11 +103,11 @@ class _SessionTileState extends State<SessionTile> {
 
 /// A statement or other work, with the button that ends it.
 class _Line extends StatelessWidget {
-  const _Line(this.text, {required this.note, required this.stop, this.label = 'Stop'});
+  const _Line(this.text, {required this.note, required this.stop, this.label});
   final String text;
   final String note;
   final VoidCallback? stop;
-  final String label;
+  final String? label;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -134,7 +138,7 @@ class _Line extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        OutlinedButton(onPressed: stop, child: Text(label)),
+        OutlinedButton(onPressed: stop, child: Text(label ?? tr('Stop'))),
       ],
     ),
   );
@@ -173,9 +177,9 @@ class _CopyTileState extends State<CopyTile> {
       child: _Line(
         j.what,
         note: j.stopping
-            ? 'Stopping'
+            ? tr('Stopping')
             : p == null
-            ? 'Starting'
+            ? tr('Starting')
             : '${p.$3}${p.$2 == 0 ? '' : ' · ${(p.$1 * 100 / p.$2).floor()}%'}',
         stop: j.stopping
             ? null

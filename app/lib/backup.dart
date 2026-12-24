@@ -40,7 +40,11 @@ List<List<String>> _ids(Iterable<TableId> all) => [
   for (final (s, n) in all) [s, n],
 ];
 
-const _whats = {'all': 'Structure and rows', 'structure': 'Only the structure', 'rows': 'Only the rows'};
+Map<String, String> get _whats => {
+  'all': tr('Structure and rows'),
+  'structure': tr('Only the structure'),
+  'rows': tr('Only the rows'),
+};
 
 Widget _pick(String label, String value, Map<String, String> all, void Function(String) onChanged) => Padding(
   padding: const EdgeInsets.only(top: 12),
@@ -106,7 +110,7 @@ class _Ticks extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _group('${count(all.where(chosen.contains).length)} of ${count(all.length)} tables', all),
+        _group(tr('{0} of {1} tables', [count(all.where(chosen.contains).length), count(all.length)]), all),
         for (final s in schemas) ...[
           if (named) _group(s, [...all.where((t) => t.$1 == s)], left: 20),
           for (final t in all.where((t) => t.$1 == s))
@@ -169,7 +173,7 @@ Widget _form(
               alignment: MainAxisAlignment.end,
               spacing: 8,
               children: [
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
                 FilledButton(onPressed: onYes, child: Text(yes)),
               ],
             ),
@@ -253,18 +257,21 @@ class _BackupFormState extends State<BackupForm> {
   @override
   Widget build(BuildContext context) => _form(
     context,
-    title: 'Back up “${widget.w.title}”',
+    title: tr('Back up “{0}”', [widget.w.title]),
     error: _error,
-    yes: 'Choose the file…',
+    yes: tr('Choose the file…'),
     onYes: _chosen.isEmpty || _all == null ? null : _done,
     parts: _all == null
         ? null
         : [
             if (_can)
               _pick(
-                'From',
+                tr('From'),
                 _several ? 'all' : 'one',
-                {'one': 'The schema ${widget.w.schema}', 'all': 'The whole database, or some of its schemas'},
+                {
+                  'one': tr('The schema {0}', [widget.w.schema]),
+                  'all': tr('The whole database, or some of its schemas'),
+                },
                 (v) {
                   _several = v == 'all';
                   unawaited(_load());
@@ -274,36 +281,37 @@ class _BackupFormState extends State<BackupForm> {
               _hint(
                 context,
                 _several
-                    ? 'The file names its schemas, and is loaded into the same ones.'
-                    : 'The file does not name the schema, so it can be loaded into any.',
+                    ? tr('The file names its schemas, and is loaded into the same ones.')
+                    : tr('The file does not name the schema, so it can be loaded into any.'),
               ),
-            _pick('What', _what, _whats, (v) => setState(() => _what = v)),
+            _pick(tr('What'), _what, _whats, (v) => setState(() => _what = v)),
             if (_what != 'rows') ...[
-              _pick('The file makes each table', _there, const {
-                'fail': 'CREATE: fails if it is there',
-                'keep': 'Only if it is not there',
-                'replace': 'Again: it is dropped first if it is there',
+              _pick(tr('The file makes each table'), _there, {
+                'fail': tr('CREATE: fails if it is there'),
+                'keep': tr('Only if it is not there'),
+                'replace': tr('Again: it is dropped first if it is there'),
               }, (v) => setState(() => _there = v)),
               _hint(context, switch (_there) {
-                'keep' when _what == 'all' =>
-                  'This is for running the file elsewhere. A table that is there is kept as it is, and the rows are '
-                      'still added to it: those with the same keys fail.',
-                'keep' =>
+                'keep' when _what == 'all' => tr(
+                  'This is for running the file elsewhere. A table that is there is kept as it is, and the rows are still added to it: those with the same keys fail.',
+                ),
+                'keep' => tr(
                   'This is for running the file elsewhere. A table that is there is kept as it is, even if it differs.',
-                'replace' => 'Whoever runs the file loses the rows of the tables that are there.',
-                _ => 'When it is loaded here you can still choose what to do with tables that are there.',
+                ),
+                'replace' => tr('Whoever runs the file loses the rows of the tables that are there.'),
+                _ => tr('When it is loaded here you can still choose what to do with tables that are there.'),
               }, strong: _there == 'replace'),
             ],
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Compressed (.sql.gz)'),
+              title: Text(tr('Compressed (.sql.gz)')),
               value: _packed,
               onChanged: (v) => setState(() => _packed = v!),
             ),
             _hint(
               context,
-              'The file is not encrypted: keep it where only those may read it who may read the database.',
+              tr('The file is not encrypted: keep it where only those may read it who may read the database.'),
             ),
             _Ticks(_all!, _chosen, () => setState(() {})),
           ],
@@ -319,8 +327,8 @@ Future<void> showBackup(BuildContext context, AppState app, Workspace w) async {
     initialDirectory: folder,
     suggestedName: freeName(folder, w, choice.packed ? 'sql.gz' : 'sql'),
     acceptedTypeGroups: choice.packed
-        ? const [
-            XTypeGroup(label: 'Compressed SQL', extensions: ['gz']),
+        ? [
+            XTypeGroup(label: tr('Compressed SQL'), extensions: ['gz']),
           ]
         : _sql,
   );
@@ -335,30 +343,32 @@ Future<void> backupTo(
   BackupChoice choice = const BackupChoice(),
 }) async {
   final of = choice.schemas.isNotEmpty ? choice.schemas.join(', ') : w.schema;
-  final r = await _work(context, app, w, 'Backing up ${w.title}', {
+  final r = await _work(context, app, w, tr('Backing up {0}', [w.title]), {
     'op': 'backup',
     'path': path,
     'choice': choice.json,
     'of': '${w.address}${of.isEmpty ? '' : ', $of'}, ${DateTime.now().toIso8601String().substring(0, 19)}',
   });
   if (r == null) return;
-  final what =
-      '${count(r['tables'] as int)} tables, '
-      '${choice.what == 'structure' ? 'without rows' : '${count(r['rows'] as int)} rows'}, ${size(r['bytes'] as int)}';
+  final what = tr('{0} tables, {1}, {2}', [
+    count(r['tables'] as int),
+    choice.what == 'structure' ? tr('without rows') : tr('{0} rows', [count(r['rows'] as int)]),
+    size(r['bytes'] as int),
+  ]);
   app.record(
     LogEntry(
       at: DateTime.now(),
       connection: w.title,
       outcome: 'done',
-      message: 'Backed up into $path: $what',
+      message: tr('Backed up into {0}: {1}', [path, what]),
       rows: r['rows'] as int,
     ),
   );
   if (!context.mounted) return;
-  await _tell(context, 'Backed up', '$what\n$path${_mind(r['notes'])}');
+  await _tell(context, tr('Backed up'), '$what\n$path${_mind(r['notes'])}');
 }
 
-String _mind(dynamic notes) => (notes as List).isEmpty ? '' : '\n\nMind that:\n• ${notes.join('\n• ')}';
+String _mind(dynamic notes) => (notes as List).isEmpty ? '' : tr('\n\nMind that:\n• {0}', [notes.join('\n• ')]);
 
 Future<void> showRunFile(BuildContext context, AppState app, Workspace w) async {
   final f = await openFile(acceptedTypeGroups: _script);
@@ -394,9 +404,11 @@ class _RestoreFormState extends State<RestoreForm> {
     final met = _chosen.where(_met).length;
     if (_what == 'rows') {
       final gone = _chosen.length - met;
-      return gone == 0 ? null : 'Rows need their table: ${count(gone)} of those chosen are not there.';
+      return gone == 0 ? null : tr('Rows need their table: {0} of those chosen are not there.', [count(gone)]);
     }
-    return met > 0 && _there == 'stop' ? '${count(met)} of the chosen tables are there already: say what to do.' : null;
+    return met > 0 && _there == 'stop'
+        ? tr('{0} of the chosen tables are there already: say what to do.', [count(met)])
+        : null;
   }
 
   Future<void> _done() async {
@@ -416,10 +428,16 @@ class _RestoreFormState extends State<RestoreForm> {
       setState(() => _looking = false);
       final yes = await _ask(
         context,
-        'Drop ${drops.length == 1 ? drops.single.$2 : '${count(drops.length)} tables'}?',
-        'This is lost, and the backup’s tables take their place:\n\n• ${lost.join('\n• ')}\n\n'
-            '${widget.w.design?['together'] == true ? 'If the backup fails to load, all of it stays as it is now.' : 'If the backup fails to load they are lost all the same: this database cannot take it back.'}',
-        [('Drop and load', true)],
+        tr('Drop {0}?', [
+          drops.length == 1 ? drops.single.$2 : tr('{0} tables', [count(drops.length)]),
+        ]),
+        tr('This is lost, and the backup’s tables take their place:\n\n• {0}\n\n{1}', [
+          lost.join('\n• '),
+          widget.w.design?['together'] == true
+              ? tr('If the backup fails to load, all of it stays as it is now.')
+              : tr('If the backup fails to load they are lost all the same: this database cannot take it back.'),
+        ]),
+        [(tr('Drop and load'), true)],
       );
       if (yes != true || !mounted) return;
     }
@@ -438,34 +456,39 @@ class _RestoreFormState extends State<RestoreForm> {
     final why = _why;
     return _form(
       context,
-      title: 'Load ${_name(widget.path)}',
+      title: tr('Load {0}', [_name(widget.path)]),
       error: null,
-      yes: 'Load',
+      yes: tr('Load'),
       onYes: _chosen.isEmpty || why != null || _looking ? null : _done,
       parts: [
         _hint(
           context,
-          'Into “${w.title}”${schemas.isNotEmpty
-              ? ', the schemas ${schemas.join(', ')}'
-              : w.schema.isEmpty
-              ? ''
-              : ', schema ${w.schema}'}. '
-          '${w.design?['together'] == true ? 'If a statement fails, none of it stays.' : 'If a statement fails, those before it stay: this database cannot take them back.'}',
+          tr('Into “{0}”{1}. {2}', [
+            w.title,
+            schemas.isNotEmpty
+                ? tr(', the schemas {0}', [schemas.join(', ')])
+                : w.schema.isEmpty
+                ? ''
+                : tr(', schema {0}', [w.schema]),
+            w.design?['together'] == true
+                ? tr('If a statement fails, none of it stays.')
+                : tr('If a statement fails, those before it stay: this database cannot take them back.'),
+          ]),
         ),
-        _pick('What', _what, {
+        _pick(tr('What'), _what, {
           for (final e in _whats.entries)
             if (_has == 'all' || _has == e.key) e.key: e.value,
         }, (v) => setState(() => _what = v)),
         if (met && _what != 'rows') ...[
-          _pick('Tables that are there already', _there, {
-            'stop': 'Load nothing',
-            'skip': 'Leave them as they are',
-            if (_what == 'all') 'add': 'Add the rows to theirs',
-            'replace': 'Drop them and make them again',
+          _pick(tr('Tables that are there already'), _there, {
+            'stop': tr('Load nothing'),
+            'skip': tr('Leave them as they are'),
+            if (_what == 'all') 'add': tr('Add the rows to theirs'),
+            'replace': tr('Drop them and make them again'),
           }, (v) => setState(() => _there = v)),
           if (_there == 'add')
-            _hint(context, 'A row whose key is there already makes it fail: no row there is changed.'),
-          if (_there == 'replace') _hint(context, 'You are shown what would be lost before it is.', strong: true),
+            _hint(context, tr('A row whose key is there already makes it fail: no row there is changed.')),
+          if (_there == 'replace') _hint(context, tr('You are shown what would be lost before it is.'), strong: true),
         ],
         if (why != null) _hint(context, why, strong: true),
         _Ticks(
@@ -478,8 +501,11 @@ class _RestoreFormState extends State<RestoreForm> {
             return (
               !_met(t)
                   ? null
-                  : ['Already there', if (differs.isNotEmpty) 'not alike: ${differs.join('; ')}'].join(', '),
-              x['rows'] == null ? null : '${count(x['rows'] as int)} rows',
+                  : [
+                      tr('Already there'),
+                      if (differs.isNotEmpty) tr('not alike: {0}', [differs.join('; ')]),
+                    ].join(', '),
+              x['rows'] == null ? null : tr('{0} rows', [count(x['rows'] as int)]),
             );
           },
         ),
@@ -515,33 +541,47 @@ Future<void> askRunFile(BuildContext context, AppState app, Workspace w, String 
       builder: (context, set) => AlertDialog(
         scrollable: true,
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
-        title: Text(whose == null ? 'Run ${_name(path)}?' : 'Load this backup?'),
+        title: Text(whose == null ? tr('Run {0}?', [_name(path)]) : tr('Load this backup?')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'All of ${_name(path)} is run on “${w.title}”${w.schema.isEmpty ? '' : ', schema ${w.schema}'}.\n\n'
-              '${goOn
-                  ? 'Each statement is run by itself: those that fail are passed over and told at the end, the others stay.'
-                  : w.design?['together'] == true
-                  ? 'If a statement fails, none of it stays.'
-                  : 'If a statement fails, those before it stay: this database cannot take them back.'}'
-              '${other ? '\n\nThe backup is of another kind of database ($whose). It will probably fail: copy the tables instead.' : ''}',
+              tr('All of {0} is run on “{1}”{2}.\n\n{3}{4}', [
+                _name(path),
+                w.title,
+                w.schema.isEmpty ? '' : tr(', schema {0}', [w.schema]),
+                goOn
+                    ? tr(
+                        'Each statement is run by itself: those that fail are passed over and told at the end, the others stay.',
+                      )
+                    : w.design?['together'] == true
+                    ? tr('If a statement fails, none of it stays.')
+                    : tr('If a statement fails, those before it stay: this database cannot take them back.'),
+                other
+                    ? tr(
+                        '\n\nThe backup is of another kind of database ({0}). It will probably fail: copy the tables instead.',
+                        [whose],
+                      )
+                    : '',
+              ]),
             ),
             const SizedBox(height: 8),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Go on after errors'),
+              title: Text(tr('Go on after errors')),
               value: goOn,
               onChanged: (v) => set(() => goOn = v!),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(whose == null ? 'Run' : 'Load')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(whose == null ? tr('Run') : tr('Load')),
+          ),
         ],
       ),
     ),
@@ -550,11 +590,11 @@ Future<void> askRunFile(BuildContext context, AppState app, Workspace w, String 
 }
 
 Future<void> runFile(BuildContext context, AppState app, Workspace w, String path, {bool goOn = false}) =>
-    _run(context, app, w, path, 'Running', {'op': 'run_file', 'go_on': goOn});
+    _run(context, app, w, path, tr('Running'), {'op': 'run_file', 'go_on': goOn});
 
 /// Loads a backup as [how] says: `tables`, `what`, `there`.
 Future<void> restoreFile(BuildContext context, AppState app, Workspace w, String path, Map<String, Object?> how) =>
-    _run(context, app, w, path, 'Loading', {'op': 'restore', 'how': how});
+    _run(context, app, w, path, tr('Loading'), {'op': 'restore', 'how': how});
 
 Future<void> _run(
   BuildContext context,
@@ -568,7 +608,7 @@ Future<void> _run(
   final r = await _work(context, app, w, '$doing $name', {...order, 'path': path});
   if (r == null) return;
   if (!w.running && app.open.contains(w)) w.reconnect();
-  final n = '${count(r['statements'] as int)} statements';
+  final n = tr('{0} statements', [count(r['statements'] as int)]);
   final e = r['error'] as Map<String, dynamic>?;
   final undone = r['undone'] == true;
   final failed = r['failed'] as int;
@@ -578,28 +618,39 @@ Future<void> _run(
       connection: w.title,
       outcome: e == null && failed == 0 ? 'done' : 'failed',
       message: e != null
-          ? '$name, line ${r['line']}: ${e['message']}'
-          : '$name: $n${failed == 0 ? '' : ', ${count(failed)} failed'}',
+          ? tr('{0}, line {1}: {2}', [name, r['line'], e['message']])
+          : tr('{0}: {1}{2}', [
+              name,
+              n,
+              failed == 0 ? '' : tr(', {0} failed', [count(failed)]),
+            ]),
     ),
   );
   if (!context.mounted) return;
   if (e != null) {
     return _tell(
       context,
-      r['line'] == 0 ? 'Not loaded' : 'Failed at line ${r['line']}',
+      r['line'] == 0 ? tr('Not loaded') : tr('Failed at line {0}', [r['line']]),
       '${e['message']}\n\n${r['at']}\n\n'
-      '${undone ? 'Nothing of the file stayed.' : 'The $n before it are in effect.'}',
+      '${undone ? tr('Nothing of the file stayed.') : tr('The {0} before it are in effect.', [n])}',
     );
   }
   if (failed > 0) {
     final all = (r['failures'] as List).cast<Map<String, dynamic>>();
     return _tell(
       context,
-      '${count(failed)} statements failed',
-      '$n were run. These failed${failed > all.length ? ' (the first ${all.length})' : ''}:\n\n'
-          '${[for (final f in all) 'Line ${f['line']}: ${f['message']}\n${f['at']}'].join('\n\n')}',
+      tr('{0} statements failed', [count(failed)]),
+      tr('{0} were run. These failed{1}:\n\n{2}', [
+        n,
+        failed > all.length ? tr(' (the first {0})', [all.length]) : '',
+        [
+          for (final f in all) tr('Line {0}: {1}\n{2}', [f['line'], f['message'], f['at']]),
+        ].join('\n\n'),
+      ]),
     );
   }
-  if ((r['notes'] as List).isNotEmpty) return _tell(context, 'Loaded', '$name: $n run.${_mind(r['notes'])}');
-  say(context, '$name: $n run.');
+  if ((r['notes'] as List).isNotEmpty) {
+    return _tell(context, tr('Loaded'), tr('{0}: {1} run.{2}', [name, n, _mind(r['notes'])]));
+  }
+  say(context, tr('{0}: {1} run.', [name, n]));
 }

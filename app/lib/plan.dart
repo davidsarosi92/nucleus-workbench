@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'status_bar.dart';
+import 'words.dart';
 
 class PlanNode {
   PlanNode(this.depth, this.text);
@@ -127,7 +128,7 @@ class _PlanViewState extends State<PlanView> {
           children: [
             Text(n.text, style: mono),
             for (final d in n.details) Text(d, style: small),
-            if (n.never) Text('Never run', style: small),
+            if (n.never) Text(tr('Never run'), style: small),
             if (n.expected != null || n.rows != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -145,19 +146,19 @@ class _PlanViewState extends State<PlanView> {
                           backgroundColor: c.surfaceContainerHighest,
                         ),
                       ),
-                      Text('${n.own.toStringAsFixed(2)} ms · ${(share * 100).round()}%', style: small),
+                      Text(tr('{0} ms · {1}%', [n.own.toStringAsFixed(2), (share * 100).round()]), style: small),
                     ],
-                    if (n.rows != null) Text('${count(n.rows!.round())} rows', style: small),
+                    if (n.rows != null) Text(tr('{0} rows', [count(n.rows!.round())]), style: small),
                     if (n.expected != null && (n.rows == null || n.off != null))
-                      Text('${count(n.expected!.round())} expected', style: small),
+                      Text(tr('{0} expected', [count(n.expected!.round())]), style: small),
                     if (n.off case final off?)
                       Tooltip(
-                        message: 'The planner knew too little of the data. ANALYZE the tables to tell it more.',
+                        message: tr('The planner knew too little of the data. ANALYZE the tables to tell it more.'),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                           decoration: BoxDecoration(color: c.errorContainer, borderRadius: BorderRadius.circular(4)),
                           child: Text(
-                            'estimate ${off.round()}× off',
+                            tr('estimate {0}× off', [off.round()]),
                             style: TextStyle(fontSize: 11.5, color: c.onErrorContainer),
                           ),
                         ),
@@ -175,7 +176,10 @@ class _PlanViewState extends State<PlanView> {
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton(onPressed: () => setState(() => _text = !_text), child: Text(_text ? 'Drawn' : 'As text')),
+          child: TextButton(
+            onPressed: () => setState(() => _text = !_text),
+            child: Text(_text ? tr('Drawn') : tr('As text')),
+          ),
         ),
         Expanded(
           child: SelectionArea(
@@ -216,7 +220,7 @@ class FindingsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    if (rows.isEmpty) return const Center(child: Text('Nothing to improve was found.'));
+    if (rows.isEmpty) return Center(child: Text(tr('Nothing to improve was found.')));
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -237,7 +241,7 @@ class FindingsView extends StatelessWidget {
                       children: [
                         SelectableText(fix, style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5)),
                         if (RegExp(r'^(CREATE|ALTER|DROP|ANALYZE)\b').hasMatch(fix))
-                          TextButton(onPressed: () => onUse(fix), child: const Text('Put in the editor')),
+                          TextButton(onPressed: () => onUse(fix), child: Text(tr('Put in the editor'))),
                       ],
                     ),
                 ],

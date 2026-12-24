@@ -29,6 +29,7 @@ import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
+import 'package:workbench/words.dart';
 
 import 'support.dart';
 
@@ -83,7 +84,11 @@ void main() {
     final wrong = <String>{};
     var at = '';
     final before = FlutterError.onError;
-    FlutterError.onError = (e) => wrong.add('$at: ${e.exceptionAsString().split('\n').first}');
+    FlutterError.onError = (e) {
+      // And where in the code, when it is told.
+      final place = RegExp(r'lib/\w+\.dart:\d+').firstMatch('$e')?.group(0) ?? '';
+      wrong.add('$at: ${e.exceptionAsString().split('\n').first} $place');
+    };
 
     /// Looks at the window as it is, in every size.
     Future<void> look(String what) async {
@@ -108,6 +113,15 @@ void main() {
           }
         }
       }
+      // In the other languages, some of them wordier, where there is least room.
+      t.view.physicalSize = sizes.first;
+      for (final l in languages.keys.skip(1)) {
+        await speak(l);
+        at = '$what, in ${languages[l]}';
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      await speak('en');
       t.view.physicalSize = sizes.last;
       t.platformDispatcher.textScaleFactorTestValue = 1;
       await t.pump(const Duration(milliseconds: 250));

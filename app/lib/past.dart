@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
+import 'words.dart';
 
 Future<void> showPast(BuildContext context, Workspace w, DbTable t) =>
     showDialog(context: context, builder: (_) => PastDialog(w, t));
@@ -44,7 +45,7 @@ class _PastDialogState extends State<PastDialog> {
   String? _then() {
     final at = DateTime.tryParse(_when.text.trim());
     if (at == null || at.isAfter(DateTime.now())) {
-      setState(() => _error = 'A time that has passed, like 2026-12-23 14:30:00.');
+      setState(() => _error = tr('A time that has passed, like 2026-12-23 14:30:00.'));
       return null;
     }
     return "SELECT * FROM ${widget.t.sql} AS OF TIMESTAMP '${at.toUtc().toIso8601String()}'";
@@ -62,7 +63,9 @@ class _PastDialogState extends State<PastDialog> {
     if (sql == null) return;
     final name = _name.text.trim();
     if (name.isEmpty || widget.w.tables.any((t) => t.name == name)) {
-      setState(() => _error = name.isEmpty ? 'The new table needs a name.' : 'There is a table “$name” already.');
+      setState(
+        () => _error = name.isEmpty ? tr('The new table needs a name.') : tr('There is a table “{0}” already.', [name]),
+      );
       return;
     }
     Navigator.pop(context);
@@ -71,7 +74,7 @@ class _PastDialogState extends State<PastDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text('“${widget.t.name}” as it was'),
+    title: Text(tr('“{0}” as it was', [widget.t.name])),
     scrollable: true,
     content: SizedBox(
       width: 420,
@@ -82,10 +85,10 @@ class _PastDialogState extends State<PastDialog> {
           Wrap(
             spacing: 6,
             children: [
-              for (final (label, d) in const [
-                ('5 minutes ago', Duration(minutes: 5)),
-                ('1 hour ago', Duration(hours: 1)),
-                ('1 day ago', Duration(days: 1)),
+              for (final (label, d) in [
+                (tr('5 minutes ago'), Duration(minutes: 5)),
+                (tr('1 hour ago'), Duration(hours: 1)),
+                (tr('1 day ago'), Duration(days: 1)),
               ])
                 ActionChip(label: Text(label), onPressed: () => _ago(d)),
             ],
@@ -94,7 +97,7 @@ class _PastDialogState extends State<PastDialog> {
           TextField(
             controller: _when,
             decoration: InputDecoration(
-              labelText: 'At (your time)',
+              labelText: tr('At (your time)'),
               errorText: _error,
               errorMaxLines: 2,
               border: const OutlineInputBorder(),
@@ -103,9 +106,11 @@ class _PastDialogState extends State<PastDialog> {
           const SizedBox(height: 16),
           TextField(
             controller: _name,
-            decoration: const InputDecoration(
-              labelText: 'Restore into a new table',
-              helperText: 'The table of today is left as it is. The new one has the rows, not the keys and indexes.',
+            decoration: InputDecoration(
+              labelText: tr('Restore into a new table'),
+              helperText: tr(
+                'The table of today is left as it is. The new one has the rows, not the keys and indexes.',
+              ),
               helperMaxLines: 3,
               border: OutlineInputBorder(),
             ),
@@ -114,9 +119,9 @@ class _PastDialogState extends State<PastDialog> {
       ),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      TextButton(onPressed: _restore, child: const Text('Restore')),
-      FilledButton(onPressed: _show, child: const Text('Show')),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+      TextButton(onPressed: _restore, child: Text(tr('Restore'))),
+      FilledButton(onPressed: _show, child: Text(tr('Show'))),
     ],
   );
 }

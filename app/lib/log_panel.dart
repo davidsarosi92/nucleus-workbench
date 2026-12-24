@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// What ran, where, how long it took and how it ended; a tap puts a
 /// statement back into the editor.
@@ -60,9 +61,9 @@ class _LogPanelState extends State<LogPanel> {
                   controller: _search,
                   onChanged: (_) => setState(() {}),
                   style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Search the log',
+                    hintText: tr('Search the log'),
                     prefixIcon: Icon(Icons.search, size: 16),
                     prefixIconConstraints: BoxConstraints(minWidth: 32),
                     border: OutlineInputBorder(),
@@ -70,20 +71,16 @@ class _LogPanelState extends State<LogPanel> {
                 ),
               ),
               const SizedBox(width: 8),
-              FilterChip(
-                label: const Text('Errors'),
-                selected: _errors,
-                onSelected: (v) => setState(() => _errors = v),
-              ),
+              FilterChip(label: Text(tr('Errors')), selected: _errors, onSelected: (v) => setState(() => _errors = v)),
               const SizedBox(width: 6),
               if (!widget.touch)
                 FilterChip(
-                  label: const Text('This connection'),
+                  label: Text(tr('This connection')),
                   selected: _here,
                   onSelected: (v) => setState(() => _here = v),
                 ),
               IconButton(
-                tooltip: 'Clear the log',
+                tooltip: tr('Clear the log'),
                 icon: const Icon(Icons.delete_outline, size: 18),
                 onPressed: widget.app.log.isEmpty ? null : widget.app.clearLog,
               ),
@@ -107,7 +104,7 @@ class _LogPanelState extends State<LogPanel> {
                 _time(e.at),
                 e.connection,
                 if (e.sql.isNotEmpty) duration(e.ms),
-                if (e.outcome == 'done') '${count(e.rows)} rows',
+                if (e.outcome == 'done') tr('{0} rows', [count(e.rows)]),
               ].join(' · ');
               final sql = e.sql.replaceAll(RegExp(r'\s+'), ' ').trim();
               return InkWell(

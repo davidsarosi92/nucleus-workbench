@@ -13,6 +13,7 @@ import 'core.dart';
 import 'design.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// The kinds this database has: word, label, template.
 List<Json> objectSorts(Workspace w) => ((w.design?['objects'] as List?) ?? const []).cast<Json>();
@@ -41,19 +42,19 @@ Future<void> dropObject(BuildContext context, AppState app, Workspace w, Json ob
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: Text('Drop ${object['name']}?'),
+      title: Text(tr('Drop {0}?', [object['name']])),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('What uses it stops working. To have it back, open it first and keep its SQL.'),
+          Text(tr('What uses it stops working. To have it back, open it first and keep its SQL.')),
           const SizedBox(height: 12),
           SqlView(w.conn, sql),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Drop it')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Drop it'))),
       ],
     ),
   );
@@ -64,7 +65,7 @@ Future<void> dropObject(BuildContext context, AppState app, Workspace w, Json ob
     w,
     {'op': 'object_drop', 'object': object},
     sql: sql,
-    done: '${object['name']} is dropped.',
+    done: tr('{0} is dropped.', [object['name']]),
   );
 }
 
@@ -121,7 +122,7 @@ class ObjectList extends ChangeNotifier {
         ),
       ),
     );
-    final labels = [for (final s in sorts) (s['label'] as String).toLowerCase()].join(', ');
+    final labels = [for (final s in sorts) tr((s['label'] as String).toLowerCase())].join(', ');
     return [
       InkWell(
         onTap: () {
@@ -149,9 +150,9 @@ class ObjectList extends ChangeNotifier {
         if (error case final e?)
           Tooltip(message: e, child: note(e))
         else if (all == null)
-          note('Reading…')
+          note(tr('Reading…'))
         else if (all!.isEmpty)
-          note('None yet')
+          note(tr('None yet'))
         else
           for (final o in all!)
             if (words.isEmpty || '${o['name']} ${o['table']}'.toLowerCase().contains(words))
@@ -168,7 +169,7 @@ class ObjectList extends ChangeNotifier {
         child: Row(
           children: [
             Tooltip(
-              message: word.toLowerCase(),
+              message: tr(word.toLowerCase()),
               child: Icon(_icon(word), size: touch ? 18 : 14, color: c.primary),
             ),
             const SizedBox(width: 8),
@@ -179,7 +180,7 @@ class ObjectList extends ChangeNotifier {
                   children: [
                     if (table.isNotEmpty)
                       TextSpan(
-                        text: '  on $table',
+                        text: tr('  on {0}', [table]),
                         style: TextStyle(color: c.outline),
                       ),
                   ],
@@ -190,13 +191,13 @@ class ObjectList extends ChangeNotifier {
             ),
             if (o['broken'] == true)
               Tooltip(
-                message: 'It does not work as it is: open it to see why',
+                message: tr('It does not work as it is: open it to see why'),
                 child: Icon(Icons.error_outline, size: 14, color: c.error),
               ),
             SizedBox.square(
               dimension: touch ? 48 : 26,
               child: PopupMenuButton<VoidCallback>(
-                tooltip: 'More',
+                tooltip: tr('More'),
                 padding: EdgeInsets.zero,
                 iconSize: touch ? 20 : 15,
                 icon: const Icon(Icons.more_vert),
@@ -206,10 +207,10 @@ class ObjectList extends ChangeNotifier {
                     PopupMenuItem(
                       enabled: !w.running,
                       value: () => w.execute('SELECT * FROM ${o['path']}'),
-                      child: const Text('Show rows'),
+                      child: Text(tr('Show rows')),
                     ),
-                  PopupMenuItem(value: () => openObject(context, app, w, o), child: const Text('Open its SQL')),
-                  PopupMenuItem(value: () => dropObject(context, app, w, o), child: const Text('Drop it…')),
+                  PopupMenuItem(value: () => openObject(context, app, w, o), child: Text(tr('Open its SQL'))),
+                  PopupMenuItem(value: () => dropObject(context, app, w, o), child: Text(tr('Drop it…'))),
                 ],
               ),
             ),

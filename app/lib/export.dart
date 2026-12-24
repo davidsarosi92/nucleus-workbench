@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// Phones have no folders to choose: they copy, for now.
 final bool hasFiles = !(Platform.isAndroid || Platform.isIOS);
@@ -39,15 +40,19 @@ Future<void> _write(BuildContext context, Workspace w, String path, ExportOption
   Map<String, dynamic>? r;
   final why = await w.exportTo(path, o, (x) => r = x, only: only);
   if (!context.mounted) return;
-  if (why != null) return say(context, 'Not exported: $why');
+  if (why != null) return say(context, tr('Not exported: {0}', [why]));
   if (r case final r?) {
     final replaced = r['replaced'] as int, sheets = r['sheets'] as int;
     say(
       context,
-      '${count(r['rows'] as int)} rows, ${size(r['bytes'] as int)}: $path'
-      '${replaced > 0 ? '\n${count(replaced)} characters are not in this encoding: written as “?”.' : ''}'
-      '${sheets > 1 ? '\nOn $sheets sheets: one holds at most 1 048 576 rows.' : ''}',
-      action: SnackBarAction(label: 'Show', onPressed: () => _reveal(path)),
+      tr('{0} rows, {1}: {2}{3}{4}', [
+        count(r['rows'] as int),
+        size(r['bytes'] as int),
+        path,
+        replaced > 0 ? tr('\n{0} characters are not in this encoding: written as “?”.', [count(replaced)]) : '',
+        sheets > 1 ? tr('\nOn {0} sheets: one holds at most 1 048 576 rows.', [sheets]) : '',
+      ]),
+      action: SnackBarAction(label: tr('Show'), onPressed: () => _reveal(path)),
     );
   }
 }
@@ -69,10 +74,12 @@ Future<void> quickExport(BuildContext context, AppState app, Workspace w, {Strin
 }
 
 Future<void> copyResult(BuildContext context, Workspace w, {required bool header}) async {
-  if (!w.hasResult) return say(context, 'There is no result to copy.');
+  if (!w.hasResult) return say(context, tr('There is no result to copy.'));
   try {
     await Clipboard.setData(ClipboardData(text: await w.copyText(header: header)));
-    if (context.mounted) say(context, '${count(w.rows)} rows copied${header ? ', with their header' : ''}.');
+    if (context.mounted) {
+      say(context, tr('{0} rows copied{1}.', [count(w.rows), header ? tr(', with their header') : '']));
+    }
   } on CoreError catch (e) {
     if (context.mounted) say(context, e.message);
   }
@@ -80,7 +87,7 @@ Future<void> copyResult(BuildContext context, Workspace w, {required bool header
 
 /// Asks how and where, starting from the settings.
 Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
-  if (!w.hasResult) return say(context, 'There is no result to export.');
+  if (!w.hasResult) return say(context, tr('There is no result to export.'));
   var o = app.export;
   final columns = ChosenColumns(w.columns.length);
   final run = w.run;
@@ -88,7 +95,7 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, set) => AlertDialog(
-        title: const Text('Export'),
+        title: Text(tr('Export')),
         content: SizedBox(
           width: MediaQuery.sizeOf(context).width < 900 ? 420 : 780,
           child: LayoutBuilder(
@@ -111,10 +118,10 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
           FilledButton(
             onPressed: columns.on.isEmpty ? null : () => Navigator.pop(context, true),
-            child: const Text('Choose the file…'),
+            child: Text(tr('Choose the file…')),
           ),
         ],
       ),
@@ -131,7 +138,7 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
     ],
   );
   if (place == null || !context.mounted) return;
-  if (w.run != run) return say(context, 'Not exported: the page shows another result now.');
+  if (w.run != run) return say(context, tr('Not exported: the page shows another result now.'));
   await _write(context, w, place.path, o, only: columns.only);
 }
 
@@ -177,22 +184,22 @@ class ExportForm extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        choice('kind', 'Format', kinds),
+        choice('kind', tr('Format'), kinds),
         if (o.kind == 'sql') ...[
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: TextFormField(
               initialValue: o.get<String>('table'),
-              decoration: const InputDecoration(
-                labelText: 'Table',
-                hintText: 'The one the result is from',
+              decoration: InputDecoration(
+                labelText: tr('Table'),
+                hintText: tr('The one the result is from'),
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) => onChanged(o.having('table', v)),
             ),
           ),
-          choice('dialect', 'Written for', const {
-            '': 'The result’s own database',
+          choice('dialect', tr('Written for'), {
+            '': tr('The result’s own database'),
             'nucleus': 'nucleus',
             'postgres': 'PostgreSQL',
             'mysql': 'MySQL',
@@ -202,40 +209,44 @@ class ExportForm extends StatelessWidget {
           }),
         ],
         if (o.kind == 'csv' || o.kind == 'sql')
-          choice('encoding', 'Encoding', const {
+          choice('encoding', tr('Encoding'), {
             'utf-8': 'UTF-8',
-            'utf-8-bom': 'UTF-8 with a mark (BOM), for Excel',
-            'windows-1250': 'Windows-1250 (Central European)',
-            'iso-8859-2': 'ISO 8859-2 (Latin-2)',
-            'windows-1252': 'Windows-1252 (Western)',
+            'utf-8-bom': tr('UTF-8 with a mark (BOM), for Excel'),
+            'windows-1250': tr('Windows-1250 (Central European)'),
+            'iso-8859-2': tr('ISO 8859-2 (Latin-2)'),
+            'windows-1252': tr('Windows-1252 (Western)'),
             'utf-16le': 'UTF-16',
           }),
         if (o.kind == 'sql') ...[
-          choice('crlf', 'Line ends', const {false: 'LF (macOS, Linux)', true: 'CR LF (Windows)'}),
+          choice('crlf', tr('Line ends'), {false: tr('LF (macOS, Linux)'), true: tr('CR LF (Windows)')}),
           const SizedBox(height: 8),
-          yes('header', 'Column names in every INSERT'),
-          if (o.get<bool>('header')) yes('create', 'CREATE TABLE first, if it is not there'),
+          yes('header', tr('Column names in every INSERT')),
+          if (o.get<bool>('header')) yes('create', tr('CREATE TABLE first, if it is not there')),
         ],
         if (o.kind == 'csv') ...[
-          choice('separator', 'Between values', const {
-            ',': 'Comma ( , )',
-            ';': 'Semicolon ( ; )',
-            '\t': 'Tab',
-            '|': 'Bar ( | )',
+          choice('separator', tr('Between values'), {
+            ',': tr('Comma ( , )'),
+            ';': tr('Semicolon ( ; )'),
+            '\t': tr('Tab'),
+            '|': tr('Bar ( | )'),
           }),
-          choice('quote', 'Around texts', const {'"': 'Double quote ( " )', "'": "Apostrophe ( ' )", '': 'Nothing'}),
-          choice('crlf', 'Line ends', const {false: 'LF (macOS, Linux)', true: 'CR LF (Windows)'}),
-          choice('null', 'NULL is written as', const {'': 'Nothing', 'NULL': 'NULL', r'\N': r'\N'}),
+          choice('quote', tr('Around texts'), {
+            '"': tr('Double quote ( " )'),
+            "'": tr('Apostrophe ( \' )'),
+            '': tr('Nothing'),
+          }),
+          choice('crlf', tr('Line ends'), {false: tr('LF (macOS, Linux)'), true: tr('CR LF (Windows)')}),
+          choice('null', tr('NULL is written as'), {'': tr('Nothing'), 'NULL': 'NULL', r'\N': r'\N'}),
           const SizedBox(height: 8),
-          yes('header', 'Column names in the first row'),
-          yes('quote_all', 'Quote every value'),
-          yes('decimal_comma', 'Decimal comma in numbers'),
+          yes('header', tr('Column names in the first row')),
+          yes('quote_all', tr('Quote every value')),
+          yes('decimal_comma', tr('Decimal comma in numbers')),
         ],
-        if (o.kind == 'xlsx') ...[const SizedBox(height: 8), yes('header', 'Column names in the first row')],
+        if (o.kind == 'xlsx') ...[const SizedBox(height: 8), yes('header', tr('Column names in the first row'))],
         if (o.kind == 'json') ...[
           const SizedBox(height: 8),
-          yes('header', 'Column names with every value'),
-          yes('json_lines', 'A row a line, not one array'),
+          yes('header', tr('Column names with every value')),
+          yes('json_lines', tr('A row a line, not one array')),
         ],
       ],
     );
@@ -288,7 +299,9 @@ class ColumnsPicker extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    all ? 'Columns: all ${columns.length}' : 'Columns: ${chosen.on.length} of ${columns.length}',
+                    all
+                        ? tr('Columns: all {0}', [columns.length])
+                        : tr('Columns: {0} of {1}', [chosen.on.length, columns.length]),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
@@ -297,7 +310,7 @@ class ColumnsPicker extends StatelessWidget {
                     all ? chosen.on.clear() : chosen.on.addAll(chosen.order);
                     onChanged();
                   },
-                  child: Text(all ? 'None' : 'All'),
+                  child: Text(all ? tr('None') : tr('All')),
                 ),
               ],
             ),

@@ -30,6 +30,8 @@ import 'package:workbench/queries.dart';
 import 'package:workbench/results.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
+import 'package:workbench/settings.dart';
+import 'package:workbench/words.dart';
 
 import 'support.dart';
 
@@ -1217,7 +1219,7 @@ void main() {
     await t.pumpUntilSettled();
     final run = w.run!;
     expect(w.editsOf(run)!.count, 1);
-    expect(find.textContaining('1 row changed'), findsOneWidget);
+    expect(find.textContaining('One row changed'), findsOneWidget);
     expect(await w.sort(1), contains('Save or discard'));
     expect(w.cannotEdit(run, 3), contains('computed'));
     w.toggleDeleted(run, 2);
@@ -1635,6 +1637,35 @@ void main() {
     await t.pumpUntilSettled();
     expect(find.byType(DesignerPage), findsNothing);
     file.parent.deleteSync(recursive: true);
+    t.app.close(w);
+    await t.pumpUntilSettled();
+  });
+
+  testWidgets('another language, from now on and after a restart', (t) async {
+    await start(t);
+    final w = t.app.scratch('Kept');
+    await t.until('it', () => w.linkState == 'ready');
+    w.sql.text = 'SELECT 1';
+    SettingsPage.show(t.element(find.byType(Home)), t.app).ignore();
+    await t.pumpUntilSettled();
+    expect(find.text('Settings'), findsOneWidget);
+    await t.reach(find.text('English'));
+    await t.tap(find.text('Magyar').last);
+    await t.until('Hungarian', () => language.value == 'hu');
+    await t.pumpUntilSettled();
+    expect(find.text('Beállítások'), findsOneWidget);
+    expect(find.text('Settings'), findsNothing);
+    Navigator.pop(t.element(find.byType(SettingsPage)));
+    await t.pumpUntilSettled();
+    // What was there before is said anew, and is still there.
+    expect(find.text('Futtatás'), findsOneWidget);
+    expect(t.workspace.sql.text, 'SELECT 1');
+    await speak('en');
+    await t.app.load();
+    expect(language.value, 'hu');
+    await t.app.setLanguage('en');
+    await t.pumpUntilSettled();
+    expect(find.text('Run'), findsOneWidget);
     t.app.close(w);
     await t.pumpUntilSettled();
   });

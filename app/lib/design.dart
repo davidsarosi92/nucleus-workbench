@@ -16,6 +16,7 @@ import 'core.dart';
 import 'editor.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -144,11 +145,11 @@ Future<bool> applyDesign(
     final r = await Core.slow({'conn': w.conn, 'schema': w.schema, ...request}) as Json;
     if (r['error'] case final Json e) {
       final n = r['done'] as int;
-      why = '${e['message']}\n\n${r['at'] == null ? '' : 'In: ${r['at']}\n\n'}';
-      why += n == 0 ? 'Nothing was changed.' : '$n of ${r['of']} statements took effect before it.';
+      why = '${e['message']}\n\n${r['at'] == null ? '' : tr('In: {0}\n\n', [r['at']])}';
+      why += n == 0 ? tr('Nothing was changed.') : tr('{0} of {1} statements took effect before it.', [n, r['of']]);
     }
   } on CoreError catch (e) {
-    why = '${e.message}\n\nNothing was changed.';
+    why = tr('{0}\n\nNothing was changed.', [e.message]);
   }
   app.record(
     LogEntry(
@@ -170,9 +171,9 @@ Future<bool> applyDesign(
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('It could not be done'),
+      title: Text(tr('It could not be done')),
       content: SelectableText(why!),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
     ),
   );
   return false;
@@ -218,7 +219,7 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
   try {
     final all = await readDesign(w);
     final t = all.where((t) => t['name'] == name).firstOrNull;
-    if (t == null) throw CoreError('$name is no table of its own: it cannot be dropped here.');
+    if (t == null) throw CoreError(tr('{0} is no table of its own: it cannot be dropped here.', [name]));
     final script =
         await Core.slow({'op': 'design_script', 'conn': w.conn, 'all': all, 'before': t, 'after': null}) as Json;
     if (!context.mounted) return;
@@ -227,7 +228,7 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('Drop $name?'),
+        title: Text(tr('Drop {0}?', [name])),
         content: SizedBox(
           width: 460,
           child: Column(
@@ -241,14 +242,14 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep it')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep it'))),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
               foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Drop'),
+            child: Text(tr('Drop')),
           ),
         ],
       ),
@@ -260,7 +261,7 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
       w,
       {'op': 'design_apply', 'before': t, 'after': null},
       sql: sql,
-      done: '$name is dropped.',
+      done: tr('{0} is dropped.', [name]),
     );
   } on CoreError catch (e) {
     if (context.mounted) say(context, e.message);
@@ -274,17 +275,17 @@ Future<void> createPlace(BuildContext context, AppState app, Workspace w, String
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: Text('New $what'),
+      title: Text(tr('New {0}', [what])),
       content: TextField(
         controller: field,
         autofocus: true,
         autocorrect: false,
-        decoration: const InputDecoration(labelText: 'Name'),
+        decoration: InputDecoration(labelText: tr('Name')),
         onSubmitted: (s) => Navigator.pop(context, s),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, field.text), child: const Text('Create')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(context, field.text), child: Text(tr('Create'))),
       ],
     ),
   );
@@ -295,7 +296,7 @@ Future<void> createPlace(BuildContext context, AppState app, Workspace w, String
     w,
     {'op': 'create', 'what': what, 'name': name},
     sql: 'CREATE ${what.toUpperCase()} ${name.trim()}',
-    done: '${name.trim()} is there.',
+    done: tr('{0} is there.', [name.trim()]),
   );
 }
 
@@ -362,7 +363,9 @@ class DesignPageState extends State<DesignPage> {
     try {
       final all = await readDesign(widget.w);
       final t = all.where((t) => t['name'] == widget.table).firstOrNull;
-      if (widget.table != null && t == null) throw CoreError('${widget.table} is no table that can be changed here.');
+      if (widget.table != null && t == null) {
+        throw CoreError(tr('{0} is no table that can be changed here.', [widget.table]));
+      }
       final d = t == null ? Draft.create() : Draft.of(t);
       if (t == null) d.columns.first.json['type_name'] = (_rules['types'] as List).first;
       if (!mounted) return;
@@ -416,7 +419,7 @@ class DesignPageState extends State<DesignPage> {
       widget.w,
       {'op': 'design_apply', 'before': d.before, 'after': d.after},
       sql: _sql,
-      done: d.before == null ? '${d.name} is made.' : '${d.name} is changed.',
+      done: d.before == null ? tr('{0} is made.', [d.name]) : tr('{0} is changed.', [d.name]),
     );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -431,10 +434,10 @@ class DesignPageState extends State<DesignPage> {
       final yes = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Leave without the changes?'),
+          title: Text(tr('Leave without the changes?')),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Stay')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Stay'))),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Leave'))),
           ],
         ),
       );
@@ -514,7 +517,7 @@ class DesignPageState extends State<DesignPage> {
         autocorrect: false,
         enableSuggestions: false,
         style: const TextStyle(fontSize: 14),
-        decoration: const InputDecoration(labelText: 'Type', isDense: true, border: OutlineInputBorder()),
+        decoration: InputDecoration(labelText: tr('Type'), isDense: true, border: OutlineInputBorder()),
         onChanged: (s) => _changed(() => c.json['type_name'] = s),
       ),
     ),
@@ -532,7 +535,7 @@ class DesignPageState extends State<DesignPage> {
           ),
           if (drop != null)
             IconButton(
-              tooltip: 'Drop $what',
+              tooltip: tr('Drop {0}', [what]),
               icon: const Icon(Icons.delete_outline, size: 20),
               onPressed: () => _changed(drop),
             ),
@@ -546,19 +549,19 @@ class DesignPageState extends State<DesignPage> {
       KeyedSubtree(
         key: ObjectKey(c),
         child: _card(what: 'column', drop: () => d.drop(c), [
-          _text(c, 'Name', c.name, (s) => c.json['name'] = s, width: 180),
+          _text(c, tr('Name'), c.name, (s) => c.json['name'] = s, width: 180),
           _type(c),
           if ((c.json['generated'] as String? ?? '').isEmpty && c.json['identity'] != true)
             _text(
               c,
-              'Default',
+              tr('Default'),
               c.json['default'] as String? ?? '',
               (s) => c.json['default'] = s,
               width: 170,
               hint: "0, 'text', now()",
             ),
           _tick(
-            'Key',
+            tr('Key'),
             d.key.contains(c),
             d.before?['was'] != null && _rules['alter_key'] != true
                 ? null
@@ -571,19 +574,23 @@ class DesignPageState extends State<DesignPage> {
                     }
                   },
             why: d.before?['was'] != null && _rules['alter_key'] != true
-                ? 'This database keeps a table’s key as it was made'
+                ? tr('This database keeps a table’s key as it was made')
                 : null,
           ),
-          _tick('May be NULL', c.json['nullable'] == true, d.key.contains(c) ? null : (v) => c.json['nullable'] = v),
+          _tick(
+            tr('May be NULL'),
+            c.json['nullable'] == true,
+            d.key.contains(c) ? null : (v) => c.json['nullable'] = v,
+          ),
           if (_rules['identity'] == true && (c.json['generated'] as String? ?? '').isEmpty)
-            _tick('Numbers itself', c.json['identity'] == true, (v) {
+            _tick(tr('Numbers itself'), c.json['identity'] == true, (v) {
               c.json['identity'] = v;
               if (v) c.json['default'] = '';
             }),
           if (c.isNew && c.json['identity'] != true || (c.json['generated'] as String? ?? '').isNotEmpty)
             _text(
               c,
-              'Computed as',
+              tr('Computed as'),
               c.json['generated'] as String? ?? '',
               (s) => c.json['generated'] = s,
               width: 200,
@@ -591,7 +598,7 @@ class DesignPageState extends State<DesignPage> {
               on: c.isNew,
             ),
           if (_rules['comments'] == true)
-            _text(c, 'Comment', c.json['comment'] as String? ?? '', (s) => c.json['comment'] = s, width: 260),
+            _text(c, tr('Comment'), c.json['comment'] as String? ?? '', (s) => c.json['comment'] = s, width: 260),
         ]),
       ),
     Align(
@@ -603,7 +610,7 @@ class DesignPageState extends State<DesignPage> {
           ),
         ),
         icon: const Icon(Icons.add, size: 18),
-        label: const Text('Add column'),
+        label: Text(tr('Add column')),
       ),
     ),
   ];
@@ -627,26 +634,33 @@ class DesignPageState extends State<DesignPage> {
   );
 
   List<Widget> _indexes(Draft d) => [
-    if (d.indexes.isEmpty) const Text('None besides the primary key.'),
+    if (d.indexes.isEmpty) Text(tr('None besides the primary key.')),
     for (final i in d.indexes)
       KeyedSubtree(
         key: ObjectKey(i),
         child: _card(what: 'index', drop: () => d.indexes.remove(i), [
-          _text(i, 'Name', i.json['name'] as String, (s) => i.json['name'] = s, width: 220, hint: 'Made up if empty'),
+          _text(
+            i,
+            tr('Name'),
+            i.json['name'] as String,
+            (s) => i.json['name'] = s,
+            width: 220,
+            hint: tr('Made up if empty'),
+          ),
           if (i.json['special'] == true)
             SelectableText(
-              '${i.json['definition']}'.isEmpty ? 'More than is shown here' : '${i.json['definition']}',
+              '${i.json['definition']}'.isEmpty ? tr('More than is shown here') : '${i.json['definition']}',
               style: const TextStyle(fontSize: 13),
             )
           else ...[
             _tick(
-              'Unique',
+              tr('Unique'),
               i.json['unique'] == true,
               i.json['constraint'] == true ? null : (v) => i.json['unique'] = v,
             ),
             if ((_rules['methods'] as List).length > 1 && i.json['constraint'] != true)
               _choice(
-                'Kind',
+                tr('Kind'),
                 i.json['method'] as String,
                 {for (final m in _rules['methods'] as List) m as String: m},
                 (m) => i.json['method'] = m,
@@ -672,7 +686,7 @@ class DesignPageState extends State<DesignPage> {
           ),
         ),
         icon: const Icon(Icons.add, size: 18),
-        label: const Text('Add index'),
+        label: Text(tr('Add index')),
       ),
     ),
   ];
@@ -680,16 +694,16 @@ class DesignPageState extends State<DesignPage> {
   List<Widget> _relations(Draft d) {
     final all = _all!;
     return [
-      if (d.foreign.isEmpty) const Text('This table refers to no other.'),
+      if (d.foreign.isEmpty) Text(tr('This table refers to no other.')),
       for (final k in d.foreign)
         KeyedSubtree(
           key: ObjectKey(k),
           child: _card(what: 'relation', drop: () => d.foreign.remove(k), [
             _choice(
-              'Refers to',
+              tr('Refers to'),
               k.json['self'] == true ? '' : k.json['to'] as String?,
               {
-                '': 'This table itself',
+                '': tr('This table itself'),
                 for (final t in all)
                   if (t['name'] != d.before?['name']) t['name'] as String: t['name'] as String,
                 // Of another schema.
@@ -707,20 +721,27 @@ class DesignPageState extends State<DesignPage> {
               },
               width: 240,
             ),
-            _text(k, 'Name', k.json['name'] as String, (s) => k.json['name'] = s, width: 200, hint: 'Made up if empty'),
+            _text(
+              k,
+              tr('Name'),
+              k.json['name'] as String,
+              (s) => k.json['name'] = s,
+              width: 200,
+              hint: tr('Made up if empty'),
+            ),
             if (k.json['self'] == true || k.json['to'] != null)
               for (var n = 0; n < k.toColumns.length; n++)
                 Row(
                   children: [
                     Expanded(
-                      child: _choice<Object>('This column', n < k.columns.length ? k.columns[n] : null, {
+                      child: _choice<Object>(tr('This column'), n < k.columns.length ? k.columns[n] : null, {
                         for (final c in d.columns) c: c.name,
                       }, (c) => n < k.columns.length ? k.columns[n] = c : k.columns.add(c)),
                     ),
                     const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.arrow_forward, size: 16)),
                     Expanded(
                       child: _choice<Object>(
-                        'That one',
+                        tr('That one'),
                         k.toColumns[n],
                         k.json['self'] == true
                             ? {for (final c in d.columns) c: c.name}
@@ -737,8 +758,8 @@ class DesignPageState extends State<DesignPage> {
                   ],
                 ),
             for (final (label, field, rule) in [
-              ('When that row is deleted', 'on_delete', 'on_delete'),
-              ('When its key changes', 'on_update', 'on_update'),
+              (tr('When that row is deleted'), 'on_delete', 'on_delete'),
+              (tr('When its key changes'), 'on_update', 'on_update'),
             ])
               if ((_rules[rule] as List).isNotEmpty)
                 _choice(
@@ -747,11 +768,11 @@ class DesignPageState extends State<DesignPage> {
                   {
                     for (final a in _rules[rule] as List)
                       a as String: switch (a) {
-                        'no action' => 'Refuse (no action)',
-                        'restrict' => 'Refuse at once (restrict)',
-                        'cascade' => 'Follow it (cascade)',
-                        'set null' => 'Set NULL',
-                        _ => 'Set the default',
+                        'no action' => tr('Refuse (no action)'),
+                        'restrict' => tr('Refuse at once (restrict)'),
+                        'cascade' => tr('Follow it (cascade)'),
+                        'set null' => tr('Set NULL'),
+                        _ => tr('Set the default'),
                       },
                   },
                   (a) => k.json[field] = a,
@@ -780,20 +801,20 @@ class DesignPageState extends State<DesignPage> {
             ),
           ),
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Add relation'),
+          label: Text(tr('Add relation')),
         ),
       ),
     ];
   }
 
   List<Widget> _checks(Draft d) => [
-    if (d.checks.isEmpty) const Text('Conditions every row has to meet, such as price > 0.'),
+    if (d.checks.isEmpty) Text(tr('Conditions every row has to meet, such as price > 0.')),
     for (final c in d.checks)
       KeyedSubtree(
         key: ObjectKey(c),
         child: _card(what: 'check', drop: () => d.checks.remove(c), [
-          _text(c, 'Name', c['name'] as String, (s) => c['name'] = s, width: 200, hint: 'Made up if empty'),
-          _text(c, 'Condition', c['expression'] as String, (s) => c['expression'] = s, width: 380),
+          _text(c, tr('Name'), c['name'] as String, (s) => c['name'] = s, width: 200, hint: tr('Made up if empty')),
+          _text(c, tr('Condition'), c['expression'] as String, (s) => c['expression'] = s, width: 380),
         ]),
       ),
     Align(
@@ -801,7 +822,7 @@ class DesignPageState extends State<DesignPage> {
       child: TextButton.icon(
         onPressed: () => _changed(() => d.checks.add({'was': null, 'name': '', 'expression': ''})),
         icon: const Icon(Icons.add, size: 18),
-        label: const Text('Add check'),
+        label: Text(tr('Add check')),
       ),
     ),
   ];
@@ -810,9 +831,9 @@ class DesignPageState extends State<DesignPage> {
     padding: const EdgeInsets.all(16),
     children: [
       if (problem case final why?)
-        Text('Not yet: $why.', style: TextStyle(color: c.error))
+        Text(tr('Not yet: {0}.', [why]), style: TextStyle(color: c.error))
       else if (statements.isEmpty)
-        Text('Nothing is changed yet.', style: TextStyle(color: c.outline))
+        Text(tr('Nothing is changed yet.'), style: TextStyle(color: c.outline))
       else ...[
         for (final w in _warnings)
           Padding(
@@ -831,8 +852,8 @@ class DesignPageState extends State<DesignPage> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               _rules['together'] == true
-                  ? 'All of these take effect together, or none does.'
-                  : 'This database makes each of these final at once: after a failure the ones before it stay.',
+                  ? tr('All of these take effect together, or none does.')
+                  : tr('This database makes each of these final at once: after a failure the ones before it stay.'),
               style: TextStyle(color: c.outline),
             ),
           ),
@@ -842,10 +863,10 @@ class DesignPageState extends State<DesignPage> {
           child: TextButton.icon(
             onPressed: () {
               Clipboard.setData(ClipboardData(text: _sql));
-              say(context, 'Copied.');
+              say(context, tr('Copied.'));
             },
             icon: const Icon(Icons.copy, size: 16),
-            label: const Text('Copy'),
+            label: Text(tr('Copy')),
           ),
         ),
       ],
@@ -871,11 +892,11 @@ class DesignPageState extends State<DesignPage> {
                   isScrollable: true,
                   tabAlignment: TabAlignment.start,
                   tabs: [
-                    const Tab(text: 'Columns'),
-                    Tab(text: d.indexes.isEmpty ? 'Indexes' : 'Indexes (${d.indexes.length})'),
-                    Tab(text: d.foreign.isEmpty ? 'Relations' : 'Relations (${d.foreign.length})'),
-                    Tab(text: d.checks.isEmpty ? 'Checks' : 'Checks (${d.checks.length})'),
-                    if (!wide) Tab(text: statements.isEmpty ? 'SQL' : 'SQL (${statements.length})'),
+                    Tab(text: tr('Columns')),
+                    Tab(text: d.indexes.isEmpty ? tr('Indexes') : tr('Indexes ({0})', [d.indexes.length])),
+                    Tab(text: d.foreign.isEmpty ? tr('Relations') : tr('Relations ({0})', [d.foreign.length])),
+                    Tab(text: d.checks.isEmpty ? tr('Checks') : tr('Checks ({0})', [d.checks.length])),
+                    if (!wide) Tab(text: statements.isEmpty ? 'SQL' : tr('SQL ({0})', [statements.length])),
                   ],
                 ),
                 Expanded(
@@ -893,9 +914,9 @@ class DesignPageState extends State<DesignPage> {
                                   spacing: 8,
                                   runSpacing: 10,
                                   children: [
-                                    _text(d, 'Table name', d.name, (s) => d.name = s, width: 260),
+                                    _text(d, tr('Table name'), d.name, (s) => d.name = s, width: 260),
                                     if (_rules['comments'] == true)
-                                      _text(d, 'Comment', d.comment, (s) => d.comment = s, width: 360),
+                                      _text(d, tr('Comment'), d.comment, (s) => d.comment = s, width: 360),
                                   ],
                                 ),
                                 const SizedBox(height: 16),
@@ -934,12 +955,12 @@ class DesignPageState extends State<DesignPage> {
                             : _apply,
                         child: Text(
                           _busy
-                              ? 'Working…'
+                              ? tr('Working…')
                               : _planned
-                              ? 'Done'
+                              ? tr('Done')
                               : d.before == null
-                              ? 'Create table'
-                              : 'Change table',
+                              ? tr('Create table')
+                              : tr('Change table'),
                         ),
                       ),
                     ],
@@ -953,8 +974,12 @@ class DesignPageState extends State<DesignPage> {
       onPopInvokedWithResult: (gone, _) => gone || _busy ? null : _leave(),
       child: Scaffold(
         appBar: AppBar(
-          leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back), onPressed: _busy ? null : _leave),
-          title: Text(widget.table ?? widget.draft?.before?['name'] as String? ?? 'New table'),
+          leading: IconButton(
+            tooltip: tr('Back'),
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _busy ? null : _leave,
+          ),
+          title: Text(widget.table ?? widget.draft?.before?['name'] as String? ?? tr('New table')),
         ),
         body: body,
       ),

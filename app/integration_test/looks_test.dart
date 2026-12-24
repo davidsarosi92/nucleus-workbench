@@ -29,6 +29,7 @@ import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
+import 'package:workbench/words.dart';
 
 import 'support.dart';
 
@@ -545,6 +546,11 @@ void main() {
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       await shot('settings');
+      await speak('hu');
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('settings-hungarian');
+      await speak('en');
+      await t.pump(const Duration(milliseconds: 500));
       await t.tap(find.text('Quick export'));
       await t.pump(const Duration(milliseconds: 500));
       await shot('settings-export');
@@ -560,6 +566,11 @@ void main() {
         "TIMESTAMP '2024-01-01' + i * INTERVAL '1 hour' AS placed, i % 3 = 0 AS paid FROM generate_series(1, 200000) AS g(i)",
       );
       await shot('result');
+      await speak('hu');
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('hungarian');
+      await speak('en');
+      await t.pump(const Duration(milliseconds: 500));
       await t.workspace.sort(2);
       await t.workspace.sort(2);
       await shot('sorted');

@@ -24,6 +24,7 @@ import 'design.dart';
 import 'export.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 part 'designer.dart';
 
@@ -377,13 +378,13 @@ mixin _Paper<T extends StatefulWidget> on State<T> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(tooltip: 'Smaller', icon: const Icon(Icons.remove, size: 18), onPressed: () => _zoom(1 / 1.3)),
+        IconButton(tooltip: tr('Smaller'), icon: const Icon(Icons.remove, size: 18), onPressed: () => _zoom(1 / 1.3)),
         IconButton(
-          tooltip: 'All of it',
+          tooltip: tr('All of it'),
           icon: const Icon(Icons.fit_screen, size: 18),
           onPressed: () => setState(_whole),
         ),
-        IconButton(tooltip: 'Larger', icon: const Icon(Icons.add, size: 18), onPressed: () => _zoom(1.3)),
+        IconButton(tooltip: tr('Larger'), icon: const Icon(Icons.add, size: 18), onPressed: () => _zoom(1.3)),
       ],
     ),
   );
@@ -404,9 +405,9 @@ mixin _Paper<T extends StatefulWidget> on State<T> {
       kind == 'svg'
           ? await File(place.path).writeAsString(d.svg(c))
           : await File(place.path).writeAsBytes(await d.png(c));
-      if (mounted) say(context, 'Saved: ${place.path}');
+      if (mounted) say(context, tr('Saved: {0}', [place.path]));
     } on FileSystemException catch (e) {
-      if (mounted) say(context, 'It could not be saved: ${e.message}');
+      if (mounted) say(context, tr('It could not be saved: {0}', [e.message]));
     }
   }
 }
@@ -434,7 +435,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
   int _asked = 0;
 
   Workspace get w => widget.w;
-  String get _title => '${w.schema.isEmpty ? w.title : w.schema} diagram';
+  String get _title => tr('{0} diagram', [w.schema.isEmpty ? w.title : w.schema]);
   String get _key => 'diagram:${w.address}:${w.branch}:${w.schema}';
 
   @override
@@ -592,8 +593,8 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
           focusNode: focus,
           autocorrect: false,
           style: const TextStyle(fontSize: 14),
-          decoration: const InputDecoration(
-            hintText: 'Find a table',
+          decoration: InputDecoration(
+            hintText: tr('Find a table'),
             isDense: true,
             prefixIcon: Icon(Icons.search, size: 18),
             border: OutlineInputBorder(),
@@ -604,17 +605,17 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     );
     return Scaffold(
       appBar: AppBar(
-        title: Text(narrow ? 'Diagram' : 'Diagram · ${w.schema.isEmpty ? w.title : w.schema}'),
+        title: Text(narrow ? tr('Diagram') : tr('Diagram · {0}', [w.schema.isEmpty ? w.title : w.schema])),
         actions: [
           search,
           PopupMenuButton<VoidCallback>(
-            tooltip: 'More',
+            tooltip: tr('More'),
             onSelected: (f) => f(),
             itemBuilder: (_) => [
-              for (final (v, name) in const [
-                (Detail.all, 'All columns'),
-                (Detail.keys, 'Keys only'),
-                (Detail.names, 'Names only'),
+              for (final (v, name) in [
+                (Detail.all, tr('All columns')),
+                (Detail.keys, tr('Keys only')),
+                (Detail.names, tr('Names only')),
               ])
                 CheckedPopupMenuItem(
                   checked: _detail == v,
@@ -625,18 +626,18 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                   child: Text(name),
                 ),
               const PopupMenuDivider(),
-              if (w.design != null) PopupMenuItem(value: _plan, child: const Text('Change it on paper…')),
+              if (w.design != null) PopupMenuItem(value: _plan, child: Text(tr('Change it on paper…'))),
               PopupMenuItem(
                 value: () async {
                   await _draw(anew: true);
                   if (mounted) _keep();
                 },
-                child: const Text('Arrange again'),
+                child: Text(tr('Arrange again')),
               ),
               if (hasFiles && names.isNotEmpty) ...[
                 const PopupMenuDivider(),
-                PopupMenuItem(value: () => _picture(widget.app, _title, 'svg'), child: const Text('Save as SVG…')),
-                PopupMenuItem(value: () => _picture(widget.app, _title, 'png'), child: const Text('Save as PNG…')),
+                PopupMenuItem(value: () => _picture(widget.app, _title, 'svg'), child: Text(tr('Save as SVG…'))),
+                PopupMenuItem(value: () => _picture(widget.app, _title, 'png'), child: Text(tr('Save as PNG…'))),
               ],
             ],
           ),
@@ -645,7 +646,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
       body: d == null
           ? const Center(child: CircularProgressIndicator())
           : names.isEmpty
-          ? const Center(child: Text('There are no tables to draw yet.'))
+          ? Center(child: Text(tr('There are no tables to draw yet.')))
           : LayoutBuilder(
               builder: (context, box) {
                 _seen(box.biggest);
@@ -685,7 +686,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                         top: 12,
                         child: ActionChip(
                           avatar: const Icon(Icons.close, size: 16),
-                          label: Text('Around $_only', overflow: TextOverflow.ellipsis),
+                          label: Text(tr('Around {0}', [_only]), overflow: TextOverflow.ellipsis),
                           onPressed: () {
                             _only = null;
                             _fit = true;
@@ -717,7 +718,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
           children: [
             Text(table.name, style: const TextStyle(fontWeight: FontWeight.w600)),
             Text(
-              '${table.columns.length} columns · refers to $to · referred to by $from',
+              tr('{0} columns · refers to {1} · referred to by {2}', [table.columns.length, to, from]),
               style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.outline),
             ),
             TextButton(
@@ -727,12 +728,12 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                       Navigator.pop(context);
                       w.execute('SELECT * FROM ${table.sql}');
                     },
-              child: const Text('Show rows'),
+              child: Text(tr('Show rows')),
             ),
             if (w.design != null)
               TextButton(
                 onPressed: () => DesignPage.show(context, widget.app, w, table: table.name),
-                child: const Text('Change…'),
+                child: Text(tr('Change…')),
               ),
             if (_only == null && to + from > 0)
               TextButton(
@@ -741,7 +742,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                   _fit = true;
                   unawaited(_draw());
                 },
-                child: const Text('Only its relations'),
+                child: Text(tr('Only its relations')),
               ),
           ],
         ),

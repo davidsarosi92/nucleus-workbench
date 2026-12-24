@@ -60,7 +60,8 @@ through their makers' drivers.
   before each change, connections that only read; nothing uncommitted closed unasked, a write that broke off
   never repeated by itself.
 - **One app everywhere**: macOS, Linux, Windows, and a layout for phones.
-  Light and dark.
+  Light and dark.  In English, German, Spanish, French, Italian and
+  Hungarian.
 
 | | |
 |---|---|

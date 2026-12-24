@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// Changes not saved yet, and what to do with them.
 class EditBar extends StatelessWidget {
@@ -35,16 +36,16 @@ class EditBar extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              '$n ${n == 1 ? 'row' : 'rows'} changed, not saved yet',
+              n == 1 ? tr('One row changed, not saved yet') : tr('{0} rows changed, not saved yet', [n]),
               style: TextStyle(fontSize: 12.5, color: c.onTertiaryContainer),
             ),
             Wrap(
               spacing: 4,
               children: [
-                TextButton(onPressed: free ? () => w.discardEdits(run) : null, child: const Text('Discard')),
+                TextButton(onPressed: free ? () => w.discardEdits(run) : null, child: Text(tr('Discard'))),
                 FilledButton(
                   onPressed: free ? () => lookOver(context, w, run) : null,
-                  child: const Text('Look over and save…'),
+                  child: Text(tr('Look over and save…')),
                 ),
               ],
             ),
@@ -76,7 +77,7 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
       );
       return AlertDialog(
         scrollable: low,
-        title: Text('Save to ${w.editsOf(run)?.table}?'),
+        title: Text(tr('Save to {0}?', [w.editsOf(run)?.table])),
         constraints: const BoxConstraints(minWidth: 280, maxWidth: 720),
         content: SizedBox(
           width: double.maxFinite,
@@ -88,14 +89,14 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
-                    'This is production.',
+                    tr('This is production.'),
                     style: TextStyle(color: c.error, fontWeight: FontWeight.w600),
                   ),
                 ),
               Text(
                 w.txn == 'open'
-                    ? 'All of it or nothing, within the open transaction: it is final when you commit that.'
-                    : 'All of it or nothing. A row someone else changed meanwhile stops it.',
+                    ? tr('All of it or nothing, within the open transaction: it is final when you commit that.')
+                    : tr('All of it or nothing. A row someone else changed meanwhile stops it.'),
               ),
               const SizedBox(height: 12),
               if (low)
@@ -112,8 +113,8 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Save'))),
         ],
       );
     },
@@ -125,23 +126,23 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('Not saved'),
+      title: Text(tr('Not saved')),
       content: SelectableText(why),
       actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
     ),
   );
 }
 
-const _hows = {
-  'contains': 'contains',
-  'lacks': 'does not contain',
-  'is': 'is',
-  'is_not': 'is not',
-  'starts': 'starts with',
-  'over': 'is more than',
-  'under': 'is less than',
-  'null': 'is NULL',
-  'not_null': 'is not NULL',
+Map<String, String> get _hows => {
+  'contains': tr('contains'),
+  'lacks': tr('does not contain'),
+  'is': tr('is'),
+  'is_not': tr('is not'),
+  'starts': tr('starts with'),
+  'over': tr('is more than'),
+  'under': tr('is less than'),
+  'null': tr('is NULL'),
+  'not_null': tr('is not NULL'),
 };
 
 class _Condition {
@@ -236,7 +237,7 @@ class _FilterBarState extends State<FilterBar> {
               style: style,
               underline: const SizedBox(),
               items: [
-                const DropdownMenuItem(child: Text('Any column', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(child: Text(tr('Any column'), maxLines: 1, overflow: TextOverflow.ellipsis)),
                 for (final (i, col) in columns.indexed)
                   DropdownMenuItem(
                     value: i,
@@ -283,16 +284,16 @@ class _FilterBarState extends State<FilterBar> {
                     style: style,
                     onChanged: (_) => _typed(),
                     onSubmitted: (_) => _apply(),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Find in the result',
+                      hintText: tr('Find in the result'),
                       border: OutlineInputBorder(),
                       contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                     ),
                   ),
           ),
           IconButton(
-            tooltip: _all.length > 1 ? 'Leave this condition out' : 'Show all rows',
+            tooltip: _all.length > 1 ? tr('Leave this condition out') : tr('Show all rows'),
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.close, size: 15),
             onPressed: () {
@@ -321,14 +322,14 @@ class _FilterBarState extends State<FilterBar> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${count(shown)} of ${count(total)} rows shown',
+                      tr('{0} of {1} rows shown', [count(shown), count(total)]),
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
                     ),
                   ),
                   TextButton(
                     onPressed: () => setState(() => _all.add(_Condition())),
-                    child: const Text('And another condition', style: TextStyle(fontSize: 12)),
+                    child: Text(tr('And another condition'), style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
@@ -427,7 +428,7 @@ class _ValueSheetState extends State<ValueSheet> {
                 if (_ready && !_null)
                   TextButton.icon(
                     icon: const Icon(Icons.copy, size: 16),
-                    label: const Text('Copy'),
+                    label: Text(tr('Copy')),
                     onPressed: () => Clipboard.setData(ClipboardData(text: _field.text)),
                   ),
               ],
@@ -481,7 +482,7 @@ class _ValueSheetState extends State<ValueSheet> {
                       widget.w.toggleDeleted(widget.run, widget.row);
                       Navigator.pop(context);
                     },
-                    child: Text(deleted ? 'Keep the row' : 'Delete the row'),
+                    child: Text(deleted ? tr('Keep the row') : tr('Delete the row')),
                   ),
                   if (widget.w.nullable(widget.run, widget.column))
                     TextButton(
@@ -489,13 +490,16 @@ class _ValueSheetState extends State<ValueSheet> {
                         _null = true;
                         _field.clear();
                       }),
-                      child: const Text('Set to NULL'),
+                      child: Text(tr('Set to NULL')),
                     ),
-                  FilledButton(onPressed: _keep, child: const Text('Done')),
+                  FilledButton(onPressed: _keep, child: Text(tr('Done'))),
                 ],
               )
             else if (_ready)
-              Text('It cannot be changed here: $_why', style: TextStyle(fontSize: 12, color: t.colorScheme.outline)),
+              Text(
+                tr('It cannot be changed here: {0}', [_why]),
+                style: TextStyle(fontSize: 12, color: t.colorScheme.outline),
+              ),
           ],
         ),
       ),
@@ -507,6 +511,6 @@ class _ValueSheetState extends State<ValueSheet> {
 void addRow(BuildContext context, Workspace w) {
   final run = w.run!;
   final why = w.cannotEdit(run);
-  if (why != null) return say(context, 'No row can be added here: $why');
+  if (why != null) return say(context, tr('No row can be added here: {0}', [why]));
   w.addRow(run);
 }

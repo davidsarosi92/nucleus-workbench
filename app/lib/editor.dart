@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'words.dart';
 
 const _keywords = {
   'select', 'from', 'where', 'group', 'by', 'order', 'having', 'limit', 'offset', 'join', 'left', //
@@ -499,7 +500,7 @@ class _FindBarState extends State<FindBar> {
     final find = Row(
       children: [
         Expanded(
-          child: _field(_what, 'Find', focus: _focus, typed: c.look),
+          child: _field(_what, tr('Find'), focus: _focus, typed: c.look),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -507,36 +508,36 @@ class _FindBarState extends State<FindBar> {
             (c.needle ?? '').isEmpty
                 ? ''
                 : all.isEmpty
-                ? 'None'
+                ? tr('None')
                 : at < 0
                 ? '${all.length}'
-                : '${at + 1} of ${all.length}',
+                : tr('{0} of {1}', [at + 1, all.length]),
             style: TextStyle(fontSize: 12, color: outline),
           ),
         ),
         IconButton(
-          tooltip: 'Capital letters count',
+          tooltip: tr('Capital letters count'),
           isSelected: c.exact,
-          icon: Text('Aa', style: TextStyle(fontSize: 13, color: outline)),
-          selectedIcon: const Text('Aa', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+          icon: Text(tr('Aa'), style: TextStyle(fontSize: 13, color: outline)),
+          selectedIcon: Text(tr('Aa'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
           onPressed: () => c.look(c.needle, exact: !c.exact),
         ),
         IconButton(
-          tooltip: 'The one before',
+          tooltip: tr('The one before'),
           icon: const Icon(Icons.keyboard_arrow_up, size: 18),
           onPressed: all.isEmpty ? null : () => _step(back: true),
         ),
         IconButton(
-          tooltip: 'The next one',
+          tooltip: tr('The next one'),
           icon: const Icon(Icons.keyboard_arrow_down, size: 18),
           onPressed: all.isEmpty ? null : _step,
         ),
-        IconButton(tooltip: 'Close', icon: const Icon(Icons.close, size: 18), onPressed: () => c.look(null)),
+        IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close, size: 18), onPressed: () => c.look(null)),
       ],
     );
     final replace = Row(
       children: [
-        Expanded(child: _field(_by, 'Replace with')),
+        Expanded(child: _field(_by, tr('Replace with'))),
         TextButton(
           onPressed: all.isEmpty
               ? null
@@ -544,9 +545,9 @@ class _FindBarState extends State<FindBar> {
                   c.replace(_by.text);
                   WidgetsBinding.instance.addPostFrameCallback((_) => widget.onStep());
                 },
-          child: const Text('Replace'),
+          child: Text(tr('Replace')),
         ),
-        TextButton(onPressed: all.isEmpty ? null : () => c.replaceAll(_by.text), child: const Text('All')),
+        TextButton(onPressed: all.isEmpty ? null : () => c.replaceAll(_by.text), child: Text(tr('All'))),
       ],
     );
     return CallbackShortcuts(

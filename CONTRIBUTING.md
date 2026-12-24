@@ -48,6 +48,15 @@ its copyright line and licence kept.  A new code file starts with its
 SPDX header, as those beside it do, with your name added to the copyright
 line if you want it there.
 
+## Words
+
+The app speaks English, German, Spanish, French, Italian and Hungarian.  A
+text a user sees is written in English as `tr('…')`, with `{0}`, `{1}` where
+values go; whole sentences, never parts put together.  Its translations are
+in `app/assets/words`, and `python3 tools/words.py missing` lists those that
+lack one.  Better words are welcome from anyone who works in the language.
+A new language is a file there and a line in `app/lib/words.dart`.
+
 ## Before a pull request
 
 ```sh

@@ -10,6 +10,7 @@ import 'core.dart';
 import 'files.dart';
 import 'status_bar.dart';
 import 'model.dart';
+import 'words.dart';
 
 /// Changes nothing, as far as its words tell.
 bool onlyReads(String sql) {
@@ -26,37 +27,37 @@ enum _Way { commit, leave }
   final open = w.txn == 'open';
   if (open && w.running) {
     return (
-      text: 'A statement is running in an open transaction. Closed now, the transaction’s changes are lost.',
+      text: tr('A statement is running in an open transaction. Closed now, the transaction’s changes are lost.'),
       commit: false,
-      leave: 'Stop and roll back',
+      leave: tr('Stop and roll back'),
     );
   }
   if (open) {
     return (
-      text: 'Its transaction is open: the changes made in it are lost unless you commit them.',
+      text: tr('Its transaction is open: the changes made in it are lost unless you commit them.'),
       commit: true,
-      leave: 'Roll back',
+      leave: tr('Roll back'),
     );
   }
   final writes = [if (w.running && !w.live) w.statement, ...w.waiting].where((s) => !onlyReads(s));
   if (writes.isNotEmpty) {
     final s = writes.first.trim().replaceAll(RegExp(r'\s+'), ' ');
     return (
-      text: 'This is not over yet:\n\n${s.length > 200 ? '${s.substring(0, 200)}…' : s}',
+      text: tr('This is not over yet:\n\n{0}', [s.length > 200 ? '${s.substring(0, 200)}…' : s]),
       commit: false,
-      leave: 'Stop and close',
+      leave: tr('Stop and close'),
     );
   }
   if (w.unsaved > 0) {
     final n = w.unsaved;
     return (
-      text: '$n changed ${n == 1 ? 'row is' : 'rows are'} not saved yet.',
+      text: n == 1 ? tr('One changed row is not saved yet.') : tr('{0} changed rows are not saved yet.', [n]),
       commit: false,
-      leave: 'Discard and close',
+      leave: tr('Discard and close'),
     );
   }
-  if (w.job case final j? when j.what == 'Exporting') {
-    return (text: 'Its result is still being exported.', commit: false, leave: 'Stop and close');
+  if (w.job case final j? when j.what == tr('Exporting')) {
+    return (text: tr('Its result is still being exported.'), commit: false, leave: tr('Stop and close'));
   }
   return null;
 }
@@ -76,7 +77,7 @@ Future<T?> _ask<T>(BuildContext context, String title, String text, List<Widget>
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
           ...actions(context),
         ],
       ),
@@ -89,12 +90,12 @@ Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
   if (_atStake(w) case final s?) {
     final way = await _ask<_Way>(
       context,
-      'Close “${w.title}”?',
+      tr('Close “{0}”?', [w.title]),
       s.text,
       (context) => [
         if (s.commit) ...[
           TextButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
-          FilledButton(onPressed: () => Navigator.pop(context, _Way.commit), child: const Text('Commit')),
+          FilledButton(onPressed: () => Navigator.pop(context, _Way.commit), child: Text(tr('Commit'))),
         ] else
           FilledButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
       ],
@@ -107,7 +108,7 @@ Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
       }
       if (w.phase != 'done') {
         app.show(w);
-        if (context.mounted) say(context, 'Not committed: ${w.error?['message'] ?? w.phase}');
+        if (context.mounted) say(context, tr('Not committed: {0}', [w.error?['message'] ?? w.phase]));
         return false;
       }
     } else if (w.running || w.job != null) {
@@ -126,9 +127,9 @@ Future<bool> closeAll(BuildContext context, AppState app) async {
   if (app.copies.isNotEmpty) {
     final yes = await _ask<bool>(
       context,
-      'Quit?',
-      '${app.copies.map((j) => j.what).join('\n')}: not over yet.',
-      (context) => [FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Stop and quit'))],
+      tr('Quit?'),
+      tr('{0}: not over yet.', [app.copies.map((j) => j.what).join('\n')]),
+      (context) => [FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Stop and quit')))],
     );
     if (yes != true) return false;
     for (final j in app.copies) {

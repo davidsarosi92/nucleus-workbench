@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
+import 'words.dart';
 
 typedef TourStep = ({String title, String text, String sql});
 
@@ -69,11 +70,11 @@ class TourCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(tour.step.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    child: Text(tr(tour.step.title), style: const TextStyle(fontWeight: FontWeight.w600)),
                   ),
-                  Text('${tour.at + 1} of ${tour.steps.length}', style: const TextStyle(fontSize: 12)),
+                  Text(tr('{0} of {1}', [tour.at + 1, tour.steps.length]), style: const TextStyle(fontSize: 12)),
                   IconButton(
-                    tooltip: 'Leave the tour',
+                    tooltip: tr('Leave the tour'),
                     icon: const Icon(Icons.close, size: 16),
                     onPressed: () {
                       w.tour = null;
@@ -84,20 +85,20 @@ class TourCard extends StatelessWidget {
               ),
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: (MediaQuery.sizeOf(context).height * 0.1).clamp(32, 96)),
-                child: SingleChildScrollView(child: Text(tour.step.text, style: const TextStyle(fontSize: 13))),
+                child: SingleChildScrollView(child: Text(tr(tour.step.text), style: const TextStyle(fontSize: 13))),
               ),
               const SizedBox(height: 4),
               Wrap(
                 spacing: 8,
                 children: [
-                  FilledButton(onPressed: w.running ? null : w.executeAll, child: const Text('Run this step')),
+                  FilledButton(onPressed: w.running ? null : w.executeAll, child: Text(tr('Run this step'))),
                   TextButton(
                     onPressed: tour.at == 0 || w.running ? null : () => _go(tour.at - 1),
-                    child: const Text('Back'),
+                    child: Text(tr('Back')),
                   ),
                   TextButton(
                     onPressed: tour.at + 1 == tour.steps.length || w.running ? null : () => _go(tour.at + 1),
-                    child: const Text('Next'),
+                    child: Text(tr('Next')),
                   ),
                 ],
               ),

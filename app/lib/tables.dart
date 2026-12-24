@@ -13,6 +13,7 @@ import 'objects.dart';
 import 'server.dart';
 import 'past.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// The schema to work in, its tables, and their columns.
 class TablesPanel extends StatefulWidget {
@@ -47,21 +48,21 @@ class _TablesPanelState extends State<TablesPanel> {
     final name = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('New branch'),
+        title: Text(tr('New branch')),
         content: TextField(
           controller: field,
           autofocus: true,
           autocorrect: false,
           decoration: InputDecoration(
-            labelText: 'Name',
-            helperText: 'A copy of “${w.branch}”. What is changed there stays there.',
+            labelText: tr('Name'),
+            helperText: tr('A copy of “{0}”. What is changed there stays there.', [w.branch]),
             helperMaxLines: 2,
           ),
           onSubmitted: (s) => Navigator.pop(context, s),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, field.text), child: const Text('Create')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, field.text), child: Text(tr('Create'))),
         ],
       ),
     );
@@ -102,7 +103,7 @@ class _TablesPanelState extends State<TablesPanel> {
                     initialValue: w.branches.contains(w.branch) ? w.branch : null,
                     isExpanded: true,
                     isDense: true,
-                    decoration: const InputDecoration(labelText: 'Branch', isDense: true, border: OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: tr('Branch'), isDense: true, border: OutlineInputBorder()),
                     style: TextStyle(fontSize: size, color: c.onSurface),
                     items: [
                       for (final b in w.branches)
@@ -115,7 +116,7 @@ class _TablesPanelState extends State<TablesPanel> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'New branch: a copy to try things on',
+                  tooltip: tr('New branch: a copy to try things on'),
                   icon: const Icon(Icons.call_split, size: 18),
                   onPressed: w.running ? null : _branch,
                 ),
@@ -130,7 +131,7 @@ class _TablesPanelState extends State<TablesPanel> {
               initialValue: w.schemas.contains(w.schema) ? w.schema : null,
               isExpanded: true,
               isDense: true,
-              decoration: const InputDecoration(labelText: 'Schema', isDense: true, border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('Schema'), isDense: true, border: OutlineInputBorder()),
               style: TextStyle(fontSize: size, color: c.onSurface),
               items: [
                 for (final s in w.schemas)
@@ -153,11 +154,11 @@ class _TablesPanelState extends State<TablesPanel> {
                   style: TextStyle(fontSize: size),
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Filter tables',
+                    hintText: tr('Filter tables'),
                     prefixIcon: const Icon(Icons.search, size: 16),
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
                     suffixIcon: IconButton(
-                      tooltip: 'Read the schema again',
+                      tooltip: tr('Read the schema again'),
                       icon: const Icon(Icons.refresh, size: 16),
                       onPressed: w.running ? null : w.reconnect,
                     ),
@@ -167,40 +168,37 @@ class _TablesPanelState extends State<TablesPanel> {
               ),
               if (w.canAdmin)
                 IconButton(
-                  tooltip: 'The server: load, sessions, users',
+                  tooltip: tr('The server: load, sessions, users'),
                   icon: const Icon(Icons.monitor_heart_outlined, size: 18),
                   onPressed: () => ServerPage.show(context, widget.app, w),
                 ),
               IconButton(
-                tooltip: 'Diagram of the tables',
+                tooltip: tr('Diagram of the tables'),
                 icon: const Icon(Icons.schema_outlined, size: 18),
                 onPressed: () => DiagramPage.show(context, widget.app, w),
               ),
               if (w.design case final rules?)
                 PopupMenuButton<VoidCallback>(
-                  tooltip: 'New',
+                  tooltip: tr('New'),
                   icon: const Icon(Icons.add, size: 20),
                   onSelected: (f) => f(),
                   itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: () => DesignPage.show(context, widget.app, w),
-                      child: const Text('New table…'),
-                    ),
+                    PopupMenuItem(value: () => DesignPage.show(context, widget.app, w), child: Text(tr('New table…'))),
                     if (hasFiles)
                       PopupMenuItem(
                         value: () => showImport(context, widget.app, w),
-                        child: const Text('Table from a file…'),
+                        child: Text(tr('Table from a file…')),
                       ),
                     for (final s in objectSorts(w))
                       PopupMenuItem(
                         value: () => widget.app.page(w, s['template'] as String),
-                        child: Text('New ${(s['word'] as String).toLowerCase()}…'),
+                        child: Text(tr('New {0}…', [tr((s['word'] as String).toLowerCase())])),
                       ),
                     for (final what in ['schema', 'database'])
                       if (rules['create_$what'] == true)
                         PopupMenuItem(
                           value: () => createPlace(context, widget.app, w, what),
-                          child: Text('New $what…'),
+                          child: Text(tr('New {0}…', [what])),
                         ),
                   ],
                 ),
@@ -214,7 +212,7 @@ class _TablesPanelState extends State<TablesPanel> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        words.isEmpty ? 'No tables yet' : 'No table by this name',
+                        words.isEmpty ? tr('No tables yet') : tr('No table by this name'),
                         style: TextStyle(color: c.outline, fontSize: size),
                       ),
                       for (final o in objects) SizedBox(height: touch ? 48 : 26, child: o),
@@ -269,7 +267,7 @@ class _TablesPanelState extends State<TablesPanel> {
                               ),
                             ),
                             IconButton(
-                              tooltip: 'Show rows',
+                              tooltip: tr('Show rows'),
                               padding: EdgeInsets.zero,
                               constraints: BoxConstraints.tightFor(width: touch ? 48 : 26, height: touch ? 48 : 26),
                               icon: Icon(Icons.play_arrow, size: touch ? 20 : 15),
@@ -278,7 +276,7 @@ class _TablesPanelState extends State<TablesPanel> {
                             SizedBox.square(
                               dimension: touch ? 48 : 26,
                               child: PopupMenuButton<VoidCallback>(
-                                tooltip: 'More',
+                                tooltip: tr('More'),
                                 padding: EdgeInsets.zero,
                                 iconSize: touch ? 20 : 15,
                                 icon: const Icon(Icons.more_vert),
@@ -288,18 +286,18 @@ class _TablesPanelState extends State<TablesPanel> {
                                   if (w.design != null && t.schema.isEmpty) ...[
                                     PopupMenuItem(
                                       value: () => DesignPage.show(context, widget.app, w, table: t.name),
-                                      child: const Text('Change the table…'),
+                                      child: Text(tr('Change the table…')),
                                     ),
                                     PopupMenuItem(
                                       value: () => dropTable(context, widget.app, w, t.name),
-                                      child: const Text('Drop the table…'),
+                                      child: Text(tr('Drop the table…')),
                                     ),
                                     const PopupMenuDivider(),
                                   ],
                                   if (hasFiles && w.design != null)
                                     PopupMenuItem(
                                       value: () => showImport(context, widget.app, w, table: t),
-                                      child: const Text('Import rows from a file…'),
+                                      child: Text(tr('Import rows from a file…')),
                                     ),
                                   if (w.canLive)
                                     PopupMenuItem(
@@ -307,17 +305,17 @@ class _TablesPanelState extends State<TablesPanel> {
                                       value: () {
                                         if (w.follow('SELECT * FROM ${t.sql}') case final why?) say(context, why);
                                       },
-                                      child: const Text('Follow its changes'),
+                                      child: Text(tr('Follow its changes')),
                                     ),
                                   if (w.canPast)
                                     PopupMenuItem(
                                       enabled: !w.running,
                                       value: () => showPast(context, w, t),
-                                      child: const Text('As it was…'),
+                                      child: Text(tr('As it was…')),
                                     ),
                                   PopupMenuItem(
                                     value: () => showMigrate(context, widget.app, w, table: t),
-                                    child: const Text('Copy to another database…'),
+                                    child: Text(tr('Copy to another database…')),
                                   ),
                                 ],
                               ),

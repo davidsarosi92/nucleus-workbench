@@ -16,6 +16,7 @@ import 'core.dart';
 import 'export.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// The tables, or the queries kept.
 class SidePanel extends StatefulWidget {
@@ -60,7 +61,7 @@ class SidePanelState extends State<SidePanel> {
     );
     return Column(
       children: [
-        Row(children: [part('Tables', 0), part('Queries', 1)]),
+        Row(children: [part(tr('Tables'), 0), part(tr('Queries'), 1)]),
         Expanded(
           child: IndexedStack(
             index: _at,
@@ -101,7 +102,7 @@ Future<bool> keepQuery(BuildContext context, AppState app, Workspace w) async {
     w.setQuery(kept, fresh: false);
     return true;
   } on CoreError catch (e) {
-    if (context.mounted) say(context, 'Not saved: ${e.message}');
+    if (context.mounted) say(context, tr('Not saved: {0}', [e.message]));
     return false;
   }
 }
@@ -157,7 +158,12 @@ class _QueriesPanelState extends State<QueriesPanel> {
     if (files.isEmpty || !mounted) return;
     await _tried(() async {
       final n = await importQueries(widget.app, [for (final f in files) f.path]);
-      if (mounted) say(context, n == files.length ? '$n queries read.' : '$n read; the others are here already.');
+      if (mounted) {
+        say(
+          context,
+          n == files.length ? tr('{0} queries read.', [n]) : tr('{0} read; the others are here already.', [n]),
+        );
+      }
     });
   }
 
@@ -170,7 +176,7 @@ class _QueriesPanelState extends State<QueriesPanel> {
         'path': dir,
         'queries': [for (final q in all) q.json],
       });
-      if (mounted) say(context, '$n written into $dir. Values kept with them are in the files too.');
+      if (mounted) say(context, tr('{0} written into {1}. Values kept with them are in the files too.', [n, dir]));
     });
   }
 
@@ -179,11 +185,11 @@ class _QueriesPanelState extends State<QueriesPanel> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('Delete “${q.name}”?'),
-        content: const Text('The query is deleted from this computer. What it was run for stays as it is.'),
+        title: Text(tr('Delete “{0}”?', [q.name])),
+        content: Text(tr('The query is deleted from this computer. What it was run for stays as it is.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Delete'))),
         ],
       ),
     );
@@ -216,9 +222,9 @@ class _QueriesPanelState extends State<QueriesPanel> {
                     controller: _search,
                     onChanged: (_) => setState(() {}),
                     style: TextStyle(fontSize: size),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Find a query',
+                      hintText: tr('Find a query'),
                       prefixIcon: Icon(Icons.search, size: 16),
                       prefixIconConstraints: BoxConstraints(minWidth: 32),
                       border: OutlineInputBorder(),
@@ -226,21 +232,21 @@ class _QueriesPanelState extends State<QueriesPanel> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Keep what the editor has',
+                  tooltip: tr('Keep what the editor has'),
                   icon: const Icon(Icons.add, size: 18),
                   onPressed: () => showQueryForm(context, app, w),
                 ),
                 if (hasFiles)
                   PopupMenuButton<VoidCallback>(
-                    tooltip: 'Files',
+                    tooltip: tr('Files'),
                     icon: const Icon(Icons.more_vert, size: 18),
                     onSelected: (f) => f(),
                     itemBuilder: (_) => [
-                      PopupMenuItem(value: _import, child: const Text('Read from files…')),
+                      PopupMenuItem(value: _import, child: Text(tr('Read from files…'))),
                       PopupMenuItem(
                         enabled: shown.isNotEmpty,
                         value: () => _export(shown),
-                        child: Text('Write ${shown.length} into a folder…'),
+                        child: Text(tr('Write {0} into a folder…', [shown.length])),
                       ),
                     ],
                   ),
@@ -253,8 +259,8 @@ class _QueriesPanelState extends State<QueriesPanel> {
                     padding: const EdgeInsets.all(16),
                     child: Text(
                       here.isEmpty
-                          ? 'Queries you keep appear here. Write :name in one where a value is to be asked for.'
-                          : 'None has these words.',
+                          ? tr('Queries you keep appear here. Write :name in one where a value is to be asked for.')
+                          : tr('None has these words.'),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: c.outline, fontSize: size),
                     ),
@@ -293,23 +299,23 @@ class _QueriesPanelState extends State<QueriesPanel> {
                                 ),
                               ),
                               IconButton(
-                                tooltip: 'Run',
+                                tooltip: tr('Run'),
                                 visualDensity: touch ? null : VisualDensity.compact,
                                 icon: const Icon(Icons.play_arrow, size: 16),
                                 onPressed: () => _open(q, run: true),
                               ),
                               PopupMenuButton<VoidCallback>(
-                                tooltip: 'More',
+                                tooltip: tr('More'),
                                 icon: const Icon(Icons.more_vert, size: 16),
                                 onSelected: (f) => f(),
                                 itemBuilder: (_) => [
                                   PopupMenuItem(
                                     value: () => showQueryForm(context, app, w, edit: q),
-                                    child: const Text('Name and tags…'),
+                                    child: Text(tr('Name and tags…')),
                                   ),
                                   if (hasFiles)
-                                    PopupMenuItem(value: () => _export([q]), child: const Text('Write into a file…')),
-                                  PopupMenuItem(value: () => _forget(q), child: const Text('Delete…')),
+                                    PopupMenuItem(value: () => _export([q]), child: Text(tr('Write into a file…'))),
+                                  PopupMenuItem(value: () => _forget(q), child: Text(tr('Delete…'))),
                                 ],
                               ),
                             ],
@@ -346,7 +352,7 @@ Future<int> importQueries(AppState app, List<String> files) async {
 /// keeps an [offer].
 Future<void> showQueryForm(BuildContext context, AppState app, Workspace w, {SavedQuery? edit, Offer? offer}) async {
   if (edit == null && offer == null && w.sql.text.trim().isEmpty) {
-    return say(context, 'Write a query first.');
+    return say(context, tr('Write a query first.'));
   }
   final done = await showDialog<SavedQuery>(
     context: context,
@@ -364,7 +370,7 @@ Future<void> showQueryForm(BuildContext context, AppState app, Workspace w, {Sav
   } else {
     w.setQuery(done, fresh: false);
   }
-  if (context.mounted) say(context, '“${done.name}” is kept, under Queries.');
+  if (context.mounted) say(context, tr('“{0}” is kept, under Queries.', [done.name]));
 }
 
 class QueryForm extends StatefulWidget {
@@ -428,7 +434,7 @@ class _QueryFormState extends State<QueryForm> {
         : widget.offer?.params ?? [for (final p in widget.w.params) p.json];
     return AlertDialog(
       scrollable: true,
-      title: Text(widget.edit == null ? 'Keep this query' : 'Name and tags'),
+      title: Text(widget.edit == null ? tr('Keep this query') : tr('Name and tags')),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -440,14 +446,14 @@ class _QueryFormState extends State<QueryForm> {
               controller: _name,
               autofocus: true,
               onSubmitted: (_) => _save(),
-              decoration: InputDecoration(labelText: 'Name', border: const OutlineInputBorder(), errorText: _wrong),
+              decoration: InputDecoration(labelText: tr('Name'), border: const OutlineInputBorder(), errorText: _wrong),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _tags,
-              decoration: const InputDecoration(
-                labelText: 'Tags',
-                hintText: 'orders, monthly',
+              decoration: InputDecoration(
+                labelText: tr('Tags'),
+                hintText: tr('orders, monthly'),
                 border: OutlineInputBorder(),
               ),
             ),
@@ -456,7 +462,7 @@ class _QueryFormState extends State<QueryForm> {
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 dense: true,
-                title: const Text('Only for this connection'),
+                title: Text(tr('Only for this connection')),
                 value: _here,
                 onChanged: (v) => setState(() => _here = v!),
               ),
@@ -474,12 +480,12 @@ class _QueryFormState extends State<QueryForm> {
             ],
             if (params.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text('Asks for ${params.map((p) => ':${p['name']}').join(', ')}'),
+              Text(tr('Asks for {0}', [params.map((p) => ':${p['name']}').join(', ')])),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
                 dense: true,
-                title: const Text('Start with the values it has now'),
+                title: Text(tr('Start with the values it has now')),
                 value: _values,
                 onChanged: (v) => setState(() => _values = v!),
               ),
@@ -488,19 +494,19 @@ class _QueryFormState extends State<QueryForm> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: _save, child: Text(tr('Save'))),
       ],
     );
   }
 }
 
-const _types = {
-  'text': 'Text',
-  'number': 'Number',
-  'date': 'Day',
-  'timestamp': 'Day and time',
-  'boolean': 'True or false',
+Map<String, String> get _types => {
+  'text': tr('Text'),
+  'number': tr('Number'),
+  'date': tr('Day'),
+  'timestamp': tr('Day and time'),
+  'boolean': tr('True or false'),
 };
 
 /// The values the editor's text asks for.
@@ -586,7 +592,7 @@ class _ParamFieldState extends State<ParamField> {
   @override
   Widget build(BuildContext context) {
     final menu = PopupMenuButton<VoidCallback>(
-      tooltip: 'What it is',
+      tooltip: tr('What it is'),
       icon: const Icon(Icons.tune, size: 16),
       onSelected: _set,
       itemBuilder: (_) => [
@@ -604,7 +610,7 @@ class _ParamFieldState extends State<ParamField> {
           value: () => p
             ..many = !p.many
             ..said = true,
-          child: const Text('A list, for IN (…)'),
+          child: Text(tr('A list, for IN (…)')),
         ),
         CheckedPopupMenuItem(checked: p.isNull, value: () => p.isNull = !p.isNull, child: const Text('NULL')),
       ],
@@ -618,7 +624,7 @@ class _ParamFieldState extends State<ParamField> {
       hintText: p.isNull
           ? 'NULL'
           : p.many
-          ? 'one, two, three'
+          ? tr('one, two, three')
           : switch (p.type) {
               'date' => '2026-01-31',
               'timestamp' => '2026-01-31 18:30',
@@ -631,7 +637,7 @@ class _ParamFieldState extends State<ParamField> {
         children: [
           if (day && !p.many && !p.isNull)
             IconButton(
-              tooltip: 'Choose a day',
+              tooltip: tr('Choose a day'),
               icon: const Icon(Icons.calendar_today_outlined, size: 16),
               onPressed: _day,
             ),
@@ -692,8 +698,10 @@ class OfferBar extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                'Run with ${o.times} different values so far. Keep it as a query that asks for '
-                '${o.params.map((p) => ':${p['name']}').join(', ')}?',
+                tr('Run with {0} different values so far. Keep it as a query that asks for {1}?', [
+                  o.times,
+                  o.params.map((p) => ':${p['name']}').join(', '),
+                ]),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12.5, color: c.onSecondaryContainer),
@@ -701,9 +709,9 @@ class OfferBar extends StatelessWidget {
             ),
             TextButton(
               onPressed: () => showQueryForm(context, app, w, offer: o),
-              child: const Text('Keep…'),
+              child: Text(tr('Keep…')),
             ),
-            IconButton(tooltip: 'Not this one', icon: const Icon(Icons.close, size: 16), onPressed: w.decline),
+            IconButton(tooltip: tr('Not this one'), icon: const Icon(Icons.close, size: 16), onPressed: w.decline),
           ],
         ),
       ),

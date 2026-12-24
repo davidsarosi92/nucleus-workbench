@@ -24,6 +24,7 @@
 | `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
 | `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
+| `tools/words.py` | the app's texts, and whether each language in `app/assets/words` has them all |
 | `scripts/cla.py` | the check of the licence agreement |
 | `docs` | the guide, the databases, pictures (made by `looks_test.dart`) |
 

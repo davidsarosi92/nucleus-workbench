@@ -12,6 +12,7 @@ import 'core.dart';
 import 'editor.dart';
 import 'edits.dart';
 import 'tour.dart';
+import 'words.dart';
 
 /// Memory a result may take before its rows go to a file.
 final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 << 20;
@@ -339,6 +340,7 @@ class AppState extends ChangeNotifier {
       final l = await Core.slow({'op': 'entries', 'search': '', 'most': 1000}) as List;
       final e = await Core.slow({'op': 'setting', 'name': 'export'});
       final m = await Core.slow({'op': 'setting', 'name': 'theme'});
+      final g = await Core.slow({'op': 'setting', 'name': 'language'});
       final q = await Core.slow({'op': 'queries'}) as List;
       final o = await Core.slow({'op': 'setting', 'name': 'offers'});
       final d = await Core.slow({'op': 'setting', 'name': 'declined'});
@@ -346,6 +348,8 @@ class AppState extends ChangeNotifier {
       final k = await Core.slow({'op': 'setting', 'name': 'asks'});
       if (_disposed) return;
       themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
+      if (g is String && g != language.value) await speak(g);
+      if (_disposed) return;
       if (e is Map) export = ExportOptions(e.cast());
       if (kept == _queriesRead) queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
       offers = o != false;
@@ -409,6 +413,12 @@ class AppState extends ChangeNotifier {
     themeMode.value = m;
     notifyListeners();
     await Core.slow({'op': 'set_setting', 'name': 'theme', 'value': m.name});
+  }
+
+  Future<void> setLanguage(String l) async {
+    await speak(l);
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'language', 'value': l});
   }
 
   /// A database in memory, there while a page of it is open.
@@ -659,7 +669,7 @@ class Workspace extends ChangeNotifier {
     if (linkState == 'connecting' && params.isNotEmpty) {
       // How values are quoted is known only once its database is.
       for (final p in params) {
-        p.wrong = 'still connecting';
+        p.wrong = tr('still connecting');
       }
       refused++;
       notifyListeners();
@@ -892,11 +902,11 @@ class Workspace extends ChangeNotifier {
   /// Why a cell of the column cannot be changed; null: it can. Without a
   /// column, whether rows can be added.
   String? cannotEdit(int r, [int? column]) {
-    if (!_free) return 'something is still at work.';
+    if (!_free) return tr('something is still at work.');
     try {
       final e = _editing(r);
       if (e.isEmpty) _edits.remove(r);
-      if (column != null && !e.canChange(column)) return 'the column is computed.';
+      if (column != null && !e.canChange(column)) return tr('the column is computed.');
       return null;
     } on CoreError catch (e) {
       return e.message;
@@ -962,10 +972,10 @@ class Workspace extends ChangeNotifier {
   /// Changes the rows, all or none, and reads them again; why not, if so.
   Future<String?> saveEdits(int r) async {
     if (r != run) focus(r);
-    if (r != run) return 'Something is still at work.';
+    if (r != run) return tr('Something is still at work.');
     final from = DateTime.now();
     List<String>? done;
-    final why = await _work('Saving', (_) async {
+    final why = await _work(tr('Saving'), (_) async {
       done = (await Core.slow(_editRequest('edit_apply', r)) as List).cast<String>();
     });
     if (done != null || why != null) {
@@ -1013,7 +1023,7 @@ class Workspace extends ChangeNotifier {
       if (run == now && running) return;
       removeListener(look);
       scheduleMicrotask(() {
-        if (!_disposed && run == now) unawaited(_arrange(now, 'Sorting', order, filter ?? const []));
+        if (!_disposed && run == now) unawaited(_arrange(now, tr('Sorting'), order, filter ?? const []));
       });
     };
     addListener(look);
@@ -1046,19 +1056,19 @@ class Workspace extends ChangeNotifier {
       (final c, true) when c == column => null,
       _ => (column, false),
     };
-    return _arrange(run, 'Sorting', next, filterOf(run ?? -1));
+    return _arrange(run, tr('Sorting'), next, filterOf(run ?? -1));
   }
 
   /// Shows only the rows that fit all [conditions], without asking the
   /// server again.
   Future<String?> filter(int r, List<Map<String, Object?>> conditions) async {
     if (r != run) focus(r);
-    if (r != run) return 'Something is still at work.';
-    return _arrange(r, 'Filtering', order, conditions);
+    if (r != run) return tr('Something is still at work.');
+    return _arrange(r, tr('Filtering'), order, conditions);
   }
 
   Future<String?> _arrange(int? of, String what, (int, bool)? next, List<Map<String, Object?>> conditions) async {
-    if (_edits.containsKey(of)) return 'Save or discard the changed rows first.';
+    if (_edits.containsKey(of)) return tr('Save or discard the changed rows first.');
     return _work(what, (job) async {
       final rows = await Core.slow({
         'op': 'sort',
@@ -1086,7 +1096,7 @@ class Workspace extends ChangeNotifier {
   /// Writes the result, in the order shown.
   /// [only]: these columns, in this order; else all.
   Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done, {List<int>? only}) =>
-      _work('Exporting', (job) async {
+      _work(tr('Exporting'), (job) async {
         final options = {...o.core, 'columns': only};
         if (options['dialect'] == '') options['dialect'] = design?['kind'] ?? 'postgres';
         if ((options['table'] as String).trim().isEmpty) options['table'] = resultTable ?? 'result';
@@ -1099,8 +1109,8 @@ class Workspace extends ChangeNotifier {
 
   /// One at a time; why it could not be done, if so.
   Future<String?> _work(String what, Future<void> Function(int job) f) async {
-    if (!hasResult) return running ? 'The result is still arriving.' : 'There is no result.';
-    if (job != null) return '${job!.what} is not over yet.';
+    if (!hasResult) return running ? tr('The result is still arriving.') : tr('There is no result.');
+    if (job != null) return tr('{0} is not over yet.', [job!.what]);
     final j = job = Job(what);
     poll();
     try {
@@ -1178,7 +1188,7 @@ class Workspace extends ChangeNotifier {
     final a = planned ? const {'writes': false, 'dangers': <Object?>[]} : Core.check(conn, sql);
     final writes = a['writes'] == true;
     if (writes && readOnly) {
-      return _app.tell?.call('This connection only reads: that is set where it is saved.');
+      return _app.tell?.call(tr('This connection only reads: that is set where it is saved.'));
     }
     // The tour's database is its own, and gone after.
     final dangers = mark == 'production' || _app.asks && tour == null ? (a['dangers']! as List) : const [];
@@ -1188,14 +1198,22 @@ class Workspace extends ChangeNotifier {
         if (!pinned.contains(r.run)) r.run,
     ]);
     final text = [
-      if (n > 0) '$n changed ${n == 1 ? 'row is' : 'rows are'} not saved: running this loses the changes.',
+      if (n > 0)
+        n == 1
+            ? tr('One changed row is not saved: running this loses the change.')
+            : tr('{0} changed rows are not saved: running this loses the changes.', [n]),
       for (final d in dangers.take(5)) '${(d as Map)['why']}\n\n${short(d['sql'] as String)}',
-      if (dangers.length > 5) 'And ${dangers.length - 5} more like these.',
-      if (dangers.isEmpty && writes && mark == 'production') 'It changes production:\n\n${short(sql.trim())}',
+      if (dangers.length > 5) tr('And {0} more like these.', [dangers.length - 5]),
+      if (dangers.isEmpty && writes && mark == 'production') tr('It changes production:\n\n{0}', [short(sql.trim())]),
     ];
     if (text.isEmpty || _app.ask == null) return go();
     unawaited(
-      _app.ask!(mark == 'production' && writes ? 'Run this in production?' : 'Run this?', text.join('\n\n'), 'Run it')
+      _app
+          .ask!(
+            mark == 'production' && writes ? tr('Run this in production?') : tr('Run this?'),
+            text.join('\n\n'),
+            tr('Run it'),
+          )
           .then((yes) {
             if (yes && !_disposed && !running) go();
           }),
@@ -1268,12 +1286,12 @@ class Workspace extends ChangeNotifier {
   /// Runs a query and keeps its result up to date; why not, if so.
   String? follow([String? query]) {
     final s = (query ?? _chosen())?.trim();
-    if (running) return 'The statement before it is still running.';
+    if (running) return tr('The statement before it is still running.');
     if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
-      return 'Put the cursor in a SELECT: its result can be kept up to date.';
+      return tr('Put the cursor in a SELECT: its result can be kept up to date.');
     }
     final ready = _fill(s);
-    if (ready == null) return 'Give the values it asks for first.';
+    if (ready == null) return tr('Give the values it asks for first.');
     _gate(ready, () {
       _queue = [];
       _clear();
@@ -1312,9 +1330,9 @@ class Workspace extends ChangeNotifier {
   /// only one that reads is.
   String? explain({required bool measure}) {
     final s = _chosen()?.trim();
-    if (s == null || s.isEmpty) return 'There is no statement at the cursor.';
+    if (s == null || s.isEmpty) return tr('There is no statement at the cursor.');
     if (measure && !RegExp(r'^select\b', caseSensitive: false).hasMatch(s)) {
-      return 'Measuring runs the statement, so only a SELECT can be measured.';
+      return tr('Measuring runs the statement, so only a SELECT can be measured.');
     }
     execute('${_caps[measure ? 'measure' : 'explain']} $s');
     return null;
@@ -1324,7 +1342,7 @@ class Workspace extends ChangeNotifier {
   String? examine() {
     final s = _chosen()?.trim();
     if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
-      return 'Put the cursor in a SELECT to have it examined.';
+      return tr('Put the cursor in a SELECT to have it examined.');
     }
     execute('${_caps['check']} $s');
     return null;

@@ -26,6 +26,7 @@ import 'queries.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'tour.dart';
+import 'words.dart';
 
 typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});
 
@@ -46,15 +47,15 @@ class Menus extends StatelessWidget {
     return {
       'File': [
         [
-          item('New connection…', () => showConnectionForm(context, app), keys: _keys(LogicalKeyboardKey.keyN)),
+          item(tr('New connection…'), () => showConnectionForm(context, app), keys: _keys(LogicalKeyboardKey.keyN)),
           item(
-            'Another page on this connection',
+            tr('Another page on this connection'),
             () => app.another(w!),
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyT),
           ),
           item(
-            'Close this page',
+            tr('Close this page'),
             () => closePage(context, app, w!),
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyW),
@@ -63,92 +64,99 @@ class Menus extends StatelessWidget {
         if (hasFiles)
           [
             item(
-              'Open an SQL file…',
+              tr('Open an SQL file…'),
               () => openSql(context, app, w!),
               on: w != null,
               keys: _keys(LogicalKeyboardKey.keyO),
             ),
-            item('Save', () => saveSql(context, app, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyS)),
+            item(tr('Save'), () => saveSql(context, app, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyS)),
             item(
-              'Save as…',
+              tr('Save as…'),
               () => saveSql(context, app, w!, as: true),
               on: w != null,
               keys: _keys(LogicalKeyboardKey.keyS, shift: true),
             ),
-            item('Close the file', () => closeSql(context, app, w!), on: w?.file != null || w?.query != null),
+            item(tr('Close the file'), () => closeSql(context, app, w!), on: w?.file != null || w?.query != null),
           ],
         if (hasFiles)
           [
-            item('Import rows from a file…', () => showImport(context, app, w!), on: w?.design != null),
-            item('Make a backup…', () => showBackup(context, app, w!), on: w?.design != null),
-            item('Load a backup or run a file…', () => showRunFile(context, app, w!), on: w != null),
+            item(tr('Import rows from a file…'), () => showImport(context, app, w!), on: w?.design != null),
+            item(tr('Make a backup…'), () => showBackup(context, app, w!), on: w?.design != null),
+            item(tr('Load a backup or run a file…'), () => showRunFile(context, app, w!), on: w != null),
           ],
-        [item('Copy tables to another database…', () => showMigrate(context, app, w!), on: w != null)],
-        if (hasAgents) [item('AI agents…', () => AgentsPage.show(context, app))],
-        [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
+        [item(tr('Copy tables to another database…'), () => showMigrate(context, app, w!), on: w != null)],
+        if (hasAgents) [item(tr('AI agents…'), () => AgentsPage.show(context, app))],
+        [item(tr('Settings…'), () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
       ],
       'Query': [
         [
-          item('Run', () => w!.executeEditor(), on: idle),
-          item('Run all', () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
-          item('Keep up to date', () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
-          item('Stop', () => w!.stop(), on: w != null && (w.running || w.job != null)),
+          item(tr('Run'), () => w!.executeEditor(), on: idle),
+          item(tr('Run all'), () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
+          item(tr('Keep up to date'), () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
+          item(tr('Stop'), () => w!.stop(), on: w != null && (w.running || w.job != null)),
         ],
         [
-          item('Begin a transaction', () => w!.execute('BEGIN'), on: idle && w.txn == 'idle'),
-          item('Commit', () => w!.execute('COMMIT'), on: idle && w.txn == 'open'),
-          item('Rollback', () => w!.execute('ROLLBACK'), on: idle && (w.txn == 'open' || w.txn == 'failed')),
+          item(tr('Begin a transaction'), () => w!.execute('BEGIN'), on: idle && w.txn == 'idle'),
+          item(tr('Commit'), () => w!.execute('COMMIT'), on: idle && w.txn == 'open'),
+          item(tr('Rollback'), () => w!.execute('ROLLBACK'), on: idle && (w.txn == 'open' || w.txn == 'failed')),
         ],
         [
           item(
-            'Keep as a query…',
+            tr('Keep as a query…'),
             () => showQueryForm(context, app, w!),
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyB),
           ),
         ],
         [
-          item('Find and replace', () => w!.sql.open(), on: w != null, keys: _keys(LogicalKeyboardKey.keyF)),
+          item(tr('Find and replace'), () => w!.sql.open(), on: w != null, keys: _keys(LogicalKeyboardKey.keyF)),
           item(
-            'Lay out the SQL',
+            tr('Lay out the SQL'),
             () => w!.sql.layOut(),
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyL, shift: true),
           ),
         ],
         [
-          item('Explain', () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
-          item('Run and measure', () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
-          item('Examine', () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
+          item(tr('Explain'), () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
+          item(tr('Run and measure'), () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
+          item(tr('Examine'), () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
         ],
       ],
       'Schema': [
         [
           item(
-            'Diagram',
+            tr('Diagram'),
             () => DiagramPage.show(context, app, w!),
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyD),
           ),
-          item('Design a diagram…', () => DesignerPage.show(context, app, w!), on: w?.design != null),
-          item('Compare with another schema…', () => ComparePage.show(context, app, w!), on: w?.design != null),
-          item('New table…', () => DesignPage.show(context, app, w!), on: w?.design != null),
+          item(tr('Design a diagram…'), () => DesignerPage.show(context, app, w!), on: w?.design != null),
+          item(tr('Compare with another schema…'), () => ComparePage.show(context, app, w!), on: w?.design != null),
+          item(tr('New table…'), () => DesignPage.show(context, app, w!), on: w?.design != null),
         ],
         [
           for (final what in ['schema', 'database'])
-            item('New $what…', () => createPlace(context, app, w!, what), on: w?.design?['create_$what'] == true),
+            item(
+              tr('New {0}…', [what]),
+              () => createPlace(context, app, w!, what),
+              on: w?.design?['create_$what'] == true,
+            ),
         ],
         if (w != null && objectSorts(w).isNotEmpty)
           [
             for (final s in objectSorts(w))
-              item('New ${(s['word'] as String).toLowerCase()}…', () => app.page(w, s['template'] as String)),
+              item(
+                tr('New {0}…', [tr((s['word'] as String).toLowerCase())]),
+                () => app.page(w, s['template'] as String),
+              ),
           ],
-        [item('Read it again', () => w!.reconnect(), on: idle)],
+        [item(tr('Read it again'), () => w!.reconnect(), on: idle)],
       ],
       'Server': [
         [
           item(
-            'Load, sessions, users…',
+            tr('Load, sessions, users…'),
             () => ServerPage.show(context, app, w!),
             on: w?.canAdmin ?? false,
             keys: _keys(LogicalKeyboardKey.keyU, shift: true),
@@ -157,51 +165,56 @@ class Menus extends StatelessWidget {
       ],
       'View': [
         [
-          for (final (m, name) in const [
-            (ThemeMode.system, 'As the system'),
-            (ThemeMode.light, 'Light'),
-            (ThemeMode.dark, 'Dark'),
+          for (final (m, name) in [
+            (ThemeMode.system, tr('As the system')),
+            (ThemeMode.light, tr('Light')),
+            (ThemeMode.dark, tr('Dark')),
           ])
             item(themeMode.value == m ? '✓ $name' : name, () => app.setTheme(m)),
         ],
-        [item('Tour of nucleus', () => Tour.start(app))],
+        [item(tr('Tour of nucleus'), () => Tour.start(app))],
       ],
       'Result': [
         [
           item(
-            'Export…',
+            tr('Export…'),
             () => showExport(context, app, w!),
             on: result,
             keys: _keys(LogicalKeyboardKey.keyE, shift: true),
           ),
-          item('Quick export', () => quickExport(context, app, w!), on: result, keys: _keys(LogicalKeyboardKey.keyE)),
+          item(
+            tr('Quick export'),
+            () => quickExport(context, app, w!),
+            on: result,
+            keys: _keys(LogicalKeyboardKey.keyE),
+          ),
         ],
         [
           item(
-            'Find in the result',
+            tr('Find in the result'),
             () => w!.toggleFilter(w.run!),
             on: result,
             keys: _keys(LogicalKeyboardKey.keyF, shift: true),
           ),
-          item('Add a row', () => addRow(context, w!), on: result),
+          item(tr('Add a row'), () => addRow(context, w!), on: result),
           item(
-            'Look over and save the changes…',
+            tr('Look over and save the changes…'),
             () => lookOver(context, w!, w.run!),
             on: result && w.editsOf(w.run) != null,
           ),
         ],
         [
-          item('Copy all with header', () => copyResult(context, w!, header: true), on: result),
-          item('Copy all without header', () => copyResult(context, w!, header: false), on: result),
+          item(tr('Copy all with header'), () => copyResult(context, w!, header: true), on: result),
+          item(tr('Copy all without header'), () => copyResult(context, w!, header: false), on: result),
         ],
         [
           item(
-            w != null && w.pinned.contains(w.run) ? 'Unpin' : 'Pin: keep it beside the next',
+            w != null && w.pinned.contains(w.run) ? tr('Unpin') : tr('Pin: keep it beside the next'),
             () => w!.pin(w.run!),
             on: result,
           ),
           item(
-            w?.beside == null ? 'Show two side by side' : 'Show only one',
+            w?.beside == null ? tr('Show two side by side') : tr('Show only one'),
             () => w!.beside == null ? w.place(w.run!, first: false) : w.leave(w.beside!),
             on: result && w.results.length > 1,
           ),
@@ -236,8 +249,8 @@ class Menus extends StatelessWidget {
                 label: m.key,
                 menus: [for (final g in m.value) PlatformMenuItemGroup(members: g.map(item).toList())],
               ),
-            const PlatformMenu(
-              label: 'Window',
+            PlatformMenu(
+              label: tr('Window'),
               menus: [
                 PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.minimizeWindow),
                 PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.zoomWindow),

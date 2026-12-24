@@ -19,6 +19,7 @@ import 'status_bar.dart';
 import 'sessions.dart';
 import 'settings.dart';
 import 'tour.dart';
+import 'words.dart';
 
 class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage(this.app, {super.key});
@@ -30,11 +31,11 @@ class ConnectionsPage extends StatelessWidget {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Remove “${c.name}”?'),
-        content: const Text('Its password is removed from the keychain too. The database is not touched.'),
+        title: Text(tr('Remove “{0}”?', [c.name])),
+        content: Text(tr('Its password is removed from the keychain too. The database is not touched.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Keep')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Remove'))),
         ],
       ),
     );
@@ -50,16 +51,16 @@ class ConnectionsPage extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton(
-          tooltip: c.favourite ? 'Take out of favourites' : 'Add to favourites',
+          tooltip: c.favourite ? tr('Take out of favourites') : tr('Add to favourites'),
           icon: Icon(c.favourite ? Icons.star : Icons.star_border, color: c.favourite ? Colors.amber.shade700 : null),
           onPressed: () => app.favourite(c, !c.favourite),
         ),
         PopupMenuButton<String>(
-          tooltip: 'More',
+          tooltip: tr('More'),
           onSelected: (v) => v == 'edit' ? showConnectionForm(context, app, edit: c) : _remove(context, c),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'edit', child: Text('Edit')),
-            PopupMenuItem(value: 'remove', child: Text('Remove')),
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'edit', child: Text(tr('Edit'))),
+            PopupMenuItem(value: 'remove', child: Text(tr('Remove'))),
           ],
         ),
       ],
@@ -102,29 +103,28 @@ class ConnectionsPage extends StatelessWidget {
                   FilledButton.icon(
                     onPressed: () => showConnectionForm(context, app),
                     icon: const Icon(Icons.add, size: 18),
-                    label: const Text('New connection'),
+                    label: Text(tr('New connection')),
                   ),
-                  OutlinedButton(
-                    onPressed: () => app.scratch('Scratch database'),
-                    child: const Text('Scratch database'),
-                  ),
+                  OutlinedButton(onPressed: () => app.scratch('Scratch database'), child: Text(tr('Scratch database'))),
                   if (hasFiles)
                     Tooltip(
-                      message: 'A nucleus database of its own on this computer: a new one in an empty folder, or one that is there',
+                      message: tr(
+                        'A nucleus database of its own on this computer: a new one in an empty folder, or one that is there',
+                      ),
                       child: OutlinedButton(
                         onPressed: () => openFolder(context, app),
-                        child: const Text('Database in a folder…'),
+                        child: Text(tr('Database in a folder…')),
                       ),
                     ),
-                  OutlinedButton(onPressed: () => Tour.start(app), child: const Text('Tour of nucleus')),
+                  OutlinedButton(onPressed: () => Tour.start(app), child: Text(tr('Tour of nucleus'))),
                   if (hasAgents)
                     OutlinedButton.icon(
                       onPressed: () => AgentsPage.show(context, app),
                       icon: const Icon(Icons.smart_toy_outlined, size: 18),
-                      label: const Text('AI agents'),
+                      label: Text(tr('AI agents')),
                     ),
                   IconButton(
-                    tooltip: 'Settings',
+                    tooltip: tr('Settings'),
                     icon: const Icon(Icons.settings_outlined),
                     onPressed: () => SettingsPage.show(context, app),
                   ),
@@ -135,21 +135,23 @@ class ConnectionsPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Text(
-                  'Saved connections and the log are not available: $why',
+                  tr('Saved connections and the log are not available: {0}', [why]),
                   style: TextStyle(color: t.colorScheme.error),
                 ),
               ),
-            if (app.open.isNotEmpty || app.copies.isNotEmpty) head('Live sessions'),
+            if (app.open.isNotEmpty || app.copies.isNotEmpty) head(tr('Live sessions')),
             for (final j in app.copies) CopyTile(j, key: ObjectKey(j)),
             for (final w in app.open) SessionTile(app, w, key: ObjectKey(w)),
-            if (favourites.isNotEmpty) head('Favourites'),
+            if (favourites.isNotEmpty) head(tr('Favourites')),
             for (final c in favourites) _tile(context, c),
-            if (others.isNotEmpty) head(favourites.isEmpty ? 'Connections' : 'Others'),
+            if (others.isNotEmpty) head(favourites.isEmpty ? tr('Connections') : tr('Others')),
             for (final c in others) _tile(context, c),
             if (app.saved.isEmpty && app.trouble == null)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.all(16),
-                child: Text('Connections you save appear here. A scratch database lives in memory until it is closed.'),
+                child: Text(
+                  tr('Connections you save appear here. A scratch database lives in memory until it is closed.'),
+                ),
               ),
           ],
         ),
@@ -160,7 +162,7 @@ class ConnectionsPage extends StatelessWidget {
 
 /// Opens the database in a folder the user chooses, or makes one there.
 Future<void> openFolder(BuildContext context, AppState app) async {
-  final path = await getDirectoryPath(confirmButtonText: 'Open');
+  final path = await getDirectoryPath(confirmButtonText: tr('Open'));
   if (path == null || !context.mounted) return;
   if (localTrouble(path) case final why?) return say(context, why);
   final target = {'driver': 'local', 'path': path};
@@ -180,14 +182,14 @@ String? localTrouble(String path) {
   final names = [for (final f in Directory(path).listSync()) f.uri.pathSegments.lastWhere((p) => p.isNotEmpty)]
     ..removeWhere((n) => n.startsWith('.'));
   if (names.isEmpty || (names.contains('data') && names.contains('wal'))) return null;
-  return 'This folder has other files in it. Choose an empty one, or one with a nucleus database.';
+  return tr('This folder has other files in it. Choose an empty one, or one with a nucleus database.');
 }
 
 /// Asks for a driver's files and adds them; its id, or null.
 Future<String?> addDriver(BuildContext context) async {
   final files = await openFiles(
-    acceptedTypeGroups: const [
-      XTypeGroup(label: 'JDBC driver', extensions: ['jar']),
+    acceptedTypeGroups: [
+      XTypeGroup(label: tr('JDBC driver'), extensions: ['jar']),
     ],
   );
   if (files.isEmpty || !context.mounted) return null;
@@ -195,15 +197,16 @@ Future<String?> addDriver(BuildContext context) async {
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('Add this driver?'),
+      title: Text(tr('Add this driver?')),
       content: Text(
-        '${files.map((f) => f.name).join('\n')}\n\n'
-        'A driver is a program: it runs with your rights on this computer. '
-        'Add only one from the database’s maker or another source you trust.',
+        tr(
+          '{0}\n\nA driver is a program: it runs with your rights on this computer. Add only one from the database’s maker or another source you trust.',
+          [files.map((f) => f.name).join('\n')],
+        ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Add')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Add'))),
       ],
     ),
   );
@@ -331,7 +334,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
     if (t != null && _far) {
       final port = int.tryParse(_sshPort.text.trim());
       if (_sshHost.text.trim().isEmpty || _sshUser.text.trim().isEmpty || port == null || port < 1 || port > 65535) {
-        setState(() => _error = 'The SSH server needs a host, a port from 1 to 65535 and a user.');
+        setState(() => _error = tr('The SSH server needs a host, a port from 1 to 65535 and a user.'));
         return null;
       }
       t['ssh'] = {
@@ -358,19 +361,21 @@ class _ConnectionFormState extends State<ConnectionForm> {
     if (_jdbc) {
       if (_driver == null || !_url.text.trim().startsWith('jdbc:')) {
         setState(
-          () => _error = _driver == null ? 'Add the database’s driver first.' : 'The address starts with “jdbc:”.',
+          () => _error = _driver == null
+              ? tr('Add the database’s driver first.')
+              : tr('The address starts with “jdbc:”.'),
         );
         return null;
       }
       return {'driver': 'jdbc', 'id': _driver, 'url': _url.text.trim(), 'user': _user.text};
     }
     if ((_certificate == null) != (_key == null)) {
-      setState(() => _error = 'A client certificate needs both its file and its private key.');
+      setState(() => _error = tr('A client certificate needs both its file and its private key.'));
       return null;
     }
     final port = int.tryParse(_port.text.trim());
     if (_host.text.trim().isEmpty || port == null || port < 1 || port > 65535) {
-      setState(() => _error = 'A host and a port from 1 to 65535 are needed.');
+      setState(() => _error = tr('A host and a port from 1 to 65535 are needed.'));
       return null;
     }
     return {
@@ -413,7 +418,9 @@ class _ConnectionFormState extends State<ConnectionForm> {
       final messenger = ScaffoldMessenger.maybeOf(context);
       Navigator.pop(context);
       if (warning != null) {
-        messenger?.showSnackBar(SnackBar(content: Text('Saved, but the password could not be kept: $warning')));
+        messenger?.showSnackBar(
+          SnackBar(content: Text(tr('Saved, but the password could not be kept: {0}', [warning]))),
+        );
       }
       if (!connect) return;
       if (warning == null) {
@@ -436,10 +443,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 final f = await openFile();
                 if (f != null && mounted) setState(() => set(f.path));
               },
-              child: const Text('Choose…'),
+              child: Text(tr('Choose…')),
             )
           : IconButton(
-              tooltip: 'Leave out',
+              tooltip: tr('Leave out'),
               icon: const Icon(Icons.close, size: 16),
               onPressed: () => setState(() => set(null)),
             ),
@@ -452,24 +459,24 @@ class _ConnectionFormState extends State<ConnectionForm> {
         tilePadding: EdgeInsets.zero,
         shape: const Border(),
         initiallyExpanded: files || _tls != null,
-        title: const Text('Encryption and certificates'),
+        title: Text(tr('Encryption and certificates')),
         children: [
           DropdownButtonFormField<bool?>(
             key: ValueKey(files),
             initialValue: files ? true : _tls,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'TLS', border: OutlineInputBorder()),
-            items: const [
-              DropdownMenuItem(child: Text('Unless the server is this computer')),
-              DropdownMenuItem(value: true, child: Text('Always')),
-              DropdownMenuItem(value: false, child: Text('Never: others can read the traffic')),
+            items: [
+              DropdownMenuItem(child: Text(tr('Unless the server is this computer'))),
+              DropdownMenuItem(value: true, child: Text(tr('Always'))),
+              DropdownMenuItem(value: false, child: Text(tr('Never: others can read the traffic'))),
             ],
             // A certificate means nothing without it.
             onChanged: files ? null : (v) => setState(() => _tls = v),
           ),
-          file('Server’s authority (CA)', 'The public ones', _ca, (v) => _ca = v),
-          file('Client certificate', 'None: the password is used', _certificate, (v) => _certificate = v),
-          file('Its private key', 'Stays in its file; only its place is kept', _key, (v) => _key = v),
+          file(tr('Server’s authority (CA)'), tr('The public ones'), _ca, (v) => _ca = v),
+          file(tr('Client certificate'), tr('None: the password is used'), _certificate, (v) => _certificate = v),
+          file(tr('Its private key'), tr('Stays in its file; only its place is kept'), _key, (v) => _key = v),
         ],
       ),
     );
@@ -481,7 +488,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
       SwitchListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        title: const Text('Through an SSH server'),
+        title: Text(tr('Through an SSH server')),
         value: _far,
         onChanged: (v) => setState(() => _far = v),
       ),
@@ -490,27 +497,27 @@ class _ConnectionFormState extends State<ConnectionForm> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(flex: 5, child: field(_sshHost, 'SSH host')),
+            Expanded(flex: 5, child: field(_sshHost, tr('SSH host'))),
             const SizedBox(width: 8),
-            Expanded(flex: 2, child: field(_sshPort, 'Port')),
+            Expanded(flex: 2, child: field(_sshPort, tr('Port'))),
           ],
         ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: field(_sshUser, 'SSH user')),
+            Expanded(child: field(_sshUser, tr('SSH user'))),
             const SizedBox(width: 8),
             Expanded(
               child: field(
                 _sshSecret,
-                _sshKey == null ? 'SSH password' : 'The key’s password',
+                _sshKey == null ? tr('SSH password') : tr('The key’s password'),
                 secret: true,
                 hint: widget.edit != null
-                    ? 'Unchanged when empty'
+                    ? tr('Unchanged when empty')
                     : _sshKey != null
-                    ? 'If it has one'
+                    ? tr('If it has one')
                     : hasFiles
-                    ? 'Empty: the SSH agent’s keys'
+                    ? tr('Empty: the SSH agent’s keys')
                     : null,
               ),
             ),
@@ -520,9 +527,9 @@ class _ConnectionFormState extends State<ConnectionForm> {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Private key'),
+            title: Text(tr('Private key')),
             subtitle: Text(
-              _sshKey ?? 'None: the password or the SSH agent is used',
+              _sshKey ?? tr('None: the password or the SSH agent is used'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -532,10 +539,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
                       final f = await openFile();
                       if (f != null && mounted) setState(() => _sshKey = f.path);
                     },
-                    child: const Text('Choose…'),
+                    child: Text(tr('Choose…')),
                   )
                 : IconButton(
-                    tooltip: 'Leave out',
+                    tooltip: tr('Leave out'),
                     icon: const Icon(Icons.close, size: 16),
                     onPressed: () => setState(() => _sshKey = null),
                   ),
@@ -575,9 +582,13 @@ class _ConnectionFormState extends State<ConnectionForm> {
           if (hasDrivers) ...[
             SegmentedButton<bool>(
               showSelectedIcon: false,
-              segments: const [
+              segments: [
                 ButtonSegment(value: false, icon: DbMark({'driver': 'nucleus'}), label: Text('nucleus')),
-                ButtonSegment(value: true, icon: Icon(Icons.storage_outlined, size: 16), label: Text('Other database')),
+                ButtonSegment(
+                  value: true,
+                  icon: Icon(Icons.storage_outlined, size: 16),
+                  label: Text(tr('Other database')),
+                ),
               ],
               selected: {_jdbc},
               onSelectionChanged: (s) => setState(() {
@@ -593,9 +604,9 @@ class _ConnectionFormState extends State<ConnectionForm> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: field(_name, 'Name')),
+              Expanded(child: field(_name, tr('Name'))),
               IconButton(
-                tooltip: _favourite ? 'Take out of favourites' : 'Add to favourites',
+                tooltip: _favourite ? tr('Take out of favourites') : tr('Add to favourites'),
                 isSelected: _favourite,
                 icon: const Icon(Icons.star_border),
                 selectedIcon: Icon(Icons.star, color: Colors.amber.shade700),
@@ -609,15 +620,15 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 Expanded(
                   child: _drivers.isEmpty
                       ? Text(
-                          'No driver yet: add the .jar the database’s maker gives.',
+                          tr('No driver yet: add the .jar the database’s maker gives.'),
                           style: TextStyle(color: c.outline),
                         )
                       : DropdownButtonFormField<String>(
                           key: ValueKey(_driver),
                           initialValue: _driver,
                           isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Driver',
+                          decoration: InputDecoration(
+                            labelText: tr('Driver'),
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -632,33 +643,33 @@ class _ConnectionFormState extends State<ConnectionForm> {
                         ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(onPressed: _busy ? null : _addDriver, child: const Text('Add driver…')),
+                OutlinedButton(onPressed: _busy ? null : _addDriver, child: Text(tr('Add driver…'))),
               ],
             ),
             const SizedBox(height: 10),
-            field(_url, 'Address', hint: example?['example'] as String? ?? 'jdbc:…'),
+            field(_url, tr('Address'), hint: example?['example'] as String? ?? 'jdbc:…'),
           ] else ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(flex: 5, child: field(_host, 'Host')),
+                Expanded(flex: 5, child: field(_host, tr('Host'))),
                 const SizedBox(width: 8),
-                Expanded(flex: 2, child: field(_port, 'Port')),
+                Expanded(flex: 2, child: field(_port, tr('Port'))),
               ],
             ),
-            field(_database, 'Database or branch'),
+            field(_database, tr('Database or branch')),
           ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: field(_user, 'User')),
+              Expanded(child: field(_user, tr('User'))),
               const SizedBox(width: 8),
               Expanded(
                 child: field(
                   _password,
-                  'Password',
+                  tr('Password'),
                   secret: true,
-                  hint: widget.edit == null ? null : 'Unchanged when empty',
+                  hint: widget.edit == null ? null : tr('Unchanged when empty'),
                 ),
               ),
             ],
@@ -669,13 +680,13 @@ class _ConnectionFormState extends State<ConnectionForm> {
           DropdownButtonFormField<String?>(
             initialValue: _mark,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Marked as', isDense: true, border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: tr('Marked as'), isDense: true, border: OutlineInputBorder()),
             items: [
-              const DropdownMenuItem(child: Text('Nothing')),
-              for (final (m, name) in const [
-                ('production', 'Production: asks before every change'),
-                ('test', 'Test'),
-                ('development', 'Development'),
+              DropdownMenuItem(child: Text(tr('Nothing'))),
+              for (final (m, name) in [
+                ('production', tr('Production: asks before every change')),
+                ('test', tr('Test')),
+                ('development', tr('Development')),
               ])
                 DropdownMenuItem(
                   value: m,
@@ -693,8 +704,8 @@ class _ConnectionFormState extends State<ConnectionForm> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Only read'),
-            subtitle: const Text('Statements that change something are refused'),
+            title: Text(tr('Only read')),
+            subtitle: Text(tr('Statements that change something are refused')),
             value: _readOnly,
             onChanged: (v) => setState(() => _readOnly = v),
           ),
@@ -708,7 +719,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
           child: Text(
-            widget.edit == null ? 'New connection' : 'Edit connection',
+            widget.edit == null ? tr('New connection') : tr('Edit connection'),
             style: Theme.of(context).textTheme.titleLarge,
           ),
         ),
@@ -730,14 +741,14 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                  TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
                   if (widget.edit == null)
-                    OutlinedButton(onPressed: _busy ? null : _connect, child: const Text('Connect once'))
+                    OutlinedButton(onPressed: _busy ? null : _connect, child: Text(tr('Connect once')))
                   else
-                    OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: const Text('Save')),
+                    OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: Text(tr('Save'))),
                   FilledButton(
                     onPressed: _busy ? null : () => _save(connect: true),
-                    child: const Text('Save and connect'),
+                    child: Text(tr('Save and connect')),
                   ),
                 ],
               ),

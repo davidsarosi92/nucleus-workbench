@@ -16,6 +16,7 @@ import 'export.dart';
 import 'model.dart';
 import 'queries.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 part 'backup.dart';
 part 'import.dart';
@@ -42,7 +43,7 @@ Future<void> openSqlAt(BuildContext context, AppState app, Workspace w, String p
     to.setFile(SqlFile(path, text.replaceAll('\r\n', '\n'), crlf: text.contains('\r\n')));
     app.show(to);
     if (r['encoding'] case final String e when context.mounted) {
-      say(context, '${_name(path)} was read as $e. It will be saved as UTF-8.');
+      say(context, tr('{0} was read as {1}. It will be saved as UTF-8.', [_name(path), e]));
     }
   } on CoreError catch (e) {
     if (context.mounted) say(context, e.message);
@@ -80,9 +81,9 @@ Future<bool> saveSqlAt(BuildContext context, Workspace w, String path) async {
         if (!context.mounted) return false;
         final yes = await _ask(
           context,
-          'Replace ${f.name}?',
-          'It was changed by another program since it was opened here.',
-          [('Replace', true)],
+          tr('Replace {0}?', [f.name]),
+          tr('It was changed by another program since it was opened here.'),
+          [(tr('Replace'), true)],
         );
         if (yes != true) return false;
       }
@@ -91,7 +92,7 @@ Future<bool> saveSqlAt(BuildContext context, Workspace w, String path) async {
     w.setFile(SqlFile(path, text, crlf: crlf));
     return true;
   } on FileSystemException catch (e) {
-    if (context.mounted) say(context, 'Not saved: ${e.osError?.message ?? e.message}');
+    if (context.mounted) say(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
     return false;
   }
 }
@@ -106,10 +107,12 @@ Future<void> closeSql(BuildContext context, AppState app, Workspace w) async {
 /// Asks what to do with changes not saved; false: stay.
 Future<bool> keepEdits(BuildContext context, AppState app, Workspace w) async {
   if (!w.edited) return true;
-  final save = await _ask(context, 'Save ${w.file?.name ?? w.query!.name}?', 'It was changed and not saved yet.', [
-    ('Don’t save', false),
-    ('Save', true),
-  ]);
+  final save = await _ask(
+    context,
+    tr('Save {0}?', [w.file?.name ?? w.query!.name]),
+    tr('It was changed and not saved yet.'),
+    [(tr('Don’t save'), false), (tr('Save'), true)],
+  );
   if (save == null || !context.mounted) return false;
   return !save || await saveSql(context, app, w);
 }
@@ -122,7 +125,7 @@ Future<bool?> _ask(BuildContext context, String title, String text, List<(String
     title: Text(title),
     content: Text(text),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
       for (final (name, value) in ways)
         value
             ? FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(name))
@@ -174,14 +177,14 @@ class _JobDialogState extends State<JobDialog> {
           LinearProgressIndicator(value: part),
           const SizedBox(height: 10),
           Text(
-            widget.job.stopping ? 'Stopping' : '${p?.$3 ?? ''}${part == null ? '' : ' · ${(part * 100).floor()}%'}',
+            widget.job.stopping ? tr('Stopping') : '${p?.$3 ?? ''}${part == null ? '' : ' · ${(part * 100).floor()}%'}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hide')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Hide'))),
         TextButton(
           onPressed: widget.job.stopping
               ? null
@@ -189,7 +192,7 @@ class _JobDialogState extends State<JobDialog> {
                   widget.job.stopping = true;
                   Core.stopJob(widget.job.id);
                 },
-          child: const Text('Stop'),
+          child: Text(tr('Stop')),
         ),
       ],
     );
@@ -217,7 +220,7 @@ Future<Map<String, dynamic>?> _work(
     return await answer as Map<String, dynamic>;
   } on CoreError catch (e) {
     app.record(LogEntry(at: DateTime.now(), connection: w.title, outcome: 'failed', message: '$what: ${e.message}'));
-    if (context.mounted) await _tell(context, job.stopping ? 'Stopped' : 'Not done', e.message);
+    if (context.mounted) await _tell(context, job.stopping ? tr('Stopped') : tr('Not done'), e.message);
     return null;
   } finally {
     app.copying(job, false);

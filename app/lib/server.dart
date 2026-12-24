@@ -17,6 +17,7 @@ import 'design.dart' show Json, SqlView;
 import 'model.dart';
 import 'roles.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// A row of an answer, by the columns' names.
 typedef Line = Map<String, String?>;
@@ -97,7 +98,7 @@ class Server extends ChangeNotifier {
   /// `stop_session` or `end_session`; why it failed.
   Future<String?> onSession(String op, Line s) => _logged(() async {
     return await Core.slow({'op': op, 'conn': await _conn, 'session': s['id']}) as String;
-  }, op == 'end_session' ? 'End session ${s['id']}' : 'Stop the statement of session ${s['id']}');
+  }, op == 'end_session' ? tr('End session {0}', [s['id']]) : tr('Stop the statement of session {0}', [s['id']]));
 
   Future<List<String>> script(Map<String, Object?> change) async =>
       (await Core.slow({'op': 'admin_script', 'conn': await _conn, 'change': change}) as List).cast<String>();
@@ -136,13 +137,13 @@ class Server extends ChangeNotifier {
         final c = Core.connection(conn);
         if (c['link'] == 'ready') break;
         if (c['link'] == 'lost') {
-          throw CoreError((c['error'] as Json?)?['message'] as String? ?? 'The connection is lost.');
+          throw CoreError((c['error'] as Json?)?['message'] as String? ?? tr('The connection is lost.'));
         }
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
       if (_gone) return;
       admin = await Core.slow({'op': 'admin', 'conn': conn}) as Json?;
-      if (admin == null) throw CoreError('This server cannot be looked after here.');
+      if (admin == null) throw CoreError(tr('This server cannot be looked after here.'));
     } on CoreError catch (e) {
       errors['all'] = e.message;
     }
@@ -237,7 +238,7 @@ class ServerPageState extends State<ServerPage> {
   }
 
   Widget _of(String part) => switch (part) {
-    'Load' => LoadView(server, onSessions: () => go('Sessions')),
+    'Load' => LoadView(server, onSessions: () => go(word('Sessions'))),
     'Sessions' => SessionsView(server),
     'Users and roles' => RolesView(server),
     _ => ServerList(server, server.lists.firstWhere((l) => l['name'] == part), key: ValueKey(part)),
@@ -249,7 +250,7 @@ class ServerPageState extends State<ServerPage> {
     builder: (context, _) {
       final narrow = MediaQuery.sizeOf(context).width < 700;
       final ready = server.admin != null;
-      final chosen = part ?? (narrow ? null : 'Load');
+      final chosen = part ?? (narrow ? null : word('Load'));
       final c = Theme.of(context).colorScheme;
       Widget entry(String name, IconData icon, {Widget? mark}) => ListTile(
         dense: true,
@@ -257,7 +258,7 @@ class ServerPageState extends State<ServerPage> {
         selectedTileColor: c.secondaryContainer,
         horizontalTitleGap: 10,
         leading: Icon(icon, size: 18),
-        title: Text(name, style: const TextStyle(fontSize: 14)),
+        title: Text(tr(name == 'Load' ? 'Load§server' : name), style: const TextStyle(fontSize: 14)),
         trailing: mark,
         onTap: () => go(name),
       );
@@ -267,13 +268,13 @@ class ServerPageState extends State<ServerPage> {
         child: ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
-            entry('Load', Icons.monitor_heart_outlined),
+            entry(word('Load'), Icons.monitor_heart_outlined),
             entry(
-              'Sessions',
+              word('Sessions'),
               Icons.people_outline,
               mark: stuck == 0 ? null : Badge(label: Text('$stuck'), backgroundColor: c.error),
             ),
-            entry('Users and roles', Icons.key_outlined),
+            entry(word('Users and roles'), Icons.key_outlined),
             const Divider(),
             for (final l in server.lists) entry(l['name'] as String, Icons.table_rows_outlined),
           ],
@@ -303,7 +304,9 @@ class ServerPageState extends State<ServerPage> {
         child: Scaffold(
           appBar: AppBar(
             title: Text(
-              narrow && chosen != null ? chosen : 'Server: ${widget.w.title}',
+              narrow && chosen != null
+                  ? tr(chosen == 'Load' ? 'Load§server' : chosen)
+                  : tr('Server: {0}', [widget.w.title]),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -338,7 +341,7 @@ class LoadView extends StatelessWidget {
           Holding(server),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: onSessions, child: const Text('See the sessions')),
+            child: TextButton(onPressed: onSessions, child: Text(tr('See the sessions'))),
           ),
         ],
         LayoutBuilder(
@@ -357,7 +360,7 @@ class LoadView extends StatelessWidget {
           },
         ),
         const SizedBox(height: 20),
-        Text('Deadlocks', style: Theme.of(context).textTheme.titleSmall),
+        Text(tr('Deadlocks'), style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -390,7 +393,7 @@ class LoadView extends StatelessWidget {
               if (alarm) ...[Icon(Icons.warning_amber, size: 14, color: c.error), const SizedBox(width: 4)],
               Expanded(
                 child: Text(
-                  m['label'] as String,
+                  tr(m['label'] as String),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.labelMedium?.copyWith(color: c.onSurfaceVariant),
@@ -410,7 +413,7 @@ class LoadView extends StatelessWidget {
             style: theme.textTheme.titleLarge,
           ),
           Text(
-            rare ? 'in all' : (grows ? '${_shown(server.totals[key]!, unit)} in all' : ''),
+            rare ? tr('in all') : (grows ? tr('{0} in all', [_shown(server.totals[key]!, unit)]) : ''),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.labelSmall?.copyWith(color: c.onSurfaceVariant),
@@ -503,14 +506,20 @@ class Holding extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              n == 1 ? 'One session waits for a lock.' : '$n sessions wait for a lock.',
+              n == 1 ? tr('One session waits for a lock.') : tr('{0} sessions wait for a lock.', [n]),
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             for (final s in server.holding) ...[
               const SizedBox(height: 6),
               Text(
-                'Held by session ${s['id']}, ${_who(s)}: ${s['state'] ?? ''}'
-                '${s['txn_seconds'] == null ? '' : ', its transaction open for ${duration(_ms(s['txn_seconds']))}'}.',
+                tr('Held by session {0}, {1}: {2}{3}.', [
+                  s['id'],
+                  _who(s),
+                  s['state'] ?? '',
+                  s['txn_seconds'] == null
+                      ? ''
+                      : tr(', its transaction open for {0}', [duration(_ms(s['txn_seconds']))]),
+                ]),
               ),
               if (server.can('end') && !yes(s['own']))
                 Padding(
@@ -518,7 +527,7 @@ class Holding extends StatelessWidget {
                   child: FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: c.error, foregroundColor: c.onError),
                     onPressed: () => endSession(context, server, s),
-                    child: Text('End session ${s['id']}'),
+                    child: Text(tr('End session {0}', [s['id']])),
                   ),
                 ),
             ],
@@ -534,27 +543,29 @@ Future<void> endSession(BuildContext context, Server server, Line s) async {
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: Text('End session ${s['id']}?'),
+      title: Text(tr('End session {0}?', [s['id']])),
       content: Text(
-        '${_who(s)}${(s['client'] ?? '').isEmpty ? '' : ', from ${s['client']}'}\n\n'
-        'What it runs is stopped, and its transaction undone: what it has not committed is lost.',
+        tr('{0}{1}\n\nWhat it runs is stopped, and its transaction undone: what it has not committed is lost.', [
+          _who(s),
+          (s['client'] ?? '').isEmpty ? '' : tr(', from {0}', [s['client']]),
+        ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Leave it')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Leave it'))),
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.error,
             foregroundColor: Theme.of(context).colorScheme.onError,
           ),
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('End it'),
+          child: Text(tr('End it')),
         ),
       ],
     ),
   );
   if (sure != true) return;
   final why = await server.onSession('end_session', s);
-  if (context.mounted) say(context, why ?? 'Session ${s['id']} is ended.');
+  if (context.mounted) say(context, why ?? tr('Session {0} is ended.', [s['id']]));
 }
 
 /// Who is connected, and what each runs.
@@ -600,10 +611,10 @@ class _SessionsViewState extends State<SessionsView> {
                     spacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text('${all.length} connected'),
+                      Text(tr('{0} connected', [all.length])),
                       if (tells)
                         FilterChip(
-                          label: const Text('Only those at work'),
+                          label: Text(tr('Only those at work')),
                           selected: _working,
                           onSelected: (v) => setState(() => _working = v),
                         ),
@@ -613,7 +624,7 @@ class _SessionsViewState extends State<SessionsView> {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        'This server does not tell what each session runs, and cannot end one for another.',
+                        tr('This server does not tell what each session runs, and cannot end one for another.'),
                         style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                       ),
                     ),
@@ -629,10 +640,13 @@ class _SessionsViewState extends State<SessionsView> {
     final (own, idle, stuck) = (yes(s['own']), _idle(s), server.waiting.contains(s));
     final open = _open.contains(id);
     final facts = [
-      if ((s['state'] ?? '').isNotEmpty) '${s['state']} for ${duration(_ms(s['seconds']))}',
-      if ((s['state'] ?? '').isEmpty && s['seconds'] != null) 'connected for ${duration(_ms(s['seconds']))}',
-      if (s['txn_seconds'] != null) 'transaction open for ${duration(_ms(s['txn_seconds']))}',
-      if (stuck) 'waits for session ${s['blocked_by']}' else if ((s['waits_for'] ?? '').isNotEmpty) s['waits_for']!,
+      if ((s['state'] ?? '').isNotEmpty) tr('{0} for {1}', [s['state'], duration(_ms(s['seconds']))]),
+      if ((s['state'] ?? '').isEmpty && s['seconds'] != null) tr('connected for {0}', [duration(_ms(s['seconds']))]),
+      if (s['txn_seconds'] != null) tr('transaction open for {0}', [duration(_ms(s['txn_seconds']))]),
+      if (stuck)
+        tr('waits for session {0}', [s['blocked_by']])
+      else if ((s['waits_for'] ?? '').isNotEmpty)
+        s['waits_for']!,
       if ((s['client'] ?? '').isNotEmpty) s['client']!,
       if ((s['database_name'] ?? '').isNotEmpty) s['database_name']!,
     ];
@@ -649,7 +663,7 @@ class _SessionsViewState extends State<SessionsView> {
             color: stuck ? c.error : (idle ? c.outline : c.primary),
           ),
           title: Text(
-            '$id  ${_who(s)}${own ? '  (this page)' : ''}',
+            '$id  ${_who(s)}${own ? tr('  (this page)') : ''}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
@@ -678,16 +692,16 @@ class _SessionsViewState extends State<SessionsView> {
                   children: [
                     if (server.can('cancel') && !idle)
                       IconButton(
-                        tooltip: 'Stop its statement',
+                        tooltip: tr('Stop its statement'),
                         icon: const Icon(Icons.stop_circle_outlined, size: 20),
                         onPressed: () async {
                           final why = await server.onSession('stop_session', s);
-                          if (context.mounted) say(context, why ?? 'Session $id was told to stop.');
+                          if (context.mounted) say(context, why ?? tr('Session {0} was told to stop.', [id]));
                         },
                       ),
                     if (server.can('end'))
                       IconButton(
-                        tooltip: 'End the session',
+                        tooltip: tr('End the session'),
                         icon: const Icon(Icons.power_settings_new, size: 20),
                         onPressed: () => endSession(context, server, s),
                       ),
@@ -764,7 +778,7 @@ class _ServerListState extends State<ServerList> {
       scrollable: true,
       title: Text(column),
       content: SelectableText(value),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
     ),
   );
 
@@ -782,15 +796,15 @@ class _ServerListState extends State<ServerList> {
             children: [
               Expanded(
                 child: Text(
-                  widget.list['about'] as String,
+                  tr(widget.list['about'] as String),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: c.onSurfaceVariant),
                 ),
               ),
-              IconButton(tooltip: 'Read it again', icon: const Icon(Icons.refresh, size: 20), onPressed: _read),
+              IconButton(tooltip: tr('Read it again'), icon: const Icon(Icons.refresh, size: 20), onPressed: _read),
               IconButton(
-                tooltip: 'Open it as a result, to export it',
+                tooltip: tr('Open it as a result, to export it'),
                 icon: const Icon(Icons.open_in_new, size: 20),
                 onPressed: widget.server.w.running
                     ? null
@@ -808,7 +822,7 @@ class _ServerListState extends State<ServerList> {
               ? (_error == null ? const Center(child: CircularProgressIndicator()) : const SizedBox())
               : got.rows.isEmpty
               ? Center(
-                  child: Text('There are none.', style: TextStyle(color: c.onSurfaceVariant)),
+                  child: Text(tr('There are none.'), style: TextStyle(color: c.onSurfaceVariant)),
                 )
               : _table(c, got, scale),
         ),

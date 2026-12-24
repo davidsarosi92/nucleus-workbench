@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'design.dart';
 import 'model.dart';
+import 'words.dart';
 
 class ComparePage extends StatefulWidget {
   const ComparePage(this.app, this.w, {super.key, this.like, this.plan});
@@ -125,20 +126,20 @@ class ComparePageState extends State<ComparePage> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('Change ${_name(to)}?'),
+        title: Text(tr('Change {0}?', [_name(to)])),
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('${statements.length} statements are run on it.'),
+            Text(tr('{0} statements are run on it.', [statements.length])),
             if (to.w.mark == 'production')
-              Text('This is a production database.', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              Text(tr('This is a production database.'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
             for (final s in warnings) Padding(padding: const EdgeInsets.only(top: 8), child: Text('• $s')),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Change it')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Change it'))),
         ],
       ),
     );
@@ -150,7 +151,7 @@ class ComparePageState extends State<ComparePage> {
       to.w,
       {'op': 'compare_apply', 'schema': to.schema, 'to': _to, 'statements': statements},
       sql: sql,
-      done: '${_name(to)} is changed.',
+      done: tr('{0} is changed.', [_name(to)]),
     );
     if (!mounted) return;
     if (made && widget.plan != null) return Navigator.pop(context, to.w);
@@ -185,10 +186,10 @@ class ComparePageState extends State<ComparePage> {
   Widget _table(Json t, ColorScheme c) {
     final name = t['name'] as String;
     final (word, colour) = switch (t['state']) {
-      'new' => ('is made', Colors.green.shade700),
-      'gone' when widget.plan != null && !chosen.contains(name) => ('is not on the diagram and stays', c.outline),
-      'gone' => ('is dropped with its rows', c.error),
-      _ => ('is changed', c.primary),
+      'new' => (tr('is made'), Colors.green.shade700),
+      'gone' when widget.plan != null && !chosen.contains(name) => (tr('is not on the diagram and stays'), c.outline),
+      'gone' => (tr('is dropped with its rows'), c.error),
+      _ => (tr('is changed'), c.primary),
     };
     return CheckboxListTile(
       dense: true,
@@ -214,7 +215,7 @@ class ComparePageState extends State<ComparePage> {
                 children: [
                   if (t['problem'] case final String why when why != '')
                     TextSpan(
-                      text: '${(t['what'] as List).isEmpty ? '' : '\n'}It cannot be made so: $why.',
+                      text: tr('{0}It cannot be made so: {1}.', [(t['what'] as List).isEmpty ? '' : '\n', why]),
                       style: TextStyle(color: c.error),
                     ),
                 ],
@@ -232,14 +233,14 @@ class ComparePageState extends State<ComparePage> {
         if (t['state'] != 'same') t,
     ];
     return Scaffold(
-      appBar: AppBar(title: Text(widget.plan == null ? 'Compare schemas' : 'Apply the diagram')),
+      appBar: AppBar(title: Text(widget.plan == null ? tr('Compare schemas') : tr('Apply the diagram'))),
       body: SafeArea(
         child: places.length < 2 && widget.plan == null
-            ? const Center(
+            ? Center(
                 child: Padding(
                   padding: EdgeInsets.all(24),
                   child: Text(
-                    'Open the other database too: one of the same kind can be compared with this.',
+                    tr('Open the other database too: one of the same kind can be compared with this.'),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -252,13 +253,13 @@ class ComparePageState extends State<ComparePage> {
                     runSpacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      _pick(widget.plan == null ? 'Make this' : 'Make it in', to, (p) => to = p),
-                      if (widget.plan == null) _pick('like this', from, (p) => from = p),
+                      _pick(widget.plan == null ? tr('Make this') : tr('Make it in'), to, (p) => to = p),
+                      if (widget.plan == null) _pick(tr('like this'), from, (p) => from = p),
                       FilledButton(
                         onPressed: busy || widget.plan == null && (from == null || from == to) ? null : compare,
-                        child: const Text('Compare'),
+                        child: Text(tr('Compare')),
                       ),
-                      Text('Tables only, not their rows.', style: TextStyle(color: c.outline, fontSize: 12)),
+                      Text(tr('Tables only, not their rows.'), style: TextStyle(color: c.outline, fontSize: 12)),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -267,8 +268,8 @@ class ComparePageState extends State<ComparePage> {
                   if (found != null) ...[
                     Text(
                       other.isEmpty
-                          ? 'They are alike: ${all.length} tables.'
-                          : '${other.length} of ${all.length} tables are different.',
+                          ? tr('They are alike: {0} tables.', [all.length])
+                          : tr('{0} of {1} tables are different.', [other.length, all.length]),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     for (final t in other) _table(t, c),
@@ -281,7 +282,7 @@ class ComparePageState extends State<ComparePage> {
                         children: [
                           FilledButton(
                             onPressed: busy || to.w.readOnly ? null : apply,
-                            child: Text('Change ${_name(to)}…'),
+                            child: Text(tr('Change {0}…', [_name(to)])),
                           ),
                           if (widget.plan == null)
                             OutlinedButton(
@@ -289,7 +290,7 @@ class ComparePageState extends State<ComparePage> {
                                 widget.app.page(to.w, sql, schema: to.schema);
                                 Navigator.pop(context);
                               },
-                              child: const Text('Open as SQL'),
+                              child: Text(tr('Open as SQL')),
                             ),
                         ],
                       ),

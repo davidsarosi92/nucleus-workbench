@@ -3,20 +3,20 @@
 
 part of 'files.dart';
 
-const _rowFiles = [
-  XTypeGroup(label: 'Rows', extensions: ['csv', 'tsv', 'txt', 'tab', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson']),
+List<XTypeGroup> get _rowFiles => [
+  XTypeGroup(label: tr('Rows'), extensions: ['csv', 'tsv', 'txt', 'tab', 'xlsx', 'xlsm', 'json', 'jsonl', 'ndjson']),
 ];
 
-const _types = {
-  'text': 'text',
-  'integer': 'integer',
-  'bigint': 'big integer',
-  'numeric': 'number',
-  'double precision': 'floating number',
-  'boolean': 'yes or no',
-  'date': 'date',
-  'timestamp': 'date and time',
-  'timestamptz': 'date, time and zone',
+Map<String, String> get _types => {
+  'text': tr('text'),
+  'integer': tr('integer'),
+  'bigint': tr('big integer'),
+  'numeric': tr('number'),
+  'double precision': tr('floating number'),
+  'boolean': tr('yes or no'),
+  'date': tr('date'),
+  'timestamp': tr('date and time'),
+  'timestamptz': tr('date, time and zone'),
   'uuid': 'UUID',
   'jsonb': 'JSON',
 };
@@ -89,7 +89,7 @@ class ImportFormState extends State<ImportForm> {
 
   Future<void> _look() async {
     if (_job case final j?) Core.stopJob(j.id);
-    final job = _job = Job('Looking');
+    final job = _job = Job(tr('Looking'));
     setState(() {
       looked = null;
       _error = null;
@@ -147,12 +147,12 @@ class ImportFormState extends State<ImportForm> {
 
   String? get _why {
     final all = _goes;
-    if (all.isEmpty) return 'No column goes anywhere yet.';
-    if (all.any((c) => c.$2.isEmpty)) return 'A column has no name.';
-    if ({for (final c in all) c.$2.toLowerCase()}.length < all.length) return 'Two columns go to the same place.';
-    if (_table == null && _new.text.trim().isEmpty) return 'The new table needs a name.';
+    if (all.isEmpty) return tr('No column goes anywhere yet.');
+    if (all.any((c) => c.$2.isEmpty)) return tr('A column has no name.');
+    if ({for (final c in all) c.$2.toLowerCase()}.length < all.length) return tr('Two columns go to the same place.');
+    if (_table == null && _new.text.trim().isEmpty) return tr('The new table needs a name.');
     if (_table == null && _tables.any((t) => t.name.toLowerCase() == _new.text.trim().toLowerCase())) {
-      return '${_new.text.trim()} is there already: choose it as the table, or another name.';
+      return tr('{0} is there already: choose it as the table, or another name.', [_new.text.trim()]);
     }
     return null;
   }
@@ -187,7 +187,7 @@ class ImportFormState extends State<ImportForm> {
       children: [
         Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
         Text(
-          example.isEmpty ? 'nothing in it' : example,
+          example.isEmpty ? tr('nothing in it') : example,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 11.5, color: t.colorScheme.outline),
@@ -210,7 +210,7 @@ class ImportFormState extends State<ImportForm> {
                 decoration: box,
                 items: [
                   DropdownMenuItem(
-                    child: Text('Left out', style: TextStyle(color: t.colorScheme.outline)),
+                    child: Text(tr('Left out'), style: TextStyle(color: t.colorScheme.outline)),
                   ),
                   for (final x in table.columns)
                     DropdownMenuItem(
@@ -259,7 +259,7 @@ class ImportFormState extends State<ImportForm> {
                         ),
                       ),
                       IconButton(
-                        tooltip: c.key ? 'Part of the primary key' : 'Make it the primary key',
+                        tooltip: c.key ? tr('Part of the primary key') : tr('Make it the primary key'),
                         isSelected: c.key,
                         icon: const Icon(Icons.key_off_outlined, size: 16),
                         selectedIcon: Icon(Icons.key, size: 16, color: t.colorScheme.primary),
@@ -283,30 +283,32 @@ class ImportFormState extends State<ImportForm> {
     final why = l == null ? null : _why;
     return _form(
       context,
-      title: 'Import ${_name(widget.path)}',
+      title: tr('Import {0}', [_name(widget.path)]),
       error: _error,
-      yes: 'Import',
+      yes: tr('Import'),
       onYes: l == null || why != null ? null : _done,
       parts: l == null
           ? null
           : [
               _hint(
                 context,
-                '${count(l['rows'] as int)} rows${l['whole'] == true ? '' : ' looked at, there are more'}. '
-                'All of them go in or none.',
+                tr('{0} rows{1}. All of them go in or none.', [
+                  count(l['rows'] as int),
+                  l['whole'] == true ? '' : tr(' looked at, there are more'),
+                ]),
               ),
               if (kind == 'xlsx' && (l['sheets'] as List).length > 1)
-                _pick('Sheet', '${_options['sheet']}', {
+                _pick(tr('Sheet'), '${_options['sheet']}', {
                   for (final s in l['sheets'] as List) s as String: s,
                 }, (v) => _set('sheet', v)),
               if (kind == 'csv') ...[
-                _pick('Between values', '${_options['separator']}', const {
-                  ',': 'Comma ( , )',
-                  ';': 'Semicolon ( ; )',
-                  '\t': 'Tab',
-                  '|': 'Bar ( | )',
+                _pick(tr('Between values'), '${_options['separator']}', {
+                  ',': tr('Comma ( , )'),
+                  ';': tr('Semicolon ( ; )'),
+                  '\t': tr('Tab'),
+                  '|': tr('Bar ( | )'),
                 }, (v) => _set('separator', v)),
-                _pick('Encoding', '${_options['encoding']}', {
+                _pick(tr('Encoding'), '${_options['encoding']}', {
                   for (final e in {
                     '${_options['encoding']}',
                     'utf-8',
@@ -323,7 +325,7 @@ class ImportFormState extends State<ImportForm> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('The first row has the columns’ names'),
+                  title: Text(tr('The first row has the columns’ names')),
                   value: _options['header'] == true,
                   onChanged: (v) => _set('header', v),
                 ),
@@ -332,14 +334,14 @@ class ImportFormState extends State<ImportForm> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Numbers have a decimal comma'),
+                  title: Text(tr('Numbers have a decimal comma')),
                   value: _options['decimal_comma'] == true,
                   onChanged: (v) => _set('decimal_comma', v),
                 ),
               _pick(
-                'Into',
+                tr('Into'),
                 _table?.sql ?? '',
-                {'': 'A new table', for (final t in _tables) t.sql: t.name},
+                {'': tr('A new table'), for (final t in _tables) t.sql: t.name},
                 (v) => setState(() {
                   _table = _tables.where((t) => t.sql == v).firstOrNull;
                   _match();
@@ -351,7 +353,7 @@ class ImportFormState extends State<ImportForm> {
                   child: TextField(
                     controller: _new,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Its name', border: OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: tr('Its name'), border: OutlineInputBorder()),
                   ),
                 )
               else ...[
@@ -359,11 +361,11 @@ class ImportFormState extends State<ImportForm> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: const Text('Delete the rows it has first'),
+                  title: Text(tr('Delete the rows it has first')),
                   value: _emptied,
                   onChanged: (v) => setState(() => _emptied = v!),
                 ),
-                if (_emptied) _hint(context, 'They come back only if the import fails.', strong: true),
+                if (_emptied) _hint(context, tr('They come back only if the import fails.'), strong: true),
               ],
               const SizedBox(height: 8),
               if (why != null) _hint(context, why, strong: true),
@@ -385,11 +387,11 @@ Future<void> askImport(BuildContext context, AppState app, Workspace w, String p
   );
   if (how == null || !context.mounted) return;
   final name = (how['plan']! as Map)['table'];
-  final r = await _work(context, app, w, 'Importing ${_name(path)}', {'op': 'import', 'path': path, ...how});
+  final r = await _work(context, app, w, tr('Importing {0}', [_name(path)]), {'op': 'import', 'path': path, ...how});
   if (r == null) return;
   if (!w.running && app.open.contains(w)) w.reconnect();
-  final text = '${count(r['rows'] as int)} rows of ${_name(path)} are in $name now.';
+  final text = tr('{0} rows of {1} are in {2} now.', [count(r['rows'] as int), _name(path), name]);
   app.record(LogEntry(at: DateTime.now(), connection: w.title, outcome: 'done', message: text, rows: r['rows'] as int));
   if (!context.mounted) return;
-  (r['notes'] as List).isEmpty ? say(context, text) : await _tell(context, 'Imported', '$text${_mind(r['notes'])}');
+  (r['notes'] as List).isEmpty ? say(context, text) : await _tell(context, tr('Imported'), '$text${_mind(r['notes'])}');
 }

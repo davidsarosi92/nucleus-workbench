@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// A statement's beginning, on one line.
 String brief(String sql, [int most = 32]) {
@@ -64,7 +65,7 @@ class _ResultsViewState extends State<ResultsView> {
                         borderRadius: BorderRadius.circular(6),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          child: Text('Result (${i + 1})', style: const TextStyle(fontSize: 12)),
+                          child: Text(tr('Result ({0})', [i + 1]), style: const TextStyle(fontSize: 12)),
                         ),
                       ),
                       onDragStarted: () => setState(() => _dragged = true),
@@ -126,14 +127,14 @@ class _ResultsViewState extends State<ResultsView> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Result (${i + 1}) · ${brief(w.results[i].sql, 120)}',
+                      tr('Result ({0}) · {1}', [i + 1, brief(w.results[i].sql, 120)]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: active ? c.onSecondaryContainer : c.onSurfaceVariant),
                     ),
                   ),
                   Tooltip(
-                    message: 'Show only the other',
+                    message: tr('Show only the other'),
                     child: InkWell(
                       onTap: w.running || w.job != null ? null : () => w.leave(r),
                       child: Padding(
@@ -239,7 +240,7 @@ class ResultTab extends StatelessWidget {
                   _ => Icon(Icons.error_outline, size: 14, color: c.error),
                 },
                 const SizedBox(width: 6),
-                Text('Result (${at + 1})', style: const TextStyle(fontSize: 12)),
+                Text(tr('Result ({0})', [at + 1]), style: const TextStyle(fontSize: 12)),
                 Text(
                   ' · ${brief(r.sql, 24)}${end?.phase == 'done' ? ' · ${count(end!.rows)}' : ''}',
                   style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
@@ -253,7 +254,7 @@ class ResultTab extends StatelessWidget {
                   width: touch ? 36 : 24,
                   height: touch ? 36 : 26,
                   child: PopupMenuButton<VoidCallback>(
-                    tooltip: 'Pin it, show it beside another',
+                    tooltip: tr('Pin it, show it beside another'),
                     enabled: free,
                     padding: EdgeInsets.zero,
                     icon: const Icon(Icons.more_vert, size: 14),
@@ -261,17 +262,16 @@ class ResultTab extends StatelessWidget {
                     itemBuilder: (_) => [
                       PopupMenuItem(
                         value: () => w.pin(r.run),
-                        child: Text(pinned ? 'Unpin' : 'Pin: keep it when others are run'),
+                        child: Text(pinned ? tr('Unpin') : tr('Pin: keep it when others are run')),
                       ),
                       if (r.run == w.beside || (active && w.beside != null))
-                        PopupMenuItem(value: () => w.leave(r.run), child: const Text('Show only the other'))
+                        PopupMenuItem(value: () => w.leave(r.run), child: Text(tr('Show only the other')))
                       else if (w.results.length > 1)
                         PopupMenuItem(
                           value: () => w.place(r.run, first: false),
-                          child: Text(active ? 'Show another beside it' : 'Show beside'),
+                          child: Text(active ? tr('Show another beside it') : tr('Show beside')),
                         ),
-                      if (w.results.length > 1)
-                        PopupMenuItem(value: () => w.discard(r.run), child: const Text('Close')),
+                      if (w.results.length > 1) PopupMenuItem(value: () => w.discard(r.run), child: Text(tr('Close'))),
                     ],
                   ),
                 ),

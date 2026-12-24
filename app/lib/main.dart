@@ -31,6 +31,7 @@ import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
 import 'tour.dart';
+import 'words.dart';
 
 void main() => runApp(const WorkbenchApp());
 
@@ -43,14 +44,17 @@ class WorkbenchApp extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: themeMode,
-    builder: (_, mode, _) => MaterialApp(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([themeMode, language]),
+    builder: (_, _) => MaterialApp(
       title: 'nucleus workbench',
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
-      themeMode: mode,
+      themeMode: themeMode.value,
+      locale: Locale(language.value),
+      supportedLocales: [for (final l in languages.keys) Locale(l)],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: const Home(),
     ),
   );
@@ -95,7 +99,7 @@ class HomeState extends State<Home> {
           title: Text(title),
           content: SelectableText(text),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
             FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(go)),
           ],
         ),
@@ -147,7 +151,7 @@ class HomeState extends State<Home> {
               title: Text(w.title),
               selected: w == app.active,
               trailing: IconButton(
-                tooltip: 'Close',
+                tooltip: tr('Close'),
                 icon: const Icon(Icons.close),
                 onPressed: () {
                   Navigator.pop(context);
@@ -161,7 +165,7 @@ class HomeState extends State<Home> {
             ),
           ListTile(
             leading: const Icon(Icons.add),
-            title: const Text('Connections'),
+            title: Text(tr('Connections')),
             onTap: () {
               Navigator.pop(context);
               app.show(null);
@@ -184,7 +188,7 @@ class HomeState extends State<Home> {
                 toolbarHeight: 52,
                 titleSpacing: 8,
                 title: app.open.isEmpty
-                    ? const Padding(padding: EdgeInsets.only(left: 8), child: Text('Connections'))
+                    ? Padding(padding: EdgeInsets.only(left: 8), child: Text(tr('Connections')))
                     : TextButton(
                         onPressed: _choose,
                         child: Row(
@@ -193,7 +197,7 @@ class HomeState extends State<Home> {
                             if (active != null) ...[DbMark(active.target, size: 20), const SizedBox(width: 8)],
                             Flexible(
                               child: Text(
-                                active?.title ?? 'Connections',
+                                active?.title ?? tr('Connections'),
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 16),
                               ),
@@ -203,7 +207,11 @@ class HomeState extends State<Home> {
                         ),
                       ),
                 actions: [
-                  if (active != null) ...[RunButton(app, active), MoreMenu(app, active)],
+                  if (active != null) ...[
+                    // The bar is no higher and no wider for larger letters.
+                    MediaQuery.withClampedTextScaling(maxScaleFactor: 1.2, child: RunButton(app, active)),
+                    MoreMenu(app, active),
+                  ],
                   const SizedBox(width: 4),
                 ],
               )
@@ -269,34 +277,34 @@ class RunButton extends StatelessWidget {
     listenable: Listenable.merge([w, w.sql]),
     builder: (context, _) {
       final what = w.selected
-          ? 'what is selected'
+          ? tr('what is selected')
           : app.runsAll
-          ? 'all statements'
-          : 'the statement at the cursor';
+          ? tr('all statements')
+          : tr('the statement at the cursor');
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Tooltip(
-            message: 'Runs $what',
+            message: tr('Runs {0}', [what]),
             child: FilledButton.icon(
               onPressed: w.running ? null : w.executeEditor,
               icon: const Icon(Icons.play_arrow, size: 18),
-              label: Text(w.selected ? 'Run selected' : 'Run'),
+              label: Text(w.selected ? tr('Run selected') : tr('Run')),
             ),
           ),
           PopupMenuButton<VoidCallback>(
-            tooltip: 'What to run',
+            tooltip: tr('What to run'),
             enabled: !w.running,
             icon: const Icon(Icons.arrow_drop_down, size: 20),
             onSelected: (f) => f(),
             itemBuilder: (_) => [
-              PopupMenuItem(value: w.executeAll, child: const Text('Run all, each with its result')),
+              PopupMenuItem(value: w.executeAll, child: Text(tr('Run all, each with its result'))),
               const PopupMenuDivider(),
-              for (final (all, name) in const [(false, 'the statement at the cursor'), (true, 'all statements')])
+              for (final (all, name) in [(false, tr('the statement at the cursor')), (true, tr('all statements'))])
                 CheckedPopupMenuItem(
                   checked: app.runsAll == all,
                   value: () => app.setRunsAll(all),
-                  child: Text('With nothing selected: $name'),
+                  child: Text(tr('With nothing selected: {0}', [name])),
                 ),
             ],
           ),
@@ -322,93 +330,82 @@ class MoreMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<VoidCallback>(
-    tooltip: 'More',
+    tooltip: tr('More'),
     onSelected: (f) => f(),
     itemBuilder: (_) => [
-      PopupMenuItem(value: () => app.another(w), child: const Text('Another page on this connection')),
-      PopupMenuItem(enabled: !w.running, value: w.executeAll, child: const Text('Run all')),
-      PopupMenuItem(value: () => showQueryForm(context, app, w), child: const Text('Keep as a query…')),
+      PopupMenuItem(value: () => app.another(w), child: Text(tr('Another page on this connection'))),
+      PopupMenuItem(enabled: !w.running, value: w.executeAll, child: Text(tr('Run all'))),
+      PopupMenuItem(value: () => showQueryForm(context, app, w), child: Text(tr('Keep as a query…'))),
       PopupMenuItem(
         value: () {
           w.sql.open();
         },
-        child: const Text('Find and replace'),
+        child: Text(tr('Find and replace')),
       ),
-      PopupMenuItem(value: w.sql.layOut, child: const Text('Lay out the SQL')),
+      PopupMenuItem(value: w.sql.layOut, child: Text(tr('Lay out the SQL'))),
       if (w.canLive)
-        PopupMenuItem(
-          enabled: !w.running,
-          value: () => tell(context, w.follow()),
-          child: const Text('Keep up to date'),
-        ),
+        PopupMenuItem(enabled: !w.running, value: () => tell(context, w.follow()), child: Text(tr('Keep up to date'))),
       if (w.canExplain)
         PopupMenuItem(
           enabled: !w.running,
           value: () => explain(context, w, measure: false),
-          child: const Text('Explain'),
+          child: Text(tr('Explain')),
         ),
       if (w.canMeasure)
         PopupMenuItem(
           enabled: !w.running,
           value: () => explain(context, w, measure: true),
-          child: const Text('Run and measure'),
+          child: Text(tr('Run and measure')),
         ),
       if (w.canCheck)
-        PopupMenuItem(enabled: !w.running, value: () => tell(context, w.examine()), child: const Text('Examine')),
+        PopupMenuItem(enabled: !w.running, value: () => tell(context, w.examine()), child: Text(tr('Examine'))),
       const PopupMenuDivider(),
       PopupMenuItem(
         enabled: w.hasResult,
         value: () => copyResult(context, w, header: true),
-        child: const Text('Copy result with header'),
+        child: Text(tr('Copy result with header')),
       ),
       PopupMenuItem(
         enabled: w.hasResult,
         value: () => copyResult(context, w, header: false),
-        child: const Text('Copy result without header'),
+        child: Text(tr('Copy result without header')),
       ),
       PopupMenuItem(
         enabled: w.hasResult && w.job == null,
         value: () => w.toggleFilter(w.run!),
-        child: const Text('Find in the result'),
+        child: Text(tr('Find in the result')),
       ),
       PopupMenuItem(
         enabled: w.hasResult && w.job == null,
         value: () => addRow(context, w),
-        child: const Text('Add a row'),
+        child: Text(tr('Add a row')),
       ),
       if (w.txn == 'idle')
-        PopupMenuItem(enabled: !w.running, value: () => w.execute('BEGIN'), child: const Text('Begin a transaction')),
+        PopupMenuItem(enabled: !w.running, value: () => w.execute('BEGIN'), child: Text(tr('Begin a transaction'))),
       if (w.canAdmin)
-        PopupMenuItem(
-          value: () => ServerPage.show(context, app, w),
-          child: const Text('Server: load, sessions, users…'),
-        ),
-      PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: const Text('Diagram')),
+        PopupMenuItem(value: () => ServerPage.show(context, app, w), child: Text(tr('Server: load, sessions, users…'))),
+      PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: Text(tr('Diagram'))),
       if (w.design != null)
-        PopupMenuItem(value: () => DesignerPage.show(context, app, w), child: const Text('Design a diagram…')),
+        PopupMenuItem(value: () => DesignerPage.show(context, app, w), child: Text(tr('Design a diagram…'))),
+      if (w.design != null) PopupMenuItem(value: () => DesignPage.show(context, app, w), child: Text(tr('New table…'))),
       if (w.design != null)
-        PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
-      if (w.design != null)
-        PopupMenuItem(
-          value: () => ComparePage.show(context, app, w),
-          child: const Text('Compare with another schema…'),
-        ),
-      PopupMenuItem(value: () => showMigrate(context, app, w), child: const Text('Copy tables to another database…')),
+        PopupMenuItem(value: () => ComparePage.show(context, app, w), child: Text(tr('Compare with another schema…'))),
+      PopupMenuItem(value: () => showMigrate(context, app, w), child: Text(tr('Copy tables to another database…'))),
       if (hasFiles) ...[
         const PopupMenuDivider(),
-        PopupMenuItem(value: () => openSql(context, app, w), child: const Text('Open an SQL file…')),
-        PopupMenuItem(value: () => saveSql(context, app, w), child: const Text('Save the SQL')),
+        PopupMenuItem(value: () => openSql(context, app, w), child: Text(tr('Open an SQL file…'))),
+        PopupMenuItem(value: () => saveSql(context, app, w), child: Text(tr('Save the SQL'))),
         if (w.file != null || w.query != null)
-          PopupMenuItem(value: () => closeSql(context, app, w), child: const Text('Close the file')),
+          PopupMenuItem(value: () => closeSql(context, app, w), child: Text(tr('Close the file'))),
         if (w.design != null)
-          PopupMenuItem(value: () => showImport(context, app, w), child: const Text('Import rows from a file…')),
+          PopupMenuItem(value: () => showImport(context, app, w), child: Text(tr('Import rows from a file…'))),
         if (w.design != null)
-          PopupMenuItem(value: () => showBackup(context, app, w), child: const Text('Make a backup…')),
-        PopupMenuItem(value: () => showRunFile(context, app, w), child: const Text('Load a backup or run a file…')),
+          PopupMenuItem(value: () => showBackup(context, app, w), child: Text(tr('Make a backup…'))),
+        PopupMenuItem(value: () => showRunFile(context, app, w), child: Text(tr('Load a backup or run a file…'))),
         const PopupMenuDivider(),
       ],
-      if (hasAgents) PopupMenuItem(value: () => AgentsPage.show(context, app), child: const Text('AI agents')),
-      PopupMenuItem(value: () => SettingsPage.show(context, app), child: const Text('Settings')),
+      if (hasAgents) PopupMenuItem(value: () => AgentsPage.show(context, app), child: Text(tr('AI agents'))),
+      PopupMenuItem(value: () => SettingsPage.show(context, app), child: Text(tr('Settings'))),
       if (w.views.isNotEmpty) const PopupMenuDivider(),
       for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),
     ],
@@ -441,28 +438,28 @@ class _Toolbar extends StatelessWidget {
               if (w.canExplain)
                 TextButton(
                   onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: false),
-                  child: const Text('Explain'),
+                  child: Text(tr('Explain')),
                 ),
               if (w.canMeasure)
                 TextButton(
                   onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: true),
-                  child: const Text('Run and measure'),
+                  child: Text(tr('Run and measure')),
                 ),
               if (w.canCheck)
                 Tooltip(
-                  message: 'What would make the query better',
+                  message: tr('What would make the query better'),
                   child: TextButton(
                     onPressed: w.running ? null : () => MoreMenu.tell(context, w.examine()),
-                    child: const Text('Examine'),
+                    child: Text(tr('Examine')),
                   ),
                 ),
               if (w.canLive)
                 Tooltip(
-                  message: 'Runs the query and keeps its result up to date',
+                  message: tr('Runs the query and keeps its result up to date'),
                   child: TextButton.icon(
                     onPressed: w.running ? null : () => MoreMenu.tell(context, w.follow()),
                     icon: const Icon(Icons.sensors, size: 16),
-                    label: const Text('Live'),
+                    label: Text(tr('Live')),
                   ),
                 ),
             ],
@@ -470,12 +467,12 @@ class _Toolbar extends StatelessWidget {
         ),
         if (!narrow) ...[
           IconButton(
-            tooltip: 'Keep as a query, to run it again',
+            tooltip: tr('Keep as a query, to run it again'),
             icon: const Icon(Icons.bookmark_add_outlined, size: 18),
             onPressed: () => showQueryForm(context, app, w),
           ),
           IconButton(
-            tooltip: 'Another page on this connection: runs on its own',
+            tooltip: tr('Another page on this connection: runs on its own'),
             icon: const Icon(Icons.add_to_photos_outlined, size: 18),
             onPressed: () => app.another(w),
           ),
@@ -508,30 +505,30 @@ class _ResultButtons extends StatelessWidget {
         child: Text(text),
       ),
     );
-    final to = 'to ${app.export.folder}, as the settings say';
+    final to = tr('to {0}, as the settings say', [app.export.folder]);
     return Row(
       children: [
         for (final (kind, name) in [('csv', 'CSV'), ('xlsx', 'XLSX'), ('json', 'JSON'), ('sql', 'SQL')])
-          button(name, 'Export $to', () => quickExport(context, app, w, kind: kind)),
+          button(name, tr('Export {0}', [to]), () => quickExport(context, app, w, kind: kind)),
         PopupMenuButton<bool>(
-          tooltip: 'Copy the result',
+          tooltip: tr('Copy the result'),
           enabled: on,
           icon: const Icon(Icons.copy, size: 15),
           onSelected: (header) => copyResult(context, w, header: header),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: true, child: Text('Copy with header')),
-            PopupMenuItem(value: false, child: Text('Copy without header')),
+          itemBuilder: (_) => [
+            PopupMenuItem(value: true, child: Text(tr('Copy with header'))),
+            PopupMenuItem(value: false, child: Text(tr('Copy without header'))),
           ],
         ),
-        button('Export…', 'Choose how and where', () => showExport(context, app, w)),
+        button(tr('Export…'), tr('Choose how and where'), () => showExport(context, app, w)),
         IconButton(
-          tooltip: 'Add a row',
+          tooltip: tr('Add a row'),
           visualDensity: VisualDensity.compact,
           icon: const Icon(Icons.playlist_add, size: 17),
           onPressed: on ? () => addRow(context, w) : null,
         ),
         IconButton(
-          tooltip: 'Find in the result, show only some rows',
+          tooltip: tr('Find in the result, show only some rows'),
           visualDensity: VisualDensity.compact,
           isSelected: w.filtering.contains(w.run),
           icon: const Icon(Icons.filter_alt_outlined, size: 15),
@@ -539,7 +536,9 @@ class _ResultButtons extends StatelessWidget {
           onPressed: on ? () => w.toggleFilter(w.run!) : null,
         ),
         IconButton(
-          tooltip: w.pinned.contains(w.run) ? 'Unpin: the next run replaces it' : 'Pin: keep it beside the next result',
+          tooltip: w.pinned.contains(w.run)
+              ? tr('Unpin: the next run replaces it')
+              : tr('Pin: keep it beside the next result'),
           visualDensity: VisualDensity.compact,
           icon: Icon(w.pinned.contains(w.run) ? Icons.push_pin : Icons.push_pin_outlined, size: 15),
           onPressed: on ? () => w.pin(w.run!) : null,
@@ -582,7 +581,7 @@ class _Tabs extends StatelessWidget {
               child: Row(
                 children: [
                   Tooltip(
-                    message: 'Connections',
+                    message: tr('Connections'),
                     child: tab(
                       on: app.active == null,
                       onTap: () => app.show(null),
@@ -614,8 +613,8 @@ class _Tabs extends StatelessWidget {
                         InkResponse(
                           radius: 12,
                           onTap: () => closePage(context, app, w),
-                          child: const Tooltip(
-                            message: 'Close',
+                          child: Tooltip(
+                            message: tr('Close'),
                             child: Padding(padding: EdgeInsets.all(3), child: Icon(Icons.close, size: 14)),
                           ),
                         ),
@@ -753,34 +752,35 @@ class WorkspaceViewState extends State<WorkspaceView> {
         children: [
           SelectableText('${e['message']}', style: TextStyle(color: c.error)),
           if (e['code'] == 'ssh_unknown_server') ...[
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                'Compare it with the one whoever runs the server gave you. Trusted once, it is asked about again only '
-                'if it changes: then someone may be in between.',
+                tr(
+                  'Compare it with the one whoever runs the server gave you. Trusted once, it is asked about again only if it changes: then someone may be in between.',
+                ),
               ),
             ),
             Align(
               alignment: Alignment.centerLeft,
-              child: FilledButton(onPressed: () => _trust('${e['hint']}'), child: const Text('Trust it and connect')),
+              child: FilledButton(onPressed: () => _trust('${e['hint']}'), child: Text(tr('Trust it and connect'))),
             ),
           ] else if (e['hint'] != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText('${e['hint']}')),
           if (e['code'] == '72000')
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 8),
-              child: Text('The server keeps no history that far back. It keeps one when started with --history.'),
+              child: Text(tr('The server keeps no history that far back. It keeps one when started with --history.')),
             ),
           if (e['code'] != '' && e['code'] != 'ssh_unknown_server')
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text('SQLSTATE ${e['code']}')),
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(tr('SQLSTATE {0}', [e['code']]))),
         ],
       );
     }
     if (run == null || columns.isEmpty) {
       final text = running
-          ? 'Waiting for rows'
+          ? tr('Waiting for rows')
           : run == null
-          ? 'Results appear here'
+          ? tr('Results appear here')
           : StatusBar.describe(w);
       return Center(
         child: Text(text, style: TextStyle(color: c.outline)),
@@ -806,20 +806,20 @@ class WorkspaceViewState extends State<WorkspaceView> {
         w.focus(run);
         final why = w.cannotEdit(run, column);
         if (why == null) return !(w.editsOf(run)?.isDeleted(row) ?? false);
-        typed ? say(context, 'It cannot be changed here: $why') : showValue(context, w, run, row, column);
+        typed ? say(context, tr('It cannot be changed here: {0}', [why])) : showValue(context, w, run, row, column);
         return false;
       },
       onChange: (row, column, value) => w.setCell(run, row, column, value),
       onDelete: (row) {
         w.focus(run);
         final why = w.cannotEdit(run);
-        why == null ? w.toggleDeleted(run, row) : say(context, 'It cannot be deleted here: $why');
+        why == null ? w.toggleDeleted(run, row) : say(context, tr('It cannot be deleted here: {0}', [why]));
       },
       order: w.orderOf(run),
       revision: w.revisionOf(run),
       onSort: (c) async {
         w.focus(run);
-        if (w.run != run) return say(context, 'The other result is still at work.');
+        if (w.run != run) return say(context, tr('The other result is still at work.'));
         final why = await w.sort(c);
         if (why != null && mounted) {
           say(context, why);
@@ -877,11 +877,11 @@ class WorkspaceViewState extends State<WorkspaceView> {
               height: 60,
               selectedIndex: _tab,
               onDestinationSelected: show,
-              destinations: const [
-                NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'Browse'),
-                NavigationDestination(icon: Icon(Icons.edit_note), label: 'Query'),
-                NavigationDestination(icon: Icon(Icons.grid_on), label: 'Result'),
-                NavigationDestination(icon: Icon(Icons.history), label: 'Log'),
+              destinations: [
+                NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: tr('Browse')),
+                NavigationDestination(icon: Icon(Icons.edit_note), label: tr('Query')),
+                NavigationDestination(icon: Icon(Icons.grid_on), label: tr('Result')),
+                NavigationDestination(icon: Icon(Icons.history), label: tr('Log')),
               ],
             ),
         ],
@@ -930,8 +930,8 @@ class WorkspaceViewState extends State<WorkspaceView> {
                       ),
                       Row(
                         children: [
-                          part('Result', false),
-                          part('Log', true),
+                          part(tr('Result'), false),
+                          part(tr('Log'), true),
                           Expanded(
                             child: Align(
                               alignment: Alignment.centerRight,

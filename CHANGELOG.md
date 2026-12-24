@@ -42,4 +42,5 @@ The first preview is being made.  In it so far:
 - connections marked as production, test or development, or as ones that
   only read; a question before what is hard to undo; buttons to end a
   transaction;
-- a log, a status bar, settings, light and dark, a layout for phones.
+- a log, a status bar, settings, light and dark, a layout for phones;
+- the app in English, German, Spanish, French, Italian and Hungarian.

@@ -15,6 +15,7 @@ import 'core.dart';
 import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 String short(String s) {
   final one = s.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -109,7 +110,7 @@ class Agents extends ChangeNotifier {
     // Over the pages that have no [AgentsBar].
     final r = waiting.where((r) => !had.contains(r['id'])).firstOrNull;
     if (r != null && !AgentsPage._open) {
-      _app.tell?.call('${r['agent']} asks to change ${r['name']}.');
+      _app.tell?.call(tr('{0} asks to change {1}.', [r['agent'], r['name']]));
     }
     final now = DateTime.now();
     final news = [
@@ -189,14 +190,14 @@ class AgentsBar extends StatelessWidget {
                 Expanded(
                   child: Text(
                     all.length == 1
-                        ? '${first['agent']} asks to change ${first['name']}'
-                        : '${all.length} changes wait for your decision',
+                        ? tr('{0} asks to change {1}', [first['agent'], first['name']])
+                        : tr('{0} changes wait for your decision', [all.length]),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: c.onTertiaryContainer),
                   ),
                 ),
-                TextButton(onPressed: () => AgentsPage.show(context, app), child: const Text('Look')),
+                TextButton(onPressed: () => AgentsPage.show(context, app), child: Text(tr('Look'))),
               ],
             ),
           ),
@@ -214,6 +215,8 @@ class AgentsPage extends StatelessWidget {
   static Future<void> show(BuildContext context, AppState app) async {
     if (_open) return;
     _open = true;
+    // What it said is on the page itself.
+    ScaffoldMessenger.maybeOf(context)?.clearSnackBars();
     try {
       await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AgentsPage(app)));
     } finally {
@@ -269,9 +272,9 @@ class AgentsPage extends StatelessWidget {
         value: has,
         underline: const SizedBox.shrink(),
         items: [
-          const DropdownMenuItem(value: 'none', child: Text('Not let in')),
-          const DropdownMenuItem(value: 'read', child: Text('May read')),
-          if (!only) const DropdownMenuItem(value: 'ask', child: Text('Asks to change')),
+          DropdownMenuItem(value: 'none', child: Text(tr('Not let in'))),
+          DropdownMenuItem(value: 'read', child: Text(tr('May read'))),
+          if (!only) DropdownMenuItem(value: 'ask', child: Text(tr('Asks to change'))),
         ],
         onChanged: (v) async {
           try {
@@ -300,7 +303,7 @@ class AgentsPage extends StatelessWidget {
       );
       final asked = [...agents.waiting, ...agents.requests.where((r) => r['stage'] != 'waiting').toList().reversed];
       return Scaffold(
-        appBar: AppBar(title: const Text('AI agents')),
+        appBar: AppBar(title: Text(tr('AI agents'))),
         body: SafeArea(
           child: Align(
             alignment: Alignment.topCenter,
@@ -311,11 +314,11 @@ class AgentsPage extends StatelessWidget {
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Let agents in'),
-                    subtitle: const Text(
-                      'Claude Code, Cursor and other AI programs on this computer reach the connections you choose '
-                      'below, through the workbench. They never see a password, and what would change something '
-                      'waits for you.',
+                    title: Text(tr('Let agents in')),
+                    subtitle: Text(
+                      tr(
+                        'Claude Code, Cursor and other AI programs on this computer reach the connections you choose below, through the workbench. They never see a password, and what would change something waits for you.',
+                      ),
                     ),
                     value: agents.on,
                     onChanged: agents.turn,
@@ -326,13 +329,13 @@ class AgentsPage extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                       child: TextButton(
                         onPressed: () => agents.turn(true, port: 0),
-                        child: const Text('Use another port'),
+                        child: Text(tr('Use another port')),
                       ),
                     ),
                   ],
-                  if (asked.isNotEmpty) head('Changes asked for'),
+                  if (asked.isNotEmpty) head(tr('Changes asked for')),
                   for (final r in asked) RequestCard(agents, r, key: ValueKey(r['id'])),
-                  if (agents.shown.isNotEmpty) head('Left for you to look at'),
+                  if (agents.shown.isNotEmpty) head(tr('Left for you to look at')),
                   for (final s in agents.shown)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -352,39 +355,39 @@ class AgentsPage extends StatelessWidget {
                               agents.dismiss(s['id'] as String);
                               Navigator.pop(context);
                             },
-                            child: const Text('Open'),
+                            child: Text(tr('Open')),
                           ),
                           IconButton(
-                            tooltip: 'Take it off the list',
+                            tooltip: tr('Take it off the list'),
                             icon: const Icon(Icons.close, size: 18),
                             onPressed: () => agents.dismiss(s['id'] as String),
                           ),
                         ],
                       ),
                     ),
-                  if (agents.on) ...[head('Connect one'), _Ways(agents)],
-                  head('What they may use'),
+                  if (agents.on) ...[head(tr('Connect one')), _Ways(agents)],
+                  head(tr('What they may use')),
                   if (app.saved.isEmpty)
-                    const Text('Save a connection first: agents are let to saved ones only.')
+                    Text(tr('Save a connection first: agents are let to saved ones only.'))
                   else
                     for (final s in app.saved) _connection(context, s),
                   if (app.saved.isNotEmpty)
                     Text(
-                      'May read: one statement at a time that only reads, a limited number of rows. What they read '
-                      'goes to the AI they work with. Asks to change: you see each change and approve or refuse it; '
-                      'on nucleus they may also make branches of their own and work there freely.',
+                      tr(
+                        'May read: one statement at a time that only reads, a limited number of rows. What they read goes to the AI they work with. Asks to change: you see each change and approve or refuse it; on nucleus they may also make branches of their own and work there freely.',
+                      ),
                       style: TextStyle(fontSize: 12, color: c.outline),
                     ),
-                  if (agents.branches.isNotEmpty) head('Their branches'),
+                  if (agents.branches.isNotEmpty) head(tr('Their branches')),
                   for (final e in agents.branches.entries)
                     for (final b in e.value)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.fork_right),
                         title: Text(b, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(_saved(e.key)?.name ?? 'A connection that is not saved any more'),
+                        subtitle: Text(_saved(e.key)?.name ?? tr('A connection that is not saved any more')),
                         trailing: PopupMenuButton<VoidCallback>(
-                          tooltip: 'What to do with it',
+                          tooltip: tr('What to do with it'),
                           onSelected: (f) => f(),
                           itemBuilder: (_) => [
                             if (_saved(e.key) != null) ...[
@@ -393,18 +396,18 @@ class AgentsPage extends StatelessWidget {
                                   _go(context, e.key, branch: b);
                                   Navigator.pop(context);
                                 },
-                                child: const Text('Open it'),
+                                child: Text(tr('Open it')),
                               ),
                               PopupMenuItem(
                                 value: () => _compare(context, e.key, b),
-                                child: const Text('Compare its tables with the database’s'),
+                                child: Text(tr('Compare its tables with the database’s')),
                               ),
                             ],
-                            PopupMenuItem(value: () => agents.dropBranch(e.key, b), child: const Text('Drop it')),
+                            PopupMenuItem(value: () => agents.dropBranch(e.key, b), child: Text(tr('Drop it'))),
                           ],
                         ),
                       ),
-                  if (agents.recent.isNotEmpty) head('What they did'),
+                  if (agents.recent.isNotEmpty) head(tr('What they did')),
                   for (final d in agents.recent.take(50)) _Deed(d),
                 ],
               ),
@@ -460,14 +463,14 @@ class _RequestCardState extends State<RequestCard> {
                           text: '${r['agent']}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        const TextSpan(text: ' asks to change '),
+                        TextSpan(text: tr(' asks to change ')),
                         TextSpan(
                           text: '${r['name']}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         if (r['production'] == true)
                           TextSpan(
-                            text: '  production',
+                            text: tr('  production'),
                             style: TextStyle(color: markColour('production'), fontWeight: FontWeight.bold),
                           ),
                       ],
@@ -476,7 +479,7 @@ class _RequestCardState extends State<RequestCard> {
                 ),
                 if (!waits && stage != 'running')
                   IconButton(
-                    tooltip: 'Take it off the list',
+                    tooltip: tr('Take it off the list'),
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.close, size: 18),
                     onPressed: () => widget.agents.dismiss(id),
@@ -506,7 +509,7 @@ class _RequestCardState extends State<RequestCard> {
               for (final x in r['touches'] as List)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Text('Finds ${x['rows']} rows now: ${short(x['sql'] as String)}', style: small),
+                  child: Text(tr('Finds {0} rows now: {1}', [x['rows'], short(x['sql'] as String)]), style: small),
                 ),
               for (final d in r['dangers'] as List)
                 Padding(
@@ -520,8 +523,8 @@ class _RequestCardState extends State<RequestCard> {
                   autofocus: true,
                   minLines: 1,
                   maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Why not, or what instead (the agent reads it)',
+                  decoration: InputDecoration(
+                    labelText: tr('Why not, or what instead (the agent reads it)'),
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
@@ -533,34 +536,34 @@ class _RequestCardState extends State<RequestCard> {
                 runSpacing: 8,
                 children: _words == null
                     ? [
-                        FilledButton(onPressed: () => widget.agents.answer(id, true), child: const Text('Run it')),
+                        FilledButton(onPressed: () => widget.agents.answer(id, true), child: Text(tr('Run it'))),
                         OutlinedButton(
                           onPressed: () => setState(() => _words = TextEditingController()),
-                          child: const Text('Refuse…'),
+                          child: Text(tr('Refuse…')),
                         ),
                       ]
                     : [
                         FilledButton(
                           onPressed: () => widget.agents.answer(id, false, _words!.text),
-                          child: const Text('Refuse'),
+                          child: Text(tr('Refuse')),
                         ),
                         TextButton(
                           onPressed: () => setState(() {
                             _words!.dispose();
                             _words = null;
                           }),
-                          child: const Text('Back'),
+                          child: Text(tr('Back')),
                         ),
                       ],
               ),
             ] else ...[
               const SizedBox(height: 10),
               Text(switch (stage) {
-                'running' => 'It is running.',
-                'done' => 'You approved it and it was run.',
-                'failed' => 'You approved it, but it failed:',
-                'refused' => 'You refused it.',
-                _ => 'The agent left before you decided: nothing was run.',
+                'running' => tr('It is running.'),
+                'done' => tr('You approved it and it was run.'),
+                'failed' => tr('You approved it, but it failed:'),
+                'refused' => tr('You refused it.'),
+                _ => tr('The agent left before you decided: nothing was run.'),
               }, style: TextStyle(color: stage == 'failed' ? c.error : c.primary)),
               if (stage == 'running') const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
               if (outcome.trim().isNotEmpty)
@@ -606,10 +609,10 @@ class _Ways extends StatelessWidget {
               TextButton.icon(
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: text(agents.token)));
-                  say(context, 'Copied, with the key in it.');
+                  say(context, tr('Copied, with the key in it.'));
                 },
                 icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Copy'),
+                label: Text(tr('Copy')),
               ),
             ],
           ),
@@ -632,22 +635,22 @@ class _Ways extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        way('Claude Code, in a terminal', claude),
-        way('Others: in their MCP settings', others),
+        way(tr('Claude Code, in a terminal'), claude),
+        way(tr('Others: in their MCP settings'), others),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 8,
           children: [
             Text(
-              'Whoever has the key gets in, from this computer only.',
+              tr('Whoever has the key gets in, from this computer only.'),
               style: TextStyle(fontSize: 12, color: c.outline),
             ),
             TextButton(
               onPressed: () {
                 agents.renew();
-                say(context, 'Agents with the old key are out: connect them again.');
+                say(context, tr('Agents with the old key are out: connect them again.'));
               },
-              child: const Text('Make a new key'),
+              child: Text(tr('Make a new key')),
             ),
           ],
         ),
@@ -671,7 +674,7 @@ class _Deed extends StatelessWidget {
       minLeadingWidth: 16,
       title: Text(sql.isEmpty ? d['tool'] as String : short(sql), maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        '${d['agent']} · ${d['name']} · ${d['outcome']} · ${duration(d['ago_ms'] as int)} ago',
+        tr('{0} · {1} · {2} · {3} ago', [d['agent'], d['name'], d['outcome'], duration(d['ago_ms'] as int)]),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),

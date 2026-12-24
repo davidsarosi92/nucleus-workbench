@@ -340,3 +340,10 @@ keychain.
 
 `WORKBENCH_DATA` names another folder.  Nothing is sent to anyone but the
 databases you connect to.
+
+## Languages
+
+**Settings → Appearance → Language**: English unless you choose German,
+Spanish, French, Italian or Hungarian; it changes at once.  What a database
+or its driver says is shown as it says it, and so are the workbench's own
+messages about SQL, connections and files that failed: these are English.

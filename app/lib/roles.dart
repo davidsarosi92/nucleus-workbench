@@ -14,6 +14,7 @@ import 'design.dart' show Json, SqlView;
 import 'model.dart';
 import 'server.dart';
 import 'status_bar.dart';
+import 'words.dart';
 
 /// Shows the statements of a change, and runs them if told so. Whether it
 /// is done.
@@ -24,7 +25,7 @@ Future<bool> doChange(
   required String title,
   required String done,
   String? warning,
-  String act = 'Run',
+  String? act,
 }) async {
   final List<String> shown;
   try {
@@ -52,11 +53,11 @@ Future<bool> doChange(
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
         FilledButton(
           style: warning == null ? null : FilledButton.styleFrom(backgroundColor: c.error, foregroundColor: c.onError),
           onPressed: () => Navigator.pop(context, true),
-          child: Text(act),
+          child: Text(act ?? tr('Run')),
         ),
       ],
     ),
@@ -72,9 +73,9 @@ Future<bool> doChange(
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('It could not be done'),
+      title: Text(tr('It could not be done')),
       content: SelectableText(why),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Close'))],
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
     ),
   );
   return false;
@@ -142,22 +143,22 @@ class _RolesViewState extends State<RolesView> {
                 width: 200,
                 child: TextField(
                   onChanged: (s) => setState(() => _search = s.trim().toLowerCase()),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Find',
+                    hintText: tr('Find'),
                     prefixIcon: Icon(Icons.search, size: 18),
                     border: OutlineInputBorder(),
                   ),
                 ),
               ),
-              FilledButton(onPressed: roles == null ? null : () => _open(null), child: const Text('New user')),
+              FilledButton(onPressed: roles == null ? null : () => _open(null), child: Text(tr('New user'))),
               OutlinedButton(
                 onPressed: roles == null ? null : () => _open(null, account: false),
-                child: const Text('New role'),
+                child: Text(tr('New role')),
               ),
               if (roles?.any((r) => yes(r['built_in'])) ?? false)
                 FilterChip(
-                  label: const Text('Built-in too'),
+                  label: Text(tr('Built-in too')),
                   selected: _all,
                   onSelected: (v) => setState(() => _all = v),
                 ),
@@ -174,8 +175,8 @@ class _RolesViewState extends State<RolesView> {
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       roles!.isEmpty
-                          ? 'No users were made yet: only the server’s own administrator can log in.'
-                          : 'There are none.',
+                          ? tr('No users were made yet: only the server’s own administrator can log in.')
+                          : tr('There are none.'),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: c.onSurfaceVariant),
                     ),
@@ -187,11 +188,11 @@ class _RolesViewState extends State<RolesView> {
                     final r = shown[i];
                     final account = yes(r['account']);
                     final facts = [
-                      if (yes(r['superuser'])) 'administrator',
-                      if (account && !yes(r['login'])) 'may not log in',
-                      if (!account) 'role',
-                      if ((r['member_of'] ?? '').isNotEmpty) 'member of ${r['member_of']}',
-                      if ((r['valid_until'] ?? '').isNotEmpty) 'until ${r['valid_until']}',
+                      if (yes(r['superuser'])) tr('administrator'),
+                      if (account && !yes(r['login'])) tr('may not log in'),
+                      if (!account) tr('role'),
+                      if ((r['member_of'] ?? '').isNotEmpty) tr('member of {0}', [r['member_of']]),
+                      if ((r['valid_until'] ?? '').isNotEmpty) tr('until {0}', [r['valid_until']]),
                     ];
                     return ListTile(
                       dense: true,
@@ -273,11 +274,11 @@ class RolePageState extends State<RolePage> {
   Future<void> _save() async {
     final isNew = _role == null;
     var name = _role?['name'] ?? _name.text.trim();
-    if (name.isEmpty) return say(context, 'It needs a name.');
+    if (name.isEmpty) return say(context, tr('It needs a name.'));
     if (isNew && _rules['host'] == true && _account && !name.contains('@')) name = '$name@%';
     final limit = _limit.text.trim();
     if (limit.isNotEmpty && int.tryParse(limit) == null) {
-      return say(context, 'The most connections: a number, or nothing for no limit.');
+      return say(context, tr('The most connections: a number, or nothing for no limit.'));
     }
     final until = _until.text.trim();
     final change = {
@@ -289,13 +290,13 @@ class RolePageState extends State<RolePage> {
       if (limit != (_role?['connection_limit'] ?? '')) 'limit': limit.isEmpty ? -1 : int.parse(limit),
       if (until != (_role?['valid_until'] ?? '')) 'valid_until': until,
     };
-    if (!isNew && change.length == 2) return say(context, 'Nothing is changed.');
+    if (!isNew && change.length == 2) return say(context, tr('Nothing is changed.'));
     final done = await doChange(
       context,
       widget.server,
       change,
-      title: isNew ? 'Make $name?' : 'Change $name?',
-      done: isNew ? '$name is there.' : '$name is changed.',
+      title: isNew ? tr('Make {0}?', [name]) : tr('Change {0}?', [name]),
+      done: isNew ? tr('{0} is there.', [name]) : tr('{0} is changed.', [name]),
     );
     if (!done || !mounted) return;
     if (isNew) return Navigator.pop(context);
@@ -309,8 +310,8 @@ class RolePageState extends State<RolePage> {
       context,
       widget.server,
       {'what': join ? 'join' : 'leave', 'role': role, 'member': name},
-      title: join ? 'Make $name a member of $role?' : 'Take $name out of $role?',
-      done: join ? '$name is a member of $role.' : '$name is no longer a member of $role.',
+      title: join ? tr('Make {0} a member of {1}?', [name, role]) : tr('Take {0} out of {1}?', [name, role]),
+      done: join ? tr('{0} is a member of {1}.', [name, role]) : tr('{0} is no longer a member of {1}.', [name, role]),
     );
     if (done) await _read();
   }
@@ -321,10 +322,10 @@ class RolePageState extends State<RolePage> {
       context,
       widget.server,
       {'what': 'drop', 'name': name, 'account': _account},
-      title: 'Drop $name?',
-      done: '$name is dropped.',
-      warning: 'It cannot be brought back. A database refuses it while $name owns something.',
-      act: 'Drop',
+      title: tr('Drop {0}?', [name]),
+      done: tr('{0} is dropped.', [name]),
+      warning: tr('It cannot be brought back. A database refuses it while {0} owns something.', [name]),
+      act: tr('Drop'),
     );
     if (done && mounted) Navigator.pop(context);
   }
@@ -355,10 +356,10 @@ class RolePageState extends State<RolePage> {
     final editable = _account || roleOptions || role == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(name ?? (_account ? 'New user' : 'New role'), maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(name ?? (_account ? tr('New user') : tr('New role')), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (role != null && !yes(role['built_in']))
-            IconButton(tooltip: 'Drop it', icon: const Icon(Icons.delete_outline), onPressed: _drop),
+            IconButton(tooltip: tr('Drop it'), icon: const Icon(Icons.delete_outline), onPressed: _drop),
         ],
       ),
       body: SafeArea(
@@ -376,9 +377,9 @@ class RolePageState extends State<RolePage> {
                     autofocus: true,
                     autocorrect: false,
                     decoration: InputDecoration(
-                      labelText: 'Name',
+                      labelText: tr('Name'),
                       helperText: _rules['host'] == true && _account
-                          ? 'As name@host to allow one host only; else it may come from anywhere.'
+                          ? tr('As name@host to allow one host only; else it may come from anywhere.')
                           : null,
                       helperMaxLines: 2,
                       border: const OutlineInputBorder(),
@@ -393,25 +394,25 @@ class RolePageState extends State<RolePage> {
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: InputDecoration(
-                      labelText: role == null ? 'Password' : 'New password',
-                      helperText: role == null ? null : 'Left empty it stays as it is.',
+                      labelText: role == null ? tr('Password') : tr('New password'),
+                      helperText: role == null ? null : tr('Left empty it stays as it is.'),
                       border: const OutlineInputBorder(),
                     ),
                   ),
                   gap,
                 ],
-                if (role != null && _account || roleOptions) _switch('login', 'May log in'),
-                if (roleOptions) _switch('superuser', 'Administrator', about: 'May do everything.'),
-                if (_rules['createrole'] == true) _switch('createrole', 'May make users and roles'),
-                if (_rules['createdb'] == true) _switch('createdb', 'May make databases'),
+                if (role != null && _account || roleOptions) _switch('login', tr('May log in')),
+                if (roleOptions) _switch('superuser', tr('Administrator'), about: tr('May do everything.')),
+                if (_rules['createrole'] == true) _switch('createrole', tr('May make users and roles')),
+                if (_rules['createdb'] == true) _switch('createdb', tr('May make databases')),
                 if (_account && _rules['limit'] == true) ...[
                   gap,
                   TextField(
                     controller: _limit,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Most connections at once',
-                      hintText: 'No limit',
+                    decoration: InputDecoration(
+                      labelText: tr('Most connections at once'),
+                      hintText: tr('No limit'),
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -420,9 +421,9 @@ class RolePageState extends State<RolePage> {
                   gap,
                   TextField(
                     controller: _until,
-                    decoration: const InputDecoration(
-                      labelText: 'Password valid until',
-                      hintText: 'For ever; or 2027-12-31',
+                    decoration: InputDecoration(
+                      labelText: tr('Password valid until'),
+                      hintText: tr('For ever; or 2027-12-31'),
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -431,12 +432,12 @@ class RolePageState extends State<RolePage> {
                   gap,
                   Align(
                     alignment: Alignment.centerRight,
-                    child: FilledButton(onPressed: _save, child: Text(role == null ? 'Create…' : 'Save…')),
+                    child: FilledButton(onPressed: _save, child: Text(role == null ? tr('Create…') : tr('Save…'))),
                   ),
                 ],
                 if (role != null) ...[
                   const Divider(height: 40),
-                  Text('Member of', style: theme.textTheme.titleMedium),
+                  Text(tr('Member of'), style: theme.textTheme.titleMedium),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
@@ -446,28 +447,28 @@ class RolePageState extends State<RolePage> {
                       for (final m in member) InputChip(label: Text(m), onDeleted: () => _membership(m, join: false)),
                       if (others.isNotEmpty)
                         PopupMenuButton<String>(
-                          tooltip: 'Make it a member of a role',
+                          tooltip: tr('Make it a member of a role'),
                           onSelected: (r) => _membership(r, join: true),
                           itemBuilder: (_) => [for (final r in others) PopupMenuItem(value: r, child: Text(r))],
-                          child: const Chip(avatar: Icon(Icons.add, size: 16), label: Text('Add')),
+                          child: Chip(avatar: Icon(Icons.add, size: 16), label: Text(tr('Add'))),
                         ),
-                      if (member.isEmpty && others.isEmpty) const Text('There is no role to be a member of.'),
+                      if (member.isEmpty && others.isEmpty) Text(tr('There is no role to be a member of.')),
                     ],
                   ),
                   const Divider(height: 40),
                   Row(
                     children: [
-                      Expanded(child: Text('Rights', style: theme.textTheme.titleMedium)),
-                      OutlinedButton(onPressed: _rights, child: const Text('Change…')),
+                      Expanded(child: Text(tr('Rights'), style: theme.textTheme.titleMedium)),
+                      OutlinedButton(onPressed: _rights, child: Text(tr('Change…'))),
                     ],
                   ),
                   Text(
-                    'What it was given itself. It also has what the roles it is a member of have.',
+                    tr('What it was given itself. It also has what the roles it is a member of have.'),
                     style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 8),
                   if (_error != null) Wrong(_error!),
-                  if (_grants != null && _grants!.isEmpty) const Text('None.'),
+                  if (_grants != null && _grants!.isEmpty) Text(tr('None.')),
                   for (final MapEntry(key: on, value: rights) in _byObject().entries)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -489,7 +490,7 @@ class RolePageState extends State<RolePage> {
     for (final g in _grants ?? const <Line>[]) {
       out
           .putIfAbsent('${g['kind']} ${g['object'] ?? ''}'.trim(), () => [])
-          .add('${g['privilege']}${yes(g['grantable']) ? ' (may give it on)' : ''}');
+          .add('${g['privilege']}${yes(g['grantable']) ? tr(' (may give it on)') : ''}');
     }
     return out;
   }
@@ -511,8 +512,8 @@ class RolePageState extends State<RolePage> {
       context,
       widget.server,
       change,
-      title: give ? 'Give these rights?' : 'Take these rights back?',
-      done: give ? 'The rights are given.' : 'The rights are taken back.',
+      title: give ? tr('Give these rights?') : tr('Take these rights back?'),
+      done: give ? tr('The rights are given.') : tr('The rights are taken back.'),
     );
     if (done) await _read();
   }
@@ -559,7 +560,7 @@ class _RightsFormState extends State<RightsForm> {
     final schemas = {for (final t in widget.tables) of(t)};
     return AlertDialog(
       scrollable: true,
-      title: Text('Rights of ${widget.role}'),
+      title: Text(tr('Rights of {0}', [widget.role])),
       content: SizedBox(
         width: 460,
         child: Column(
@@ -569,13 +570,16 @@ class _RightsFormState extends State<RightsForm> {
             DropdownButtonFormField<(String, String)>(
               isExpanded: true,
               initialValue: _on,
-              decoration: const InputDecoration(labelText: 'On', border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('On'), border: OutlineInputBorder()),
               items: [
                 if (widget.whole)
                   for (final s in schemas)
                     DropdownMenuItem(
                       value: (s, ''),
-                      child: Text(s.isEmpty ? 'All tables' : 'All tables of $s', overflow: TextOverflow.ellipsis),
+                      child: Text(
+                        s.isEmpty ? tr('All tables') : tr('All tables of {0}', [s]),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 for (final t in widget.tables)
                   DropdownMenuItem(
@@ -601,7 +605,7 @@ class _RightsFormState extends State<RightsForm> {
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: const Text('It may give them on to others'),
+              title: Text(tr('It may give them on to others')),
               value: _grantable,
               onChanged: (v) => setState(() => _grantable = v!),
             ),
@@ -609,9 +613,9 @@ class _RightsFormState extends State<RightsForm> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        OutlinedButton(onPressed: ready ? () => _go('revoke') : null, child: const Text('Take back…')),
-        FilledButton(onPressed: ready ? () => _go('grant') : null, child: const Text('Give…')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        OutlinedButton(onPressed: ready ? () => _go('revoke') : null, child: Text(tr('Take back…'))),
+        FilledButton(onPressed: ready ? () => _go('grant') : null, child: Text(tr('Give…'))),
       ],
     );
   }

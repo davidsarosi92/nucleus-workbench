@@ -132,7 +132,7 @@ class Plan {
           ),
       ]);
     } on Object {
-      throw const FormatException('It is no diagram of the workbench, or of a later one.');
+      throw FormatException(tr('It is no diagram of the workbench, or of a later one.'));
     }
   }
 
@@ -233,14 +233,14 @@ class Plan {
           listEquals(k['columns'] as List, [column]) &&
           listEquals(k['to_columns'] as List, [there]),
     );
-    if (known) return 'They are related already.';
+    if (known) return tr('They are related already.');
     // A new field is made of the type of what it refers to.
     final own = a.column(column)!;
     if (own['was'] == null) own['type_name'] = b.column(there)!['type_name'];
     _relation(a, [column], b, [there]);
     return b.single(there)
         ? null
-        : '${b.name}.$there is neither a key nor unique alone: most databases refuse a relation to it.';
+        : tr('{0}.{1} is neither a key nor unique alone: most databases refuse a relation to it.', [b.name, there]);
   }
 
   List<String> _fields(PlanTable a, PlanTable b, {required bool nullable}) => [
@@ -250,7 +250,7 @@ class Plan {
 
   /// New fields in [a] for the key of [b], and the relation.
   String? refer(PlanTable a, PlanTable b) {
-    if (b.key.isEmpty) return '${b.name} has no key to refer to.';
+    if (b.key.isEmpty) return tr('{0} has no key to refer to.', [b.name]);
     _relation(a, _fields(a, b, nullable: true), b, [...b.key]);
     return null;
   }
@@ -531,7 +531,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         final own = field;
         if (own == null) return;
         if (column == null && !(to.key.length == 1)) {
-          why = 'Tap a field of ${to.name}, not the table.';
+          why = tr('Tap a field of {0}, not the table.', [to.name]);
         } else {
           change(() => why = plan.relate(from, own, to, column ?? to.key.single));
         }
@@ -542,7 +542,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   void join(PlanTable a, PlanTable b) {
     PlanTable? t;
     change(() => t = plan.join(a, b, cascade: (_rules['on_delete'] as List).contains('cascade')));
-    if (t == null) return say(context, 'Both tables need a key first.');
+    if (t == null) return say(context, tr('Both tables need a key first.'));
     setState(() => _choose(plan.tables.indexOf(t!)));
   }
 
@@ -590,7 +590,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     // Let go where it was taken: a tap that shook.
     if (to == from.table && (column == null || column == from.column)) return;
     final there = column ?? (to.key.length == 1 ? to.key.single : null);
-    if (there == null) return say(context, 'Drop it on a field of ${to.name}.');
+    if (there == null) return say(context, tr('Drop it on a field of {0}.', [to.name]));
     String? why;
     change(() => why = plan.relate(from.table, from.column, to, there));
     if (why != null) say(context, why!);
@@ -646,7 +646,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (s.head) {
       if (typed == s.table.name) return true;
       if (plan.of(typed) != null) {
-        say(context, 'There is a $typed already.');
+        say(context, tr('There is a {0} already.', [typed]));
         return false;
       }
       change(() => plan.renameTable(s.table, typed));
@@ -655,7 +655,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     final m = RegExp(r'^(?:"([^"]+)"|(\S+))\s*(.*)$').firstMatch(typed)!;
     final name = m[1] ?? m[2]!, type = m[3]!.trim();
     if (name != s.column && s.table.column(name) != null) {
-      say(context, '${s.table.name} has a $name already.');
+      say(context, tr('{0} has a {1} already.', [s.table.name, name]));
       return false;
     }
     change(() {
@@ -723,9 +723,11 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
             decoration: InputDecoration(
               isDense: true,
               border: const OutlineInputBorder(),
-              hintText: s.head ? 'The table’s name' : 'name type, such as price ${(_rules['types'] as List).first}',
+              hintText: s.head
+                  ? tr('The table’s name')
+                  : tr('name type, such as price {0}', [(_rules['types'] as List).first]),
               suffixIcon: IconButton(
-                tooltip: 'Done',
+                tooltip: tr('Done'),
                 icon: const Icon(Icons.keyboard_return, size: 18),
                 onPressed: _entered,
               ),
@@ -746,7 +748,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     final done = await DesignPage.plan(context, widget.app, widget.w, draft, plan.designs);
     if (done != true || !mounted) return;
     final name = draft.name.trim();
-    if (name != t.name && plan.of(name) != null) return say(context, 'There is a $name already.');
+    if (name != t.name && plan.of(name) != null) return say(context, tr('There is a {0} already.', [name]));
     change(() {
       // Others follow its names.
       for (final e in names.entries) {
@@ -778,7 +780,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           if (plan.of(t['name'] as String) == null) t,
       ];
       if (left.isEmpty) {
-        return say(context, all.isEmpty ? 'The database has no tables yet.' : 'All of its tables are here.');
+        return say(context, all.isEmpty ? tr('The database has no tables yet.') : tr('All of its tables are here.'));
       }
       final names = await showDialog<Set<String>>(
         context: context,
@@ -822,8 +824,8 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     }
   }
 
-  static const _files = [
-    XTypeGroup(label: 'Diagram', extensions: ['json']),
+  static List<XTypeGroup> get _files => [
+    XTypeGroup(label: tr('Diagram'), extensions: const ['json']),
   ];
   static const _keptIn = 'diagrams';
 
@@ -851,7 +853,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         _path = name;
       }
     } on FileSystemException catch (e) {
-      if (mounted) say(context, 'Not saved: ${e.osError?.message ?? e.message}');
+      if (mounted) say(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
       return false;
     } on CoreError catch (e) {
       if (mounted) say(context, e.message);
@@ -867,17 +869,17 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Keep the diagram'),
+        title: Text(tr('Keep the diagram')),
         content: TextField(
           controller: name,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Name'),
+          decoration: InputDecoration(labelText: tr('Name')),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
           FilledButton(
             onPressed: () => name.text.trim().isEmpty ? null : Navigator.pop(context, name.text.trim()),
-            child: const Text('Keep'),
+            child: Text(tr('Keep')),
           ),
         ],
       ),
@@ -894,11 +896,11 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     }
     final all = await _kept();
     if (!mounted) return;
-    if (all.isEmpty) return say(context, 'No diagram is kept yet.');
+    if (all.isEmpty) return say(context, tr('No diagram is kept yet.'));
     final name = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Open a diagram'),
+        title: Text(tr('Open a diagram')),
         children: [
           for (final n in all.keys) SimpleDialogOption(onPressed: () => Navigator.pop(context, n), child: Text(n)),
         ],
@@ -920,7 +922,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     try {
       final p = Plan.read(text);
       if (p.kind != plan.kind) {
-        return say(context, 'It is for ${_kinds[p.kind] ?? p.kind}: open it beside a connection to one.');
+        return say(context, tr('It is for {0}: open it beside a connection to one.', [_kinds[p.kind] ?? p.kind]));
       }
       setState(() {
         plan = p;
@@ -945,12 +947,12 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Save the diagram?'),
-        content: const Text('It was changed and not saved yet.'),
+        title: Text(tr('Save the diagram?')),
+        content: Text(tr('It was changed and not saved yet.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Don’t save')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Don’t save'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Save'))),
         ],
       ),
     );
@@ -988,11 +990,11 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (_next case final next?) {
       return _card([
         Text(switch (next) {
-          _Next.refer => 'Tap the table ${chosen?.name} refers to',
-          _Next.join => 'Tap the table to join ${chosen?.name} with',
-          _Next.field => 'Tap the field ${chosen?.name}.$field refers to',
+          _Next.refer => tr('Tap the table {0} refers to', [chosen?.name]),
+          _Next.join => tr('Tap the table to join {0} with', [chosen?.name]),
+          _Next.field => tr('Tap the field {0}.{1} refers to', [chosen?.name, field]),
         }),
-        TextButton(onPressed: () => setState(() => _next = null), child: const Text('Cancel')),
+        TextButton(onPressed: () => setState(() => _next = null), child: Text(tr('Cancel'))),
       ]);
     }
     if (line case final n?) {
@@ -1005,19 +1007,27 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           style: bold,
         ),
         if ((_rules['on_delete'] as List).isNotEmpty)
-          DropdownButton<String>(
-            value: (_rules['on_delete'] as List).contains(k['on_delete']) ? k['on_delete'] as String : 'no action',
-            underline: const SizedBox.shrink(),
-            items: [
-              for (final a in (_rules['on_delete'] as List).cast<String>())
-                DropdownMenuItem(
-                  value: a,
-                  child: Text('on delete: $a', style: const TextStyle(fontSize: 13)),
-                ),
-            ],
-            onChanged: (a) => change(() => k['on_delete'] = a),
+          SizedBox(
+            width: 230,
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: (_rules['on_delete'] as List).contains(k['on_delete']) ? k['on_delete'] as String : 'no action',
+              underline: const SizedBox.shrink(),
+              items: [
+                for (final a in (_rules['on_delete'] as List).cast<String>())
+                  DropdownMenuItem(
+                    value: a,
+                    child: Text(
+                      tr('on delete: {0}', [a]),
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+              ],
+              onChanged: (a) => change(() => k['on_delete'] = a),
+            ),
           ),
-        TextButton(onPressed: _remove, child: const Text('Take it out')),
+        TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
       ]);
     }
     final t = chosen;
@@ -1029,9 +1039,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       return _card([
         Text('${t.name}.$f', style: bold),
         Text('${c['type_name']}', style: outline),
-        TextButton(onPressed: () => _type((table: t, column: f, head: false)), child: const Text('Rename, retype')),
+        TextButton(onPressed: () => _type((table: t, column: f, head: false)), child: Text(tr('Rename, retype'))),
         FilterChip(
-          label: const Text('Key'),
+          label: Text(tr('Key')),
           selected: keyed,
           onSelected: fixed
               ? null
@@ -1041,23 +1051,23 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                 }),
         ),
         FilterChip(
-          label: const Text('May be NULL'),
+          label: Text(tr('May be NULL')),
           selected: c['nullable'] == true,
           onSelected: keyed ? null : (on) => change(() => c['nullable'] = on),
         ),
-        TextButton(onPressed: () => setState(() => _next = _Next.field), child: const Text('Refers to…')),
-        TextButton(onPressed: _remove, child: const Text('Take it out')),
+        TextButton(onPressed: () => setState(() => _next = _Next.field), child: Text(tr('Refers to…'))),
+        TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
       ]);
     }
     return _card([
       Text(t.name, style: bold),
-      Text('${t.columns.length} fields', style: outline),
-      TextButton(onPressed: () => _type((table: t, column: null, head: false)), child: const Text('Add field')),
-      TextButton(onPressed: () => _type((table: t, column: null, head: true)), child: const Text('Rename')),
-      TextButton(onPressed: () => setState(() => _next = _Next.refer), child: const Text('Refers to…')),
-      TextButton(onPressed: () => setState(() => _next = _Next.join), child: const Text('Many to many…')),
-      TextButton(onPressed: () => open(t), child: const Text('Everything…')),
-      TextButton(onPressed: _remove, child: const Text('Take it out')),
+      Text(tr('{0} fields', [t.columns.length]), style: outline),
+      TextButton(onPressed: () => _type((table: t, column: null, head: false)), child: Text(tr('Add field'))),
+      TextButton(onPressed: () => _type((table: t, column: null, head: true)), child: Text(tr('Rename'))),
+      TextButton(onPressed: () => setState(() => _next = _Next.refer), child: Text(tr('Refers to…'))),
+      TextButton(onPressed: () => setState(() => _next = _Next.join), child: Text(tr('Many to many…'))),
+      TextButton(onPressed: () => open(t), child: Text(tr('Everything…'))),
+      TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
     ]);
   }
 
@@ -1066,7 +1076,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     final t = Theme.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 700;
     _lit(t.brightness);
-    final name = _path == null ? 'New diagram' : fileName(_path!).replaceAll(RegExp(r'(\.diagram)?\.json$'), '');
+    final name = _path == null ? tr('New diagram') : fileName(_path!).replaceAll(RegExp(r'(\.diagram)?\.json$'), '');
     final about = _about();
     final empty = plan.tables.isEmpty;
     Map<ShortcutActivator, VoidCallback> both(LogicalKeyboardKey k, VoidCallback f, {bool shift = false}) => {
@@ -1084,39 +1094,47 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           title: Text('${edited ? '• ' : ''}$name', overflow: TextOverflow.ellipsis),
           actions: [
             if (!narrow) ...[
-              IconButton(tooltip: 'Take back', icon: const Icon(Icons.undo), onPressed: _past.isEmpty ? null : undo),
-              IconButton(tooltip: 'Do again', icon: const Icon(Icons.redo), onPressed: _future.isEmpty ? null : redo),
+              IconButton(
+                tooltip: tr('Take back'),
+                icon: const Icon(Icons.undo),
+                onPressed: _past.isEmpty ? null : undo,
+              ),
+              IconButton(
+                tooltip: tr('Do again'),
+                icon: const Icon(Icons.redo),
+                onPressed: _future.isEmpty ? null : redo,
+              ),
             ],
-            IconButton(tooltip: 'Add a table', icon: const Icon(Icons.add_box_outlined), onPressed: addTable),
+            IconButton(tooltip: tr('Add a table'), icon: const Icon(Icons.add_box_outlined), onPressed: addTable),
             narrow
                 ? IconButton(
-                    tooltip: 'Apply to the database…',
+                    tooltip: tr('Apply to the database…'),
                     icon: const Icon(Icons.play_arrow),
                     onPressed: empty ? null : apply,
                   )
                 : Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: FilledButton(onPressed: empty ? null : apply, child: const Text('Apply…')),
+                    child: FilledButton(onPressed: empty ? null : apply, child: Text(tr('Apply…'))),
                   ),
             PopupMenuButton<VoidCallback>(
-              tooltip: 'More',
+              tooltip: tr('More'),
               onSelected: (f) => f(),
               itemBuilder: (_) => [
                 if (narrow) ...[
-                  PopupMenuItem(enabled: _past.isNotEmpty, value: undo, child: const Text('Take back')),
-                  PopupMenuItem(enabled: _future.isNotEmpty, value: redo, child: const Text('Do again')),
+                  PopupMenuItem(enabled: _past.isNotEmpty, value: undo, child: Text(tr('Take back'))),
+                  PopupMenuItem(enabled: _future.isNotEmpty, value: redo, child: Text(tr('Do again'))),
                   const PopupMenuDivider(),
                 ],
-                PopupMenuItem(value: take, child: const Text('Tables from the database…')),
-                PopupMenuItem(enabled: !empty, value: () => _place(all: true), child: const Text('Arrange again')),
+                PopupMenuItem(value: take, child: Text(tr('Tables from the database…'))),
+                PopupMenuItem(enabled: !empty, value: () => _place(all: true), child: Text(tr('Arrange again'))),
                 const PopupMenuDivider(),
-                PopupMenuItem(value: _open, child: const Text('Open…')),
-                PopupMenuItem(value: save, child: const Text('Save')),
-                PopupMenuItem(value: () => save(as: true), child: const Text('Save as…')),
+                PopupMenuItem(value: _open, child: Text(tr('Open…'))),
+                PopupMenuItem(value: save, child: Text(tr('Save'))),
+                PopupMenuItem(value: () => save(as: true), child: Text(tr('Save as…'))),
                 if (hasFiles && !empty) ...[
                   const PopupMenuDivider(),
-                  PopupMenuItem(value: () => _picture(widget.app, name, 'svg'), child: const Text('Picture as SVG…')),
-                  PopupMenuItem(value: () => _picture(widget.app, name, 'png'), child: const Text('Picture as PNG…')),
+                  PopupMenuItem(value: () => _picture(widget.app, name, 'svg'), child: Text(tr('Picture as SVG…'))),
+                  PopupMenuItem(value: () => _picture(widget.app, name, 'png'), child: Text(tr('Picture as PNG…'))),
                 ],
               ],
             ),
@@ -1180,8 +1198,8 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text(
-                                'Draw the tables here; the database stays as it is until you apply them.',
+                              Text(
+                                tr('Draw the tables here; the database stays as it is until you apply them.'),
                                 textAlign: TextAlign.center,
                               ),
                               const SizedBox(height: 16),
@@ -1190,9 +1208,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                                 runSpacing: 8,
                                 alignment: WrapAlignment.center,
                                 children: [
-                                  FilledButton(onPressed: addTable, child: const Text('Add a table')),
-                                  OutlinedButton(onPressed: take, child: const Text('Tables from the database…')),
-                                  OutlinedButton(onPressed: _open, child: const Text('Open…')),
+                                  FilledButton(onPressed: addTable, child: Text(tr('Add a table'))),
+                                  OutlinedButton(onPressed: take, child: Text(tr('Tables from the database…'))),
+                                  OutlinedButton(onPressed: _open, child: Text(tr('Open…'))),
                                 ],
                               ),
                             ],
@@ -1242,7 +1260,7 @@ class _ChooseState extends State<_Choose> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Tables from the database'),
+    title: Text(tr('Tables from the database')),
     content: SizedBox(
       width: 380,
       child: ListView(
@@ -1259,7 +1277,7 @@ class _ChooseState extends State<_Choose> {
                 : null,
             onChanged: (_) =>
                 setState(() => _on.length == widget.names.length ? _on.clear() : _on.addAll(widget.names)),
-            title: const Text('All of them'),
+            title: Text(tr('All of them')),
           ),
           for (final n in widget.names)
             CheckboxListTile(
@@ -1273,8 +1291,8 @@ class _ChooseState extends State<_Choose> {
       ),
     ),
     actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _on), child: const Text('Add')),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+      FilledButton(onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _on), child: Text(tr('Add'))),
     ],
   );
 }
