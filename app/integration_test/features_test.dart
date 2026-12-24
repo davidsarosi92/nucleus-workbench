@@ -8,6 +8,7 @@ import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/agents.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
@@ -1359,6 +1360,280 @@ void main() {
     );
     await t.run('SELECT * FROM "új_áruk"');
     expect(w.rows, 1);
+    file.parent.deleteSync(recursive: true);
+    t.app.close(w);
+    await t.pumpUntilSettled();
+  });
+
+  testWidgets('agents: let in, asked, refused, on a branch of their own', (t) async {
+    t.testTextInput.register();
+    await start(t);
+    final app = t.app, gate = app.agents;
+    await t.until('what is saved', () => app.trouble == null);
+    final folder = Directory.systemTemp.createTempSync('wb-agents');
+    await app.save(name: 'Shop', favourite: false, target: {'driver': 'local', 'path': '${folder.path}/shop'});
+    await app.save(name: 'Secret', favourite: false, target: {'driver': 'local', 'path': '${folder.path}/secret'});
+    final id = app.saved.firstWhere((c) => c.name == 'Shop').id;
+    var w = app.connect('Shop', saved: id);
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE goods (id int PRIMARY KEY, price int)');
+    await t.run('INSERT INTO goods VALUES (1, 10), (2, 20), (3, 30)');
+
+    AgentsPage.show(t.element(find.byType(Home)), app).ignore();
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Let agents in'));
+    await t.until('the gate', () => gate.on, told: () => '${gate.trouble}');
+    Future<T> real<T>(Future<T> f) async {
+      T? got;
+      Object? wrong;
+      var over = false;
+      f
+          .then(
+            (v) => got = v,
+            onError: (Object e) {
+              wrong = e;
+            },
+          )
+          .whenComplete(() => over = true)
+          .ignore();
+      await t.until('the agent\'s answer', () => over);
+      if (wrong != null) fail('$wrong');
+      return got as T;
+    }
+
+    expect(await real(agent(gate, 'list_connections', {}, key: 'x')), '401');
+    expect(await real(agent(gate, 'list_connections', {})), isNot(contains('Shop')));
+
+    // Let in at the page.
+    final list = find.descendant(of: find.byType(AgentsPage), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.widgetWithText(ListTile, 'Shop'), 200, scrollable: list);
+    await t.pumpUntilSettled();
+    await t.tap(
+      find.descendant(
+        of: find.ancestor(of: find.text('Shop'), matching: find.byType(ListTile)),
+        matching: find.byType(DropdownButton<String>),
+      ),
+    );
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Asks to change').last);
+    await t.until('the right', () => app.saved.any((c) => c.name == 'Shop' && c.target['agents'] == 'ask'));
+    final known = await real(agent(gate, 'list_connections', {}));
+    expect(known, allOf(contains('Shop'), isNot(contains('Secret'))));
+    expect(
+      await real(agent(gate, 'query', {'connection': 'Shop', 'sql': 'SELECT sum(price) AS s FROM goods'})),
+      contains('60'),
+    );
+    Navigator.pop(t.element(find.byType(AgentsPage)));
+    await t.pumpUntilSettled();
+
+    // Told at the page the user is on, wherever that is; refused with words.
+    Map<String, Object?> change(String sql) => {'connection': 'Shop', 'sql': sql, 'why': 'Prices rise'};
+    var said = agent(gate, 'execute', change('DELETE FROM goods'));
+    await t.until('the request', () => find.textContaining('asks to change Shop').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Look'));
+    await t.pumpUntilSettled();
+    expect(find.textContaining('Finds 3 rows now'), findsOneWidget);
+    expect(find.text('“Prices rise”'), findsOneWidget);
+    await t.reach(find.text('Refuse…'));
+    await t.enterText(find.widgetWithText(TextField, 'Why not, or what instead (the agent reads it)'), 'Raise them');
+    await t.reach(find.text('Refuse'));
+    expect(await real(said), contains('Raise them'));
+    said = agent(gate, 'execute', change('UPDATE goods SET price = price + 1 WHERE id > 1'));
+    await t.until('the request', () => gate.waiting.isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.reach(find.text('Run it'));
+    expect(await real(said), contains('approved'));
+    await t.until('its end', () => find.text('You approved it and it was run.').evaluate().isNotEmpty);
+    expect(app.log.any((e) => e.connection == 'Shop · Claude Code' && e.sql.startsWith('UPDATE goods')), isTrue);
+
+    // Its branch is looked over beside the database.
+    expect(await real(agent(gate, 'make_branch', {'connection': 'Shop', 'name': 'sizes'})), contains('agent-sizes'));
+    await real(
+      agent(gate, 'execute', {
+        'connection': 'Shop',
+        'branch': 'agent-sizes',
+        'sql': 'ALTER TABLE goods ADD COLUMN size text',
+      }),
+    );
+    await real(agent(gate, 'show', {'connection': 'Shop', 'sql': 'SELECT 42 AS answer', 'title': 'Look at it'}));
+    await t.until('its branch', () => gate.branches[id]?.single == 'agent-sizes' && gate.shown.length == 1);
+    await t.pumpUntilSettled();
+    await t.scrollUntilVisible(find.byIcon(Icons.fork_right), 200, scrollable: list);
+    await t.reach(find.byTooltip('What to do with it'));
+    await t.tap(find.textContaining('Compare its tables'));
+    await t.until('the comparison', () => find.byType(ComparePage).evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Compare'));
+    final page = t.state<ComparePageState>(find.byType(ComparePage));
+    await t.until('the differences', () => !page.busy && page.found != null, told: () => '${page.error}');
+    expect(page.sql.toLowerCase(), contains('add column "size"'));
+    Navigator.pop(t.element(find.byType(ComparePage)));
+    await t.pumpUntilSettled();
+
+    // What it left to look at; and shut.
+    AgentsPage.show(t.element(find.byType(Home)), app).ignore();
+    await t.pumpUntilSettled();
+    await t.scrollUntilVisible(find.text('Look at it'), 200, scrollable: list);
+    await t.reach(find.text('Open'));
+    expect(t.workspace.sql.text, 'SELECT 42 AS answer;');
+    for (final x in [...app.open]) {
+      app.close(x);
+    }
+    await real(gate.dropBranch(id, 'agent-sizes'));
+    expect(gate.branches, isEmpty);
+    await real(gate.turn(false));
+    expect(gate.on, isFalse);
+    await t.pumpUntilSettled();
+  });
+
+  testWidgets('a schema drawn, applied, renamed on paper and applied again', (t) async {
+    t.testTextInput.register();
+    await start(t);
+    final w = t.app.scratch('Drawn');
+    await t.until('it', () => w.linkState == 'ready');
+    DesignerPage.show(t.element(find.byType(Home)), t.app, w).ignore();
+    await t.pumpUntilSettled();
+    final page = t.state<DesignerPageState>(find.byType(DesignerPage));
+    final paper = find.descendant(of: find.byType(DesignerPage), matching: find.byType(CustomPaint));
+    Offset at(String table, [String? column]) {
+      final box = paper.evaluate().map((e) => e.renderObject! as RenderBox).reduce((a, b) => a.size > b.size ? a : b);
+      return box.localToGlobal(page.on(table, column)) + const Offset(40, 0);
+    }
+
+    Future<void> type(String text) async {
+      final line = find.descendant(of: find.byType(DesignerPage), matching: find.byType(TextField));
+      await t.enterText(line, text);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpUntilSettled();
+    }
+
+    // One table after the other, typed.
+    await t.tap(find.text('Add a table'));
+    await t.pumpUntilSettled();
+    await type('author');
+    await type('name text');
+    await type('');
+    expect(find.byType(TextField), findsNothing);
+    page.addTable(const Offset(420, 160));
+    await t.pumpUntilSettled();
+    await type('book');
+    await type('title');
+    await type('author_id text');
+    await type('');
+    expect(page.plan.of('book')!.columns.map((c) => c['name']), ['id', 'title', 'author_id']);
+
+    // Drawn from the key to the field with the mouse: it is known which
+    // refers to which, and of what type it has to be.
+    Future<void> whole() async {
+      await t.tapAt(t.getCenter(find.byType(DesignerPage)) + const Offset(0, 200));
+      await t.tap(find.byTooltip('All of it'));
+      await t.pumpUntilSettled();
+    }
+
+    await whole();
+    final pull = await t.startGesture(at('author', 'id'), kind: PointerDeviceKind.mouse);
+    await pull.moveBy(const Offset(30, 10));
+    await t.pump();
+    await pull.moveTo(at('book', 'author_id'));
+    await t.pump();
+    await pull.up();
+    await t.pumpUntilSettled();
+    expect(page.plan.of('book')!.relations, hasLength(1), reason: '${at('author', 'id')} ${at('book', 'author_id')}');
+    final k = page.plan.of('book')!.relations.single;
+    expect(
+      [k['columns'], k['to'], k['to_columns']],
+      [
+        ['author_id'],
+        'author',
+        ['id'],
+      ],
+    );
+    expect(page.plan.of('book')!.column('author_id')!['type_name'], page.plan.of('author')!.column('id')!['type_name']);
+    page.undo();
+    await t.pump();
+    expect(page.plan.of('book')!.relations, isEmpty);
+    page.redo();
+    await t.pump();
+    expect(page.drawing!.relations, hasLength(1));
+
+    // By taps alone, as on a phone: a table of its own between two.
+    page.addTable(const Offset(420, -160));
+    await t.pumpUntilSettled();
+    await type('tag');
+    await type('');
+    await whole();
+    await t.tapAt(at('tag'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Many to many…'));
+    await t.pumpUntilSettled();
+    await t.tapAt(at('book'));
+    await t.pumpUntilSettled();
+    expect(page.plan.of('tag_book')!.key, ['tag_id', 'book_id']);
+    expect(page.plan.of('tag_book')!.relations.map((r) => r['on_delete']), ['cascade', 'cascade']);
+
+    Future<String> apply() async {
+      await t.tap(
+        find.text('Apply…').evaluate().isEmpty ? find.byTooltip('Apply to the database…') : find.text('Apply…'),
+      );
+      await t.pumpUntilSettled();
+      final look = t.state<ComparePageState>(find.byType(ComparePage));
+      await t.until('the look', () => !look.busy && look.found != null, told: () => '${look.error}');
+      final sql = look.sql;
+      await t.pumpUntilSettled();
+      await t.reach(find.textContaining('Change Drawn'));
+      await t.tap(find.text('Change it'));
+      await t.until('it is made', () => find.byType(ComparePage).evaluate().isEmpty);
+      await t.pumpUntilSettled();
+      return sql;
+    }
+
+    expect(w.tables, isEmpty);
+    expect(await apply(), allOf(contains('CREATE TABLE author'), contains('CREATE TABLE tag_book')));
+    await t.until('the tables', () => w.tables.length == 4 && w.foreignKeys.length == 3);
+    await t.until('they are known', () => page.plan.tables.every((x) => x.design['was'] == x.name));
+
+    // Renamed in place, and in the page of the whole table.
+    await whole();
+    await t.tapAt(at('author', 'name'));
+    await t.pump(const Duration(milliseconds: 60));
+    await t.tapAt(at('author', 'name'));
+    await t.pumpUntilSettled();
+    await type('full_name');
+    page.open(page.plan.of('author')!).ignore();
+    await t.pumpUntilSettled();
+    t.state<DesignPageState>(find.byType(DesignPage)).draft!.columns.first.json['name'] = 'nr';
+    await t.enterText(find.widgetWithText(TextFormField, 'Table name'), 'writer');
+    await t.until('it can be taken', () => t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).enabled);
+    await t.tap(find.text('Done'));
+    await t.pumpUntilSettled();
+    expect(page.plan.of('book')!.relations.single['to'], 'writer');
+    expect(page.plan.of('book')!.relations.single['to_columns'], ['nr']);
+    final sql = await apply();
+    expect(
+      sql,
+      allOf(contains('RENAME TO writer'), contains('RENAME COLUMN name TO full_name'), isNot(contains('DROP'))),
+    );
+    await t.until('its names', () => w.foreignKeys.any((x) => x.references == 'writer' && x.toColumns.single == 'nr'));
+
+    // A file and back; asked about before it is lost.
+    final file = File('${Directory.systemTemp.createTempSync('wb-plan').path}/a.diagram.json');
+    await t.runAsync(() => file.writeAsString(page.plan.write()));
+    final text = page.plan.write();
+    expect(text, isNot(contains(': null')));
+    page.change(() => page.plan.drop(page.plan.of('tag')!));
+    expect(page.plan.of('tag_book')!.relations, hasLength(1));
+    await t.runAsync(() => page.openAt(file.path));
+    await t.pumpUntilSettled();
+    expect([page.plan.write() == text, page.edited], [true, false]);
+    page.change(() => page.plan.dropColumn(page.plan.of('book')!, 'author_id'));
+    await t.pump();
+    await t.binding.handlePopRoute();
+    await t.pumpUntilSettled();
+    expect(find.text('Save the diagram?'), findsOneWidget);
+    await t.tap(find.text('Don’t save'));
+    await t.pumpUntilSettled();
+    expect(find.byType(DesignerPage), findsNothing);
     file.parent.deleteSync(recursive: true);
     t.app.close(w);
     await t.pumpUntilSettled();

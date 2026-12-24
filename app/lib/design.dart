@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -299,12 +300,21 @@ Future<void> createPlace(BuildContext context, AppState app, Workspace w, String
 }
 
 class DesignPage extends StatefulWidget {
-  const DesignPage(this.app, this.w, {super.key, this.table});
+  const DesignPage(this.app, this.w, {super.key, this.table}) : draft = null, others = null;
+  const DesignPage._(this.app, this.w, this.draft, this.others) : table = null;
   final AppState app;
   final Workspace w;
 
   /// Null: a new one.
   final String? table;
+
+  /// Of a plan: only changed in it, among these others.
+  final Draft? draft;
+  final List<Json>? others;
+
+  /// Changes a table of a plan; true when it is to be taken.
+  static Future<bool?> plan(BuildContext context, AppState app, Workspace w, Draft draft, List<Json> others) =>
+      Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => DesignPage._(app, w, draft, others)));
 
   static Future<void> show(BuildContext context, AppState app, Workspace w, {String? table}) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DesignPage(app, w, table: table)));
@@ -339,7 +349,16 @@ class DesignPageState extends State<DesignPage> {
     super.dispose();
   }
 
+  bool get _planned => widget.draft != null;
+  late final String _first = jsonEncode(widget.draft?.after);
+
   Future<void> _load() async {
+    if (widget.draft case final d?) {
+      _all = widget.others;
+      draft = d;
+      _first;
+      return _changed();
+    }
     try {
       final all = await readDesign(widget.w);
       final t = all.where((t) => t['name'] == widget.table).firstOrNull;
@@ -369,7 +388,7 @@ class DesignPageState extends State<DesignPage> {
           'op': 'design_script',
           'conn': widget.w.conn,
           'all': const <Object>[],
-          'before': draft!.before,
+          'before': _planned ? null : draft!.before,
           'after': draft!.after,
         }) as Json;
         s = (r['statements'] as List).cast();
@@ -405,7 +424,10 @@ class DesignPageState extends State<DesignPage> {
   }
 
   Future<void> _leave() async {
-    if (statements.isNotEmpty && draft?.before != null || (draft?.name.isNotEmpty ?? false) && draft!.before == null) {
+    if (_planned
+        ? jsonEncode(draft!.after) != _first
+        : statements.isNotEmpty && draft?.before != null ||
+              (draft?.name.isNotEmpty ?? false) && draft!.before == null) {
       final yes = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -538,7 +560,7 @@ class DesignPageState extends State<DesignPage> {
           _tick(
             'Key',
             d.key.contains(c),
-            d.before != null && _rules['alter_key'] != true
+            d.before?['was'] != null && _rules['alter_key'] != true
                 ? null
                 : (v) {
                     if (v) {
@@ -548,7 +570,7 @@ class DesignPageState extends State<DesignPage> {
                       d.key.remove(c);
                     }
                   },
-            why: d.before != null && _rules['alter_key'] != true
+            why: d.before?['was'] != null && _rules['alter_key'] != true
                 ? 'This database keeps a table’s key as it was made'
                 : null,
           ),
@@ -905,10 +927,16 @@ class DesignPageState extends State<DesignPage> {
                       ),
                       const SizedBox(width: 8),
                       FilledButton(
-                        onPressed: _busy || statements.isEmpty || problem != null ? null : _apply,
+                        onPressed: _busy || statements.isEmpty || problem != null
+                            ? null
+                            : _planned
+                            ? () => Navigator.pop(context, true)
+                            : _apply,
                         child: Text(
                           _busy
                               ? 'Working…'
+                              : _planned
+                              ? 'Done'
                               : d.before == null
                               ? 'Create table'
                               : 'Change table',
@@ -926,7 +954,7 @@ class DesignPageState extends State<DesignPage> {
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(tooltip: 'Back', icon: const Icon(Icons.arrow_back), onPressed: _busy ? null : _leave),
-          title: Text(widget.table ?? 'New table'),
+          title: Text(widget.table ?? widget.draft?.before?['name'] as String? ?? 'New table'),
         ),
         body: body,
       ),

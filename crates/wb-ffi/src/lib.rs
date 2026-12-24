@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use serde_json::{Value, json};
 use wb_core::driver::{Failure, Session, Target};
 use wb_core::export::{self, Options};
-use wb_core::home::{Entry, Forgetful, Home, Keychain, Vault};
+use wb_core::gate::{self, Gate};
+use wb_core::home::{Entry, Forgetful, Home, Keychain, Saved, Vault};
 use wb_core::library::Library;
 use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
@@ -174,6 +175,52 @@ fn open(target: &Target) -> Result<Box<dyn Session>, Failure> {
     wb_core::connect(target, &data().map_err(Failure::lost)?.0)
 }
 
+/// The gate for agents, while it is open.
+fn gate() -> MutexGuard<'static, Option<Gate>> {
+    static G: Mutex<Option<Gate>> = Mutex::new(None);
+    G.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What agents reach: what the workbench remembers.
+struct ForAgents;
+
+const BRANCHES: &str = "agent_branches";
+
+impl gate::Host for ForAgents {
+    fn connections(&self) -> Result<Vec<Saved>, String> {
+        home()?.connections()
+    }
+    fn open(&self, id: &str, branch: Option<&str>) -> Result<Box<dyn Session>, Failure> {
+        let t = home().map_err(Failure::lost)?.target(id)?;
+        open(&on_branch(t, branch))
+    }
+    fn queries(&self) -> Result<Vec<params::Query>, String> {
+        home()?.queries()
+    }
+    fn log(&self, e: Entry) {
+        log(e);
+    }
+    fn branches(&self) -> HashMap<String, Vec<String>> {
+        let kept = home().and_then(|h| h.setting(BRANCHES)).ok().flatten();
+        kept.and_then(|b| serde_json::from_value(b).ok()).unwrap_or_default()
+    }
+    fn keep_branches(&self, all: &HashMap<String, Vec<String>>) {
+        if let Err(why) = home().and_then(|h| h.set_setting(BRANCHES, &json!(all))) {
+            eprintln!("the agents' branches: {why}");
+        }
+    }
+}
+
+/// A branch of what is named, instead of its own database.
+fn on_branch(mut t: Target, branch: Option<&str>) -> Target {
+    match (branch, &mut t) {
+        (Some(b), Target::Nucleus { database, .. }) => *database = b.into(),
+        (Some(b), Target::Local { database, .. }) => *database = Some(b.into()),
+        _ => {}
+    }
+    t
+}
+
 fn kind_of(c: &Conn) -> Result<design::Kind, String> {
     c.status().caps.admin.map(|a| a.kind).ok_or_else(|| "this server cannot be looked after here".into())
 }
@@ -228,16 +275,8 @@ fn answer(q: &Value) -> Result<Value, String> {
     }
     Ok(match text("op")? {
         "connect" => {
-            // A branch of what is named, instead of its own database.
             let branch = q["branch"].as_str().map(str::to_string);
-            let of = move |mut t: Target| {
-                match (&branch, &mut t) {
-                    (Some(b), Target::Nucleus { database, .. }) => database.clone_from(b),
-                    (Some(b), Target::Local { database, .. }) => *database = Some(b.clone()),
-                    _ => {}
-                }
-                t
-            };
+            let of = move |t: Target| on_branch(t, branch.as_deref());
             let opener: SharedOpener = if let Some(id) = q["saved"].as_str() {
                 // On the connection's thread: the keychain may ask the user.
                 let id = id.to_string();
@@ -350,6 +389,40 @@ fn answer(q: &Value) -> Result<Value, String> {
             if let Some(c) = c {
                 c.cancel(&r);
             }
+            Value::Null
+        }
+        "gate_open" => {
+            let limits = Limits { spill: PathBuf::from(text("temp")?), memory: 16 << 20 };
+            // The old one's port is free only when it is gone.
+            *gate() = None;
+            let port = q["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(gate::PORT);
+            let new = Gate::open(Arc::new(ForAgents), &data()?.0, port, limits)?;
+            let s = new.status();
+            *gate() = Some(new);
+            s
+        }
+        "gate_close" => {
+            *gate() = None;
+            Value::Null
+        }
+        "gate" => gate().as_ref().map_or(Value::Null, Gate::status),
+        "gate_version" => json!(gate().as_ref().map_or(0, Gate::version)),
+        "gate_answer" | "gate_dismiss" | "gate_renew" => {
+            let g = gate();
+            let g = g.as_ref().ok_or("agents are not let in now")?;
+            match text("op")? {
+                "gate_answer" => {
+                    g.answer(text("id")?, q["yes"] == true, q["words"].as_str().unwrap_or(""))?
+                }
+                "gate_renew" => g.renew()?,
+                _ => g.dismiss(text("id")?),
+            }
+            Value::Null
+        }
+        "gate_drop_branch" => {
+            // It talks to the server: not while others wait for the gate.
+            let handle = gate().as_ref().map(Gate::handle).ok_or("agents are not let in now")?;
+            handle.drop_branch(text("saved")?, text("name")?)?;
             Value::Null
         }
         "forget" => {
@@ -570,7 +643,9 @@ fn answer(q: &Value) -> Result<Value, String> {
             let (from, to): (Vec<design::TableDesign>, Vec<design::TableDesign>) =
                 (given!("from"), given!("to"));
             let only: Option<Vec<String>> = given!("only");
-            json(&compare::compare(kind, &caps.syntax, &from, &to, only.as_deref())?)
+            // A diagram's plan, or another schema.
+            let by = if q["plan"] == true { compare::planned } else { compare::compare };
+            json(&by(kind, &caps.syntax, &from, &to, only.as_deref())?)
         }
         "format" => json!(pretty::format(text("sql")?, &syntax()?)),
         "design_script" => {

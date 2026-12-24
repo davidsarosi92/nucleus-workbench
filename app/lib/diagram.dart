@@ -7,19 +7,25 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'compare.dart';
 import 'core.dart';
 import 'design.dart';
 import 'export.dart';
 import 'model.dart';
 import 'status_bar.dart';
+
+part 'designer.dart';
 
 const _head = 30.0;
 const _line = 20.0;
@@ -300,6 +306,111 @@ class Drawing {
   }
 }
 
+/// Paper that is moved and drawn nearer, with a [Drawing] on it.
+mixin _Paper<T extends StatefulWidget> on State<T> {
+  Drawing? drawing;
+  int? _chosen;
+  Offset _origin = Offset.zero;
+  double _scale = 1;
+  Size _view = Size.zero;
+  Brightness? _light;
+  bool _fit = true;
+
+  /// The table under the finger, and where the gesture was.
+  DiagramTable? _held;
+  Offset _last = Offset.zero;
+  double _from = 1;
+
+  void _whole() {
+    final b = drawing!.bounds;
+    if (b.isEmpty || _view.isEmpty) return;
+    _scale = min(_view.width / b.width, _view.height / b.height).clamp(0.03, 1.2);
+    _origin = b.center - _view.center(Offset.zero) / _scale;
+  }
+
+  void _zoom(double by, [Offset? at]) => setState(() {
+    final p = at ?? _view.center(Offset.zero);
+    final under = _origin + p / _scale;
+    _scale = (_scale * by).clamp(0.03, 4);
+    _origin = under - p / _scale;
+  });
+
+  int? _hit(Offset p) {
+    final at = _origin + p / _scale;
+    final i = drawing!.tables.lastIndexWhere((t) => t.rect.contains(at));
+    return i < 0 ? null : i;
+  }
+
+  /// The colours are others: so are the texts.
+  void _lit(Brightness b) {
+    if (_light == b) return;
+    _light = b;
+    drawing?.forget();
+  }
+
+  void _seen(Size view) {
+    _view = view;
+    if (!_fit) return;
+    _fit = false;
+    _whole();
+  }
+
+  void _wheel(PointerSignalEvent e) {
+    if (e is PointerScrollEvent) _zoom(exp(-e.scrollDelta.dy / 400), e.localPosition);
+  }
+
+  /// Moves the table held, or else the paper.
+  void _slide(ScaleUpdateDetails e) => setState(() {
+    final moved = e.localFocalPoint - _last;
+    _last = e.localFocalPoint;
+    if (_held case final h? when e.pointerCount == 1) {
+      h.place += moved / _scale;
+      return;
+    }
+    _held = null;
+    final under = _origin + (e.localFocalPoint - moved) / _scale;
+    _scale = (_from * e.scale).clamp(0.03, 4);
+    _origin = under - e.localFocalPoint / _scale;
+  });
+
+  Widget _zooms() => Card(
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(tooltip: 'Smaller', icon: const Icon(Icons.remove, size: 18), onPressed: () => _zoom(1 / 1.3)),
+        IconButton(
+          tooltip: 'All of it',
+          icon: const Icon(Icons.fit_screen, size: 18),
+          onPressed: () => setState(_whole),
+        ),
+        IconButton(tooltip: 'Larger', icon: const Icon(Icons.add, size: 18), onPressed: () => _zoom(1.3)),
+      ],
+    ),
+  );
+
+  Future<void> _picture(AppState app, String title, String kind) async {
+    final c = DiagramColors(Theme.of(context).colorScheme);
+    final name = title.replaceAll(RegExp(r'[<>:"/\\|?*]+'), '-');
+    final place = await getSaveLocation(
+      initialDirectory: app.export.folder,
+      suggestedName: '$name.$kind',
+      acceptedTypeGroups: [
+        XTypeGroup(label: kind.toUpperCase(), extensions: [kind]),
+      ],
+    );
+    if (place == null) return;
+    try {
+      final d = drawing!;
+      kind == 'svg'
+          ? await File(place.path).writeAsString(d.svg(c))
+          : await File(place.path).writeAsBytes(await d.png(c));
+      if (mounted) say(context, 'Saved: ${place.path}');
+    } on FileSystemException catch (e) {
+      if (mounted) say(context, 'It could not be saved: ${e.message}');
+    }
+  }
+}
+
 enum Detail { all, keys, names }
 
 class DiagramPage extends StatefulWidget {
@@ -314,27 +425,16 @@ class DiagramPage extends StatefulWidget {
   State<DiagramPage> createState() => DiagramPageState();
 }
 
-class DiagramPageState extends State<DiagramPage> {
-  Drawing? drawing;
+class DiagramPageState extends State<DiagramPage> with _Paper {
   Detail _detail = Detail.all;
 
   /// Shown alone with its neighbours.
   String? _only;
-  int? _chosen;
-  Offset _origin = Offset.zero;
-  double _scale = 1;
-  Size _view = Size.zero;
   Object? _of;
-  Brightness? _light;
-  bool _fit = true;
   int _asked = 0;
 
-  /// The table under the finger, and where the gesture was.
-  DiagramTable? _held;
-  Offset _last = Offset.zero;
-  double _from = 1;
-
   Workspace get w => widget.w;
+  String get _title => '${w.schema.isEmpty ? w.title : w.schema} diagram';
   String get _key => 'diagram:${w.address}:${w.branch}:${w.schema}';
 
   @override
@@ -447,19 +547,21 @@ class DiagramPageState extends State<DiagramPage> {
     );
   }
 
-  void _whole() {
-    final b = drawing!.bounds;
-    if (b.isEmpty || _view.isEmpty) return;
-    _scale = min(_view.width / b.width, _view.height / b.height).clamp(0.03, 1.2);
-    _origin = b.center - _view.center(Offset.zero) / _scale;
+  /// The same tables where they stand, to be changed beside the database.
+  Future<void> _plan() async {
+    try {
+      final all = await readDesign(w);
+      if (!mounted) return;
+      final places = {for (final t in drawing!.tables) t.table.name: t.place};
+      final plan = Plan(w.design!['kind'] as String, [
+        for (final t in all)
+          if (_only == null || places.containsKey(t['name'])) PlanTable(t, places[t['name']] ?? Offset.zero),
+      ]);
+      await DesignerPage.show(context, widget.app, w, plan: plan);
+    } on CoreError catch (e) {
+      if (mounted) say(context, e.message);
+    }
   }
-
-  void _zoom(double by, [Offset? at]) => setState(() {
-    final p = at ?? _view.center(Offset.zero);
-    final under = _origin + p / _scale;
-    _scale = (_scale * by).clamp(0.03, 4);
-    _origin = under - p / _scale;
-  });
 
   /// Brings a table to the middle.
   void go(String name) {
@@ -472,43 +574,12 @@ class DiagramPageState extends State<DiagramPage> {
     });
   }
 
-  int? _hit(Offset p) {
-    final at = _origin + p / _scale;
-    final i = drawing!.tables.lastIndexWhere((t) => t.rect.contains(at));
-    return i < 0 ? null : i;
-  }
-
-  Future<void> _save(String kind) async {
-    final c = DiagramColors(Theme.of(context).colorScheme);
-    final name = '${w.schema.isEmpty ? w.title : w.schema} diagram'.replaceAll(RegExp(r'[<>:"/\\|?*]+'), '-');
-    final place = await getSaveLocation(
-      initialDirectory: widget.app.export.folder,
-      suggestedName: '$name.$kind',
-      acceptedTypeGroups: [
-        XTypeGroup(label: kind.toUpperCase(), extensions: [kind]),
-      ],
-    );
-    if (place == null) return;
-    try {
-      final d = drawing!;
-      kind == 'svg'
-          ? await File(place.path).writeAsString(d.svg(c))
-          : await File(place.path).writeAsBytes(await d.png(c));
-      if (mounted) say(context, 'Saved: ${place.path}');
-    } on FileSystemException catch (e) {
-      if (mounted) say(context, 'It could not be saved: ${e.message}');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final d = drawing;
     final narrow = MediaQuery.sizeOf(context).width < 700;
-    if (_light != t.brightness) {
-      _light = t.brightness;
-      d?.forget();
-    }
+    _lit(t.brightness);
     final names = [for (final n in d?.tables ?? const <DiagramTable>[]) n.table.name];
     final search = SizedBox(
       width: narrow ? 150 : 240,
@@ -554,6 +625,7 @@ class DiagramPageState extends State<DiagramPage> {
                   child: Text(name),
                 ),
               const PopupMenuDivider(),
+              if (w.design != null) PopupMenuItem(value: _plan, child: const Text('Change it on paper…')),
               PopupMenuItem(
                 value: () async {
                   await _draw(anew: true);
@@ -563,8 +635,8 @@ class DiagramPageState extends State<DiagramPage> {
               ),
               if (hasFiles && names.isNotEmpty) ...[
                 const PopupMenuDivider(),
-                PopupMenuItem(value: () => _save('svg'), child: const Text('Save as SVG…')),
-                PopupMenuItem(value: () => _save('png'), child: const Text('Save as PNG…')),
+                PopupMenuItem(value: () => _picture(widget.app, _title, 'svg'), child: const Text('Save as SVG…')),
+                PopupMenuItem(value: () => _picture(widget.app, _title, 'png'), child: const Text('Save as PNG…')),
               ],
             ],
           ),
@@ -576,21 +648,12 @@ class DiagramPageState extends State<DiagramPage> {
           ? const Center(child: Text('There are no tables to draw yet.'))
           : LayoutBuilder(
               builder: (context, box) {
-                final view = box.biggest;
-                if (_view != view) {
-                  _view = view;
-                }
-                if (_fit) {
-                  _fit = false;
-                  _whole();
-                }
+                _seen(box.biggest);
                 return Stack(
                   children: [
                     Positioned.fill(
                       child: Listener(
-                        onPointerSignal: (e) {
-                          if (e is PointerScrollEvent) _zoom(exp(-e.scrollDelta.dy / 400), e.localPosition);
-                        },
+                        onPointerSignal: _wheel,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTapUp: (e) => setState(() => _chosen = _hit(e.localPosition)),
@@ -602,18 +665,7 @@ class DiagramPageState extends State<DiagramPage> {
                                 : null;
                             _held = i == null ? null : d.tables[i];
                           },
-                          onScaleUpdate: (e) => setState(() {
-                            final moved = e.localFocalPoint - _last;
-                            _last = e.localFocalPoint;
-                            if (_held case final h? when e.pointerCount == 1) {
-                              h.place += moved / _scale;
-                              return;
-                            }
-                            _held = null;
-                            final under = _origin + (e.localFocalPoint - moved) / _scale;
-                            _scale = (_from * e.scale).clamp(0.03, 4);
-                            _origin = under - e.localFocalPoint / _scale;
-                          }),
+                          onScaleUpdate: _slide,
                           onScaleEnd: (_) {
                             if (_held != null) _keep();
                             _held = null;
@@ -626,32 +678,7 @@ class DiagramPageState extends State<DiagramPage> {
                         ),
                       ),
                     ),
-                    Positioned(
-                      right: 12,
-                      top: 12,
-                      child: Card(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'Smaller',
-                              icon: const Icon(Icons.remove, size: 18),
-                              onPressed: () => _zoom(1 / 1.3),
-                            ),
-                            IconButton(
-                              tooltip: 'All of it',
-                              icon: const Icon(Icons.fit_screen, size: 18),
-                              onPressed: () => setState(_whole),
-                            ),
-                            IconButton(
-                              tooltip: 'Larger',
-                              icon: const Icon(Icons.add, size: 18),
-                              onPressed: () => _zoom(1.3),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    Positioned(right: 12, top: 12, child: _zooms()),
                     if (_only != null)
                       Positioned(
                         left: 12,
@@ -724,12 +751,18 @@ class DiagramPageState extends State<DiagramPage> {
 }
 
 class _Painter extends CustomPainter {
-  _Painter(this.drawing, this.colors, this.origin, this.scale, this.chosen);
+  _Painter(this.drawing, this.colors, this.origin, this.scale, this.chosen, {this.field, this.line, this.pulled});
   final Drawing drawing;
   final DiagramColors colors;
   final Offset origin;
   final double scale;
   final int? chosen;
+
+  /// Of the chosen table; a relation; and one being drawn: from which field
+  /// of which table, to where.
+  final String? field;
+  final int? line;
+  final (int, String, Offset)? pulled;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -738,6 +771,37 @@ class _Painter extends CustomPainter {
       ..scale(scale)
       ..translate(-origin.dx, -origin.dy);
     drawing.paint(canvas, colors, seen: origin & size / scale, scale: scale, chosen: chosen);
+    final pen = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = colors.strong
+      ..strokeWidth = 2.5 / min(scale, 1);
+    if (line case final n? when n < drawing.relations.length) {
+      final (a, b, sa, sb) = drawing.ends(drawing.relations[n]);
+      final reach = Drawing._reach(a, b, sa, sb);
+      canvas.drawPath(
+        Path()
+          ..moveTo(a.dx, a.dy)
+          ..cubicTo(a.dx + sa * reach, a.dy, b.dx + sb * reach, b.dy, b.dx, b.dy),
+        pen,
+      );
+    }
+    if ((chosen, field) case (final i?, final f?) when i < drawing.tables.length && scale >= 0.4) {
+      final t = drawing.tables[i];
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(t.place.dx + 3, t.lineOf(f) - _line / 2, t.size.width - 6, _line),
+          const Radius.circular(4),
+        ),
+        pen..strokeWidth = 1.5,
+      );
+    }
+    if (pulled case (final i, final column, final to)) {
+      final t = drawing.tables[i], y = t.lineOf(column);
+      final from = Offset(to.dx < t.rect.center.dx ? t.rect.left : t.rect.right, y);
+      canvas
+        ..drawLine(from, to, pen..strokeWidth = 2)
+        ..drawCircle(to, 4, Paint()..color = colors.strong);
+    }
   }
 
   /// Tables move without the drawing being another.

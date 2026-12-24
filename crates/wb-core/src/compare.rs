@@ -18,6 +18,8 @@ pub struct Difference {
     pub state: &'static str,
     /// In words.
     pub what: Vec<String>,
+    /// Why it cannot be made so: the script is without it.
+    pub problem: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -238,8 +240,18 @@ pub fn compare(
             _ if what.is_empty() => "same",
             _ => "changed",
         };
-        out.tables.push(Difference { name: name.clone(), state, what });
-        if chosen && state != "same" {
+        // Those with more to them are made by their own words.
+        let own = new.clone().map(|mut t| {
+            t.indexes.retain(|i| !i.special || i.was.is_some());
+            t
+        });
+        let problem = match (&own, state) {
+            (Some(own), "new" | "changed") => design::script(kind, syntax, to, old, Some(own)).err(),
+            _ => None,
+        };
+        let fine = problem.is_none();
+        out.tables.push(Difference { name: name.clone(), state, what, problem: problem.unwrap_or_default() });
+        if chosen && fine && state != "same" {
             warnings.append(&mut said);
             pairs.push((old, new));
         }
@@ -322,4 +334,236 @@ pub fn compare(
     warnings.retain(|w| seen.insert(w.clone()));
     out.script.warnings = warnings;
     Ok(out)
+}
+
+/// The same type under another of its names.
+fn plainly(kind: Kind, t: &str) -> String {
+    let t = t.trim().to_ascii_lowercase().replace(", ", ",");
+    let (name, rest) = t.split_once('(').map_or((t.as_str(), String::new()), |(n, r)| (n, format!("({r}")));
+    let postgres = matches!(kind, Kind::Nucleus | Kind::Postgres);
+    let (name, rest) = match name.trim() {
+        // How wide it is shown.
+        "int" | "integer" | "bigint" | "smallint" | "tinyint" | "mediumint"
+            if kind == Kind::Mariadb && !rest.starts_with("(1)") =>
+        {
+            (name.trim(), rest.split_once(')').map_or(String::new(), |r| r.1.to_string()))
+        }
+        n => (n, rest),
+    };
+    let name = match name {
+        "int4" | "int" if postgres => "integer",
+        "integer" if !postgres => "int",
+        "int8" if postgres => "bigint",
+        "int2" if postgres => "smallint",
+        "bool" if postgres => "boolean",
+        "float8" if postgres => "double precision",
+        "float4" if postgres => "real",
+        "decimal" if postgres => "numeric",
+        "numeric" if !postgres => "decimal",
+        "character varying" => "varchar",
+        "character" => "char",
+        "timestamp with time zone" if postgres => "timestamptz",
+        "timestamp without time zone" => "timestamp",
+        n => n,
+    };
+    format!("{name}{rest}")
+}
+
+/// What was drawn, called as the database would call it: names it takes in
+/// capitals are so, types by the names it has for them.
+fn settled(kind: Kind, syntax: &Syntax, plan: &[TableDesign], to: &[TableDesign]) -> Vec<TableDesign> {
+    let capitals = syntax.plain == crate::sql::Plain::Upper;
+    let fold = |n: &str, known: bool| {
+        let plain = n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if capitals && plain && !known { n.to_ascii_uppercase() } else { n.to_string() }
+    };
+    let table = |n: &str| fold(n, to.iter().any(|t| t.name == n));
+    let column = |t: &str, n: &str| {
+        let there = to.iter().find(|x| x.name == table(t));
+        fold(n, there.is_some_and(|x| x.columns.iter().any(|c| c.name == n)))
+    };
+    let mut plan = plan.to_vec();
+    for t in &mut plan {
+        let own = t.name.clone();
+        t.name = table(&own);
+        let all = |names: &mut Vec<String>, of: &str| {
+            for n in names.iter_mut().filter(|n| !n.starts_with('(')) {
+                *n = column(of, n);
+            }
+        };
+        all(&mut t.key, &own);
+        for i in &mut t.indexes {
+            all(&mut i.columns, &own);
+        }
+        for k in &mut t.foreign_keys {
+            all(&mut k.columns, &own);
+            if k.to_schema.is_empty() {
+                let there = k.to.clone();
+                all(&mut k.to_columns, &there);
+                k.to = table(&there);
+            }
+        }
+        let there = to.iter().find(|x| x.name == t.name || Some(&x.name) == t.was.as_ref());
+        for c in &mut t.columns {
+            c.name = column(&own, &c.name);
+            let old = there.and_then(|t| {
+                let by = |n: &String| t.columns.iter().find(|o| o.name == *n);
+                by(&c.name).or_else(|| c.was.as_ref().and_then(by))
+            });
+            if let Some(o) = old
+                && plainly(kind, &o.type_name) == plainly(kind, &c.type_name)
+            {
+                c.type_name.clone_from(&o.type_name);
+            }
+        }
+        // MySQL makes an index for each relation itself, and refuses at once
+        // or in the end alike.
+        if let Some(there) = there.filter(|_| matches!(kind, Kind::Mysql | Kind::Mariadb)) {
+            let refuses = |a: &str| matches!(a, "" | "no action" | "restrict");
+            for k in &mut t.foreign_keys {
+                let old = there.foreign_keys.iter().find(|o| {
+                    (&o.columns, &o.to_schema, &o.to, &o.to_columns)
+                        == (&k.columns, &k.to_schema, &k.to, &k.to_columns)
+                });
+                if let Some(o) = old {
+                    for (a, b) in [(&mut k.on_delete, &o.on_delete), (&mut k.on_update, &o.on_update)] {
+                        if refuses(a) && refuses(b) {
+                            a.clone_from(b);
+                        }
+                    }
+                }
+            }
+            for i in there.indexes.iter().filter(|i| !i.unique) {
+                let serves = t.foreign_keys.iter().any(|k| k.columns == i.columns);
+                if serves && !t.indexes.iter().any(|o| o.columns == i.columns || o.name == i.name) {
+                    t.indexes.push(i.clone());
+                }
+            }
+        }
+    }
+    plan
+}
+
+/// What makes `to` as it was planned. Unlike two schemas, a plan knows what
+/// its tables and columns were called when it took them from the database: a
+/// new name is a new name, not a table lost and another made.
+pub fn planned(
+    kind: Kind,
+    syntax: &Syntax,
+    plan: &[TableDesign],
+    to: &[TableDesign],
+    only: Option<&[String]>,
+) -> Result<Comparison, String> {
+    let plan = settled(kind, syntax, plan, to);
+    for (i, t) in plan.iter().enumerate() {
+        if plan[..i].iter().any(|o| o.name == t.name) {
+            return Err(format!("two tables are called {}", t.name));
+        }
+    }
+    let mut now = to.to_vec();
+    let mut out = Script::default();
+    let mut said: Vec<(String, Vec<String>, Script)> = Vec::new();
+    for t in &plan {
+        let free = |n: &str| !to.iter().any(|o| o.name == n);
+        let was = t
+            .was
+            .as_ref()
+            .filter(|w| **w != t.name && !free(w) && free(&t.name) && !plan.iter().any(|p| p.name == **w));
+        let Some(at) = to.iter().position(|o| o.name == *was.unwrap_or(&t.name)) else { continue };
+        let old = &to[at];
+        let mut names: Vec<(String, String)> = Vec::new();
+        for c in &t.columns {
+            let has = |n: &String| old.columns.iter().any(|o| o.name == *n);
+            if let Some(w) = c.was.as_ref().filter(|w| **w != c.name)
+                && has(w)
+                && !has(&c.name)
+                && !t.columns.iter().any(|o| o.name == *w)
+                && !names.iter().any(|(o, _)| o == w)
+            {
+                names.push((w.clone(), c.name.clone()));
+            }
+        }
+        if was.is_none() && names.is_empty() {
+            continue;
+        }
+        let called = |list: &mut Vec<String>| {
+            for n in list {
+                if let Some((_, new)) = names.iter().find(|(o, _)| o == n) {
+                    n.clone_from(new);
+                }
+            }
+        };
+        let mut new = old.clone();
+        new.name.clone_from(&t.name);
+        for c in &mut new.columns {
+            if let Some((_, n)) = names.iter().find(|(o, _)| *o == c.name) {
+                c.name.clone_from(n);
+            }
+        }
+        called(&mut new.key);
+        for i in &mut new.indexes {
+            called(&mut i.columns);
+        }
+        for k in &mut new.foreign_keys {
+            called(&mut k.columns);
+            if k.to_schema.is_empty() && k.to == old.name {
+                k.to.clone_from(&t.name);
+                called(&mut k.to_columns);
+            }
+        }
+        let mut what = Vec::new();
+        if let Some(w) = was {
+            what.push(format!("it was called {w}"));
+        }
+        what.extend(names.iter().map(|(o, n)| format!("{n} was called {o}")));
+        let mut script = Script::default();
+
+        // One that others refer to by its new name has it by then.
+        let needed = |o: &[String]| {
+            o.contains(&t.name)
+                || plan.iter().any(|p| o.contains(&p.name) && p.foreign_keys.iter().any(|k| k.to == t.name))
+        };
+        if only.is_none_or(needed) {
+            script = design::script(kind, syntax, to, Some(old), Some(&new))
+                .map_err(|e| format!("{}: {e}", old.name))?;
+        }
+        said.push((t.name.clone(), what, script));
+        // From here on it is as if it had been called so.
+        new.was = Some(new.name.clone());
+        for c in &mut new.columns {
+            c.was = Some(c.name.clone());
+        }
+        for (i, o) in now.iter_mut().enumerate() {
+            for k in o.foreign_keys.iter_mut().filter(|k| k.to_schema.is_empty() && k.to == old.name) {
+                k.to.clone_from(&t.name);
+                called(&mut k.to_columns);
+            }
+            if i == at {
+                let relations = std::mem::take(&mut o.foreign_keys);
+                *o = new.clone();
+                // Others' new names in them stay.
+                for (k, had) in o.foreign_keys.iter_mut().zip(relations) {
+                    if k.to != t.name {
+                        (k.to, k.to_columns) = (had.to, had.to_columns);
+                    }
+                }
+            }
+        }
+    }
+    let mut c = compare(kind, syntax, &plan, &now, only)?;
+    for (name, what, script) in said {
+        if let Some(d) = c.tables.iter_mut().find(|d| d.name == name) {
+            d.state = "changed";
+            d.what.splice(0..0, what);
+            if !d.problem.is_empty() {
+                continue;
+            }
+        }
+        out.statements.extend(script.statements);
+        out.warnings.extend(script.warnings);
+    }
+    out.statements.append(&mut c.script.statements);
+    out.warnings.append(&mut c.script.warnings);
+    c.script = out;
+    Ok(c)
 }

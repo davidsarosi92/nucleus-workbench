@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/agents.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
@@ -320,6 +321,37 @@ void main() {
       );
       app.close(like);
       await t.pump();
+      for (final c in [...app.saved]) {
+        await app.save(id: c.id, name: c.name, favourite: c.favourite, target: {...c.target, 'agents': 'ask'});
+      }
+      await app.save(
+        name: 'For agents, a name that is long too',
+        favourite: false,
+        target: {'driver': 'local', 'path': ':memory:for-agents', 'agents': 'ask', 'mark': 'production'},
+      );
+      await app.agents.turn(true, port: 0);
+      expect(app.agents.trouble, isNull);
+      final asked = agent(app.agents, 'execute', {
+        'connection': 'For agents, a name that is long too',
+        'sql': 'DROP TABLE IF EXISTS a_table_with_a_very_long_name_for_a_narrow_panel;\nDELETE FROM b',
+        'why': 'A reason that goes on for longer than one line of a telephone, as reasons often do.',
+      });
+      await t.until('the request', () => app.agents.waiting.isNotEmpty);
+      await look('an agent asks');
+      await dialog('agents', (c) => AgentsPage.show(c, app));
+      await dialog(
+        'an agent refused',
+        (c) => AgentsPage.show(c, app),
+        then: () async {
+          await t.ensureVisible(find.text('Refuse…'));
+          await t.pump();
+          await t.tap(find.text('Refuse…'));
+          await t.pump();
+        },
+      );
+      app.agents.answer(app.agents.waiting.first['id'] as String, false);
+      await asked;
+      await app.agents.turn(false);
       await dialog('as it was', (c) => showPast(c, w, table));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
       await dialog(
@@ -355,6 +387,72 @@ void main() {
           final page = t.state<DiagramPageState>(find.byType(DiagramPage));
           await t.until('the drawing', () => page.drawing != null);
           page.go(table.name);
+        },
+      );
+      DesignerPageState designer() => t.state<DesignerPageState>(find.byType(DesignerPage));
+      await dialog('designer, empty', (c) => DesignerPage.show(c, app, w));
+      await dialog(
+        'designer, tables to take',
+        (c) => DesignerPage.show(c, app, w),
+        then: () async {
+          designer().take().ignore();
+          await t.until('the question', () => find.text('All of them').evaluate().isNotEmpty);
+          await t.pump(const Duration(milliseconds: 400));
+        },
+      );
+      Navigator.of(t.element(find.byType(Home, skipOffstage: false)), rootNavigator: true).pop();
+      await t.pump(const Duration(milliseconds: 500));
+      Plan drawn() {
+        final a = PlanTable({
+          'name': table.name,
+          'columns': [
+            {'name': 'a_field_with_a_long_name_too', 'type_name': 'timestamp with time zone'},
+          ],
+          'key': ['a_field_with_a_long_name_too'],
+        }, Offset.zero);
+        final b = PlanTable({'name': 'b', 'key': <String>[]}, const Offset(500, 200));
+        final p = Plan('nucleus', [a, b]);
+        p.refer(b, a);
+        return p;
+      }
+
+      for (final (what, column, act) in [
+        ('a table chosen', null, null),
+        ('a field chosen', 'a_field_with_a_long_name_too', null),
+        ('a table to be tapped', null, 'Refers to…'),
+        ('a field typed', 'a_field_with_a_long_name_too', 'Rename, retype'),
+      ]) {
+        await dialog(
+          'designer, $what',
+          (c) => DesignerPage.show(c, app, w, plan: drawn()),
+          then: () async {
+            await t.pump(const Duration(milliseconds: 300));
+            final paper = t.getTopLeft(find.byType(DesignerPage)) + const Offset(0, kToolbarHeight);
+            await t.tapAt(paper + designer().on(table.name, column) + const Offset(30, 0));
+            await t.pump(const Duration(milliseconds: 100));
+            expect(designer().chosen?.name, table.name);
+            if (act != null) await t.tap(find.text(act));
+            await t.pump(const Duration(milliseconds: 100));
+          },
+        );
+      }
+      await dialog(
+        'designer, a relation chosen',
+        (c) => DesignerPage.show(c, app, w, plan: drawn()),
+        then: () async {
+          await t.pump(const Duration(milliseconds: 300));
+          designer().line = 0;
+          designer().change(() {});
+          await t.pump();
+          expect(find.textContaining('on delete:'), findsOneWidget);
+        },
+      );
+      await dialog(
+        'a diagram applied',
+        (c) => ComparePage.apply(c, app, w, drawn().designs),
+        then: () async {
+          final page = t.state<ComparePageState>(find.byType(ComparePage));
+          await t.until('the look', () => !page.busy && page.found != null, told: () => '${page.error}');
         },
       );
       await t.run('CREATE ROLE a_role_with_quite_a_long_name_for_a_window WITH LOGIN');

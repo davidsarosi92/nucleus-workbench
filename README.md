@@ -36,7 +36,9 @@ through their makers' drivers.
   offered to be kept.  They are shared as plain `.sql` files.
 - **Tables designed** — columns, keys, indexes, relations, checks — with
   the SQL in sight before it runs, and **the schema drawn** as a diagram
-  that arranges itself, saved as SVG or PNG.
+  that arranges itself, saved as SVG or PNG.  **Or drawn first**: tables,
+  fields and relations put on paper with the mouse or by taps, kept as a file,
+  and applied when they are right.
 - **Rows changed in place**: type over a cell, add or delete rows, look at
   the SQL, and all of it is saved or none.  Results are filtered and
   searched without asking the server again.
@@ -47,6 +49,10 @@ through their makers' drivers.
 - **The server looked after**: its load as it changes, who is connected and
   what they run, who holds up whom and the way out, users, roles and
   rights, and each database's own statistics.
+- **AI agents let in, on your terms**: Claude Code, Cursor and others reach
+  the connections you choose [through the workbench](docs/ai-agents.md).  They see
+  no password; what would change something waits for you, with its SQL and
+  the rows it finds.  On nucleus they work on a branch of their own.
 - **Nucleus's own**: live queries, tables as they were, branches, plans
   drawn, queries examined with fixes proposed, and a guided tour.
 - **Safe**: passwords in the system's keychain, TLS with client
@@ -58,8 +64,10 @@ through their makers' drivers.
 
 | | |
 |---|---|
-| ![A schema's diagram](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
+| ![A schema drawn before it is made](docs/screenshots/desktop-designer.png) | ![A schema's diagram](docs/screenshots/desktop-diagram-large.png) |
+| ![A schema's diagram, one table's relations](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
 | ![A server's load, one session waiting for another](docs/screenshots/desktop-load.png) | ![Its sessions](docs/screenshots/desktop-who-waits.png) |
+| ![An AI agent's change waiting for a decision](docs/screenshots/desktop-agents.png) | ![Two schemas compared](docs/screenshots/desktop-compare.png) |
 | ![A plan drawn](docs/screenshots/desktop-plan.png) | ![Dark](docs/screenshots/desktop-dark-server.png) |
 
 ## Databases
@@ -116,6 +124,7 @@ of nucleus**, or connect to a server.
 ## Documentation
 
 - [docs/guide.md](docs/guide.md): using it, with the keys
+- [docs/ai-agents.md](docs/ai-agents.md): AI agents let in, and what to know
 - [docs/databases.md](docs/databases.md): what each database can do, drivers,
   teaching it another
 - [DOCS.md](DOCS.md): how it is built, for those who change it

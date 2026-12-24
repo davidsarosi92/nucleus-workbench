@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/agents.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
@@ -168,6 +169,7 @@ void main() {
       await t.pump();
       await shot('connections');
       final app = t.app;
+      t.testTextInput.register();
       if (server != 0) {
         app.connect(
           'Webshop',
@@ -228,6 +230,17 @@ void main() {
         await shot('dark-connections');
         themeMode.value = ThemeMode.light;
         await t.pump(const Duration(milliseconds: 500));
+      }
+      if (server == 0) {
+        // What the pages after these are shown on.
+        final w = app.scratch('Webshop');
+        await t.until('it', () => w.linkState == 'ready');
+        await t.run('CREATE TABLE customers (id int PRIMARY KEY, name text, city text)');
+        await t.run(
+          'CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers (id), paid boolean)',
+        );
+        await t.run("INSERT INTO customers SELECT i, 'Customer ' || i, 'Pécs' FROM generate_series(1, 300) AS g(i)");
+        await t.until('its tables', () => w.tables.length == 2);
       }
       if (jdbc.isNotEmpty) {
         final d = await Core.slow({
@@ -377,6 +390,37 @@ void main() {
       await shot('compare');
       Navigator.pop(t.element(find.byType(ComparePage)));
       await t.pump(const Duration(milliseconds: 500));
+      await app.save(
+        name: 'Webshop',
+        favourite: true,
+        target: {'driver': 'local', 'path': ':memory:shop-of-agents', 'agents': 'ask', 'mark': 'production'},
+      );
+      final webshop = app.connect('Webshop', saved: app.saved.firstWhere((c) => c.name == 'Webshop').id);
+      await t.until('it', () => webshop.linkState == 'ready');
+      await t.run('CREATE TABLE products (id int PRIMARY KEY, name text, price numeric, stock int)');
+      await t.run("INSERT INTO products SELECT i, 'Product ' || i, i * 3, i % 50 FROM generate_series(1, 400) AS g(i)");
+      await app.agents.turn(true, port: 0);
+      await agent(app.agents, 'query', {
+        'connection': 'Webshop',
+        'sql': 'SELECT count(*), avg(price) FROM products WHERE stock = 0',
+      });
+      final asked = agent(app.agents, 'execute', {
+        'connection': 'Webshop',
+        'sql': 'UPDATE products\nSET price = round(price * 0.9, 2)\nWHERE stock > 40;',
+        'why': 'You asked for 10 % off what there is too much of.',
+      });
+      await t.until('the request', () => app.agents.waiting.isNotEmpty);
+      AgentsPage.show(t.element(find.byType(Home)), app).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      if (name == 'desktop') await shot('agents');
+      app.agents.answer(app.agents.waiting.first['id'] as String, true);
+      await asked;
+      await app.agents.turn(false);
+      Navigator.pop(t.element(find.byType(AgentsPage)));
+      await app.forget(app.saved.firstWhere((c) => c.name == 'Webshop'));
+      app.close(webshop);
+      await t.pump(const Duration(milliseconds: 500));
       app.close(like);
       app.show(changed);
       await t.pump(const Duration(milliseconds: 300));
@@ -426,6 +470,57 @@ void main() {
       await t.pump(const Duration(milliseconds: 300));
       await shot('diagram-chosen');
       Navigator.pop(t.element(find.byType(DiagramPage)));
+      await t.pump(const Duration(milliseconds: 500));
+      final int = large.design!['types'][0] as String;
+      Json table(String name, List<String> fields, List<String> to) => {
+        'name': name,
+        'columns': [
+          {'name': 'id', 'type_name': int},
+          for (final f in fields)
+            {'name': f.split(' ').first, 'type_name': f.split(' ').skip(1).join(' '), 'nullable': true},
+          for (final x in to) {'name': '${x}_id', 'type_name': int},
+        ],
+        'key': ['id'],
+        'foreign_keys': [
+          for (final x in to)
+            {
+              'columns': ['${x}_id'],
+              'to': x,
+              'to_columns': ['id'],
+              'on_delete': 'no action',
+              'on_update': 'no action',
+            },
+        ],
+      };
+      DesignerPage.show(
+        t.element(find.byType(Home)),
+        app,
+        large,
+        plan: Plan('nucleus', [
+          PlanTable(table('author', ['name text', 'born date'], []), const Offset(10, 40)),
+          PlanTable(
+            table('book', ['title text', 'published date', 'price numeric(12,2)'], ['author']),
+            const Offset(300, 10),
+          ),
+          PlanTable(table('member', ['name text', 'joined date'], []), const Offset(300, 240)),
+          PlanTable(
+            table('loan', ['since timestamptz', 'back timestamptz'], ['book', 'member']),
+            const Offset(620, 110),
+          ),
+        ]),
+      ).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('designer');
+      final designer = t.state<DesignerPageState>(find.byType(DesignerPage));
+      designer.addTable(const Offset(620, 330));
+      await t.pump(const Duration(milliseconds: 300));
+      await t.enterText(find.byType(TextField), 'shelf');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.enterText(find.byType(TextField), 'floor smallint');
+      await shot('designer-typing');
+      Navigator.of(t.element(find.byType(DesignerPage))).pop();
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       app

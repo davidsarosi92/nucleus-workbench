@@ -4,6 +4,8 @@
 /// Two schemas side by side, and one made like the other.
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
@@ -11,14 +13,25 @@ import 'design.dart';
 import 'model.dart';
 
 class ComparePage extends StatefulWidget {
-  const ComparePage(this.app, this.w, {super.key});
+  const ComparePage(this.app, this.w, {super.key, this.like, this.plan});
   final AppState app;
 
   /// The one to be changed.
   final Workspace w;
 
-  static Future<void> show(BuildContext context, AppState app, Workspace w) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ComparePage(app, w)));
+  /// A diagram it is to be made like, instead of another schema.
+  final List<Json>? plan;
+
+  /// Looks a plan over beside a database and makes it so; which one was
+  /// changed, if any.
+  static Future<Workspace?> apply(BuildContext context, AppState app, Workspace w, List<Json> plan) =>
+      Navigator.of(context).push(MaterialPageRoute<Workspace>(builder: (_) => ComparePage(app, w, plan: plan)));
+
+  /// The one it is to be like, if that is known.
+  final Workspace? like;
+
+  static Future<void> show(BuildContext context, AppState app, Workspace w, {Workspace? like}) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ComparePage(app, w, like: like)));
 
   @override
   State<ComparePage> createState() => ComparePageState();
@@ -35,7 +48,9 @@ class ComparePageState extends State<ComparePage> {
           for (final s in w.schemas.isEmpty ? [w.schema] : w.schemas) (w: w, schema: s),
   ];
   late Place to = places.firstWhere((p) => p.w == widget.w && p.schema == widget.w.schema, orElse: () => places.first);
-  late Place? from = places.where((p) => p != to).firstOrNull;
+  late Place? from =
+      places.where((p) => p.w == widget.like && p.schema == widget.like?.schema).firstOrNull ??
+      places.where((p) => p != to).firstOrNull;
 
   bool busy = false;
   String? error;
@@ -44,6 +59,12 @@ class ComparePageState extends State<ComparePage> {
 
   /// Those to be made alike.
   Set<String> chosen = {};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.plan != null) unawaited(compare());
+  }
 
   Future<List<Json>> _designs(Place p) async =>
       (await Core.slow({'op': 'design', 'conn': p.w.conn, 'schema': p.schema}) as List).cast<Json>();
@@ -54,9 +75,10 @@ class ComparePageState extends State<ComparePage> {
       error = found = null;
     });
     try {
-      final both = await Future.wait([_designs(from!), _designs(to)]);
-      _from = both[0];
-      _to = both[1];
+      final plan = widget.plan;
+      final both = await Future.wait([if (plan == null) _designs(from!), _designs(to)]);
+      _from = plan ?? both.first;
+      _to = both.last;
       await _look(null);
       chosen = {
         for (final t in found!['tables'] as List)
@@ -71,7 +93,14 @@ class ComparePageState extends State<ComparePage> {
   }
 
   Future<void> _look(Set<String>? only) async {
-    final r = await Core.slow({'op': 'compare', 'conn': to.w.conn, 'from': _from, 'to': _to, 'only': ?only?.toList()});
+    final r = await Core.slow({
+      'op': 'compare',
+      'plan': widget.plan != null,
+      'conn': to.w.conn,
+      'from': _from,
+      'to': _to,
+      'only': ?only?.toList(),
+    });
     found = r as Json;
   }
 
@@ -115,7 +144,7 @@ class ComparePageState extends State<ComparePage> {
     );
     if (yes != true || !mounted) return;
     setState(() => busy = true);
-    await applyDesign(
+    final made = await applyDesign(
       context,
       widget.app,
       to.w,
@@ -123,7 +152,9 @@ class ComparePageState extends State<ComparePage> {
       sql: sql,
       done: '${_name(to)} is changed.',
     );
-    if (mounted) await compare();
+    if (!mounted) return;
+    if (made && widget.plan != null) return Navigator.pop(context, to.w);
+    await compare();
   }
 
   static String _name(Place p) => p.schema.isEmpty || p.w.schemas.length < 2 ? p.w.title : '${p.w.title} · ${p.schema}';
@@ -155,14 +186,15 @@ class ComparePageState extends State<ComparePage> {
     final name = t['name'] as String;
     final (word, colour) = switch (t['state']) {
       'new' => ('is made', Colors.green.shade700),
+      'gone' when widget.plan != null && !chosen.contains(name) => ('is not on the diagram and stays', c.outline),
       'gone' => ('is dropped with its rows', c.error),
       _ => ('is changed', c.primary),
     };
     return CheckboxListTile(
       dense: true,
       controlAffinity: ListTileControlAffinity.leading,
-      value: chosen.contains(name),
-      onChanged: busy ? null : (on) => choose(name, on!),
+      value: chosen.contains(name) && t['problem'] == '',
+      onChanged: busy || t['problem'] != '' ? null : (on) => choose(name, on!),
       title: Text.rich(
         TextSpan(
           text: '$name ',
@@ -174,7 +206,20 @@ class ComparePageState extends State<ComparePage> {
           ],
         ),
       ),
-      subtitle: (t['what'] as List).isEmpty ? null : Text((t['what'] as List).join('\n')),
+      subtitle: (t['what'] as List).isEmpty && t['problem'] == ''
+          ? null
+          : Text.rich(
+              TextSpan(
+                text: (t['what'] as List).join('\n'),
+                children: [
+                  if (t['problem'] case final String why when why != '')
+                    TextSpan(
+                      text: '${(t['what'] as List).isEmpty ? '' : '\n'}It cannot be made so: $why.',
+                      style: TextStyle(color: c.error),
+                    ),
+                ],
+              ),
+            ),
     );
   }
 
@@ -187,9 +232,9 @@ class ComparePageState extends State<ComparePage> {
         if (t['state'] != 'same') t,
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Compare schemas')),
+      appBar: AppBar(title: Text(widget.plan == null ? 'Compare schemas' : 'Apply the diagram')),
       body: SafeArea(
-        child: places.length < 2
+        child: places.length < 2 && widget.plan == null
             ? const Center(
                 child: Padding(
                   padding: EdgeInsets.all(24),
@@ -207,10 +252,10 @@ class ComparePageState extends State<ComparePage> {
                     runSpacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      _pick('Make this', to, (p) => to = p),
-                      _pick('like this', from, (p) => from = p),
+                      _pick(widget.plan == null ? 'Make this' : 'Make it in', to, (p) => to = p),
+                      if (widget.plan == null) _pick('like this', from, (p) => from = p),
                       FilledButton(
-                        onPressed: busy || from == null || from == to ? null : compare,
+                        onPressed: busy || widget.plan == null && (from == null || from == to) ? null : compare,
                         child: const Text('Compare'),
                       ),
                       Text('Tables only, not their rows.', style: TextStyle(color: c.outline, fontSize: 12)),
@@ -238,13 +283,14 @@ class ComparePageState extends State<ComparePage> {
                             onPressed: busy || to.w.readOnly ? null : apply,
                             child: Text('Change ${_name(to)}…'),
                           ),
-                          OutlinedButton(
-                            onPressed: () {
-                              widget.app.page(to.w, sql, schema: to.schema);
-                              Navigator.pop(context);
-                            },
-                            child: const Text('Open as SQL'),
-                          ),
+                          if (widget.plan == null)
+                            OutlinedButton(
+                              onPressed: () {
+                                widget.app.page(to.w, sql, schema: to.schema);
+                                Navigator.pop(context);
+                              },
+                              child: const Text('Open as SQL'),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 8),

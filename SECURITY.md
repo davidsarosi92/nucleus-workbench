@@ -38,10 +38,12 @@ anything that could reveal them, in the log, a file or an error; the
 checks of servers' certificates and of SSH servers' keys; what a server, a result or a file opened
 could make the app do beyond showing it; statements run that the user did
 not ask for; files left readable by others, temporary ones and exports
-among them; and the store of drivers, which must not load a file that was
+among them; the gate for AI agents: getting in without its key or from a
+web page, a connection reached that was not let, a change run that was not
+approved; and the store of drivers, which must not load a file that was
 changed after it was added.
 
-Out of scope: what a driver the user added does by itself — it is its
+Out of scope: what an agent does with what it was let to read; what a driver the user added does by itself — it is its
 maker's program and runs with the user's rights, as the app says when one
 is added; a backup or an export read by someone who may read the folder it
 was saved in — they are plain text by design; and what needs control of

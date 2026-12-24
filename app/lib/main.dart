@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'closing.dart';
 import 'compare.dart';
 import 'connections.dart';
+import 'agents.dart';
 import 'core.dart';
 import 'design.dart';
 import 'diagram.dart';
@@ -83,6 +84,7 @@ class HomeState extends State<Home> {
     super.initState();
     _life = AppLifecycleListener(onExitRequested: leave);
     app.tell = (text) => mounted ? say(context, text) : null;
+    app.compare = (to, like) => mounted ? ComparePage.show(context, app, to, like: like) : null;
     app.ask = (title, text, go) async {
       if (!mounted) return false;
       final yes = await showDialog<bool>(
@@ -213,6 +215,7 @@ class HomeState extends State<Home> {
             child: Column(
               children: [
                 if (!touch) _Tabs(app),
+                AgentsBar(app),
                 Expanded(
                   // All kept, so each is found as it was left.
                   child: IndexedStack(
@@ -382,6 +385,8 @@ class MoreMenu extends StatelessWidget {
         ),
       PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: const Text('Diagram')),
       if (w.design != null)
+        PopupMenuItem(value: () => DesignerPage.show(context, app, w), child: const Text('Design a diagram…')),
+      if (w.design != null)
         PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
       if (w.design != null)
         PopupMenuItem(
@@ -402,6 +407,7 @@ class MoreMenu extends StatelessWidget {
         PopupMenuItem(value: () => showRunFile(context, app, w), child: const Text('Load a backup or run a file…')),
         const PopupMenuDivider(),
       ],
+      if (hasAgents) PopupMenuItem(value: () => AgentsPage.show(context, app), child: const Text('AI agents')),
       PopupMenuItem(value: () => SettingsPage.show(context, app), child: const Text('Settings')),
       if (w.views.isNotEmpty) const PopupMenuDivider(),
       for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),

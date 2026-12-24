@@ -3073,6 +3073,7 @@ dependencies = [
  "calamine",
  "encoding_rs",
  "flate2",
+ "getrandom 0.4.4",
  "keyring",
  "nucleus-client",
  "nucleus-embedded",
@@ -3096,6 +3097,13 @@ dependencies = [
  "serde",
  "serde_json",
  "wb-core",
+]
+
+[[package]]
+name = "wb-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

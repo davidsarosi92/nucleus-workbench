@@ -33,21 +33,7 @@ pub struct Library {
     root: PathBuf,
 }
 
-/// The workbench's own folder on this system.
-pub fn data_dir() -> Result<PathBuf, String> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(d) = var("WORKBENCH_DATA") {
-        return Ok(d);
-    }
-    let base = if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library/Application Support"))
-    } else if cfg!(windows) {
-        var("LOCALAPPDATA")
-    } else {
-        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
-    };
-    base.map(|b| b.join("nucleus-workbench")).ok_or_else(|| "no folder for the app's data".into())
-}
+pub use crate::place::data_dir;
 
 /// Makes a folder only this user may enter.
 pub(crate) fn private_dir(p: &Path) -> io::Result<()> {

@@ -161,6 +161,8 @@ columns.  A cell that cannot be changed says why when it is opened.
   lost.
 - **Diagram** draws the schema.  Tables can be dragged, found, and one's
   relations lit; it is saved as SVG or PNG.
+- **Design a diagram…** is paper for a schema that is not there yet, or not
+  so: [below](#a-schema-drawn).
 - **Views, functions, procedures, triggers…** are under the tables, in a
   line that opens: those the database has (nucleus: materialized views,
   sequences and types).  A click opens one's SQL on a page of its own, so
@@ -180,6 +182,30 @@ columns.  A cell that cannot be changed says why when it is opened.
   What the other database has no equal for is named in the report: such an
   index, default or check is left out, never guessed at.  Views, functions
   and triggers are not taken.
+
+### A schema drawn
+
+**Design a diagram…** (the Schema menu, or ⋯) opens an empty paper;
+**Change it on paper…** on the diagram's page takes the schema's tables onto
+one.  The database stays as it is until you apply the plan.
+
+- **Tables**: the button at the top, or a double click on the paper.  Type
+  its name, then a field on each line, as `price numeric(12,2)`; an empty
+  line ends it.
+- **Fields**: a double click on one renames or retypes it.  What refers to it
+  follows.
+- **Relations**: draw a line with the mouse from one field to another; from
+  which end does not matter, the key is found.  By taps, as on a phone: tap a
+  field, **Refers to…**, then the other.  From a table, **Refers to…** makes
+  the field as well, and **Many to many…** a table between the two.
+- **Everything…** opens the whole table: indexes, checks, defaults.
+- **Take back** (⌘Z) and **Do again** (⇧⌘Z) for every step.
+- **Save** writes a small text file (`….diagram.json`) that git can compare.
+  On a phone the app keeps it.  It is for one kind of database.
+- **Apply…** compares the plan with the database, of this connection or
+  another of its kind, and shows the SQL.  A new name is a new name: the rows
+  stay.  A table that is not on the diagram stays too, unless you tick it.
+  What would lose rows is said before you agree.
 
 ## The server
 

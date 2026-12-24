@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import 'agents.dart';
 import 'core.dart';
 import 'editor.dart';
 import 'edits.dart';
@@ -312,6 +313,12 @@ class AppState extends ChangeNotifier {
   Future<bool> Function(String title, String text, String go)? ask;
   void Function(String)? tell;
 
+  /// Shows how the tables of `to` differ from those of `like`.
+  void Function(Workspace to, Workspace like)? compare;
+
+  /// The gate for AI agents.
+  late final agents = Agents(this);
+
   /// Statements that touch every row, or drop something, are asked about.
   bool asks = true;
 
@@ -354,6 +361,7 @@ class AppState extends ChangeNotifier {
       trouble = e.message;
     }
     if (!_disposed) notifyListeners();
+    if (trouble == null && !_disposed) await agents.start();
   }
 
   Future<void> _reload() async {
@@ -411,6 +419,12 @@ class AppState extends ChangeNotifier {
     await Core.slow({'op': 'clear_log'});
     log = [];
     if (!_disposed) notifyListeners();
+  }
+
+  /// What the core has written down itself.
+  void recorded(List<LogEntry> all) {
+    log = [...all, ...log.take(1999)];
+    notifyListeners();
   }
 
   void record(LogEntry e) {
@@ -498,6 +512,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    agents.dispose();
     for (final w in open) {
       w.dispose();
     }

@@ -139,6 +139,9 @@ abstract final class Core {
   /// secrets.
   static String log(Map<String, Object?> entry) => _ask({'op': 'log', 'entry': entry}) as String;
 
+  /// A call that is quick.
+  static dynamic ask(Map<String, Object?> request) => _ask(request);
+
   /// A call that may use the disk, on an isolate of its own.
   static Future<dynamic> slow(Map<String, Object?> request) => Isolate.run(() => _ask(request));
 

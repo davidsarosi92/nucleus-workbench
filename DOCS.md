@@ -21,6 +21,7 @@
 | `crates/wb-core` | connections, drivers, results, SQL: all that is not drawing |
 | `crates/wb-core/java` | the host that runs JDBC drivers, a process of its own |
 | `crates/wb-ffi` | the core's C interface |
+| `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
 | `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
 | `scripts/cla.py` | the check of the licence agreement |
@@ -58,11 +59,12 @@
 | `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
 | `import` | CSV, Excel and JSON read row by row, types guessed, into a table |
+| `gate`, `place` | AI agents: an MCP server on `127.0.0.1`, both of its protocol's eras; its tools, the changes that wait for the user; where its port and key are written |
 | `tunnel` | a database behind an SSH server, whose key must be known |
 | `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
 | `design` | a table as data, and the statements that make or change it, by database |
 | `objects` | views, functions, procedures, triggers: listed, and told as the script that makes them again |
-| `compare` | two schemas' designs, and the statements that make one like the other |
+| `compare` | two schemas’ designs, and the statements that make one like the other; a diagram’s plan the same way, its new names told from lost tables |
 | `diagram` | the schema's layout, and its SVG |
 | `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
 | `migrate` | tables from one database into another |

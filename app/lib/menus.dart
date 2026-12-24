@@ -19,6 +19,7 @@ import 'compare.dart';
 import 'design.dart';
 import 'diagram.dart';
 import 'closing.dart';
+import 'agents.dart';
 import 'model.dart';
 import 'objects.dart';
 import 'queries.dart';
@@ -83,6 +84,7 @@ class Menus extends StatelessWidget {
             item('Load a backup or run a file…', () => showRunFile(context, app, w!), on: w != null),
           ],
         [item('Copy tables to another database…', () => showMigrate(context, app, w!), on: w != null)],
+        if (hasAgents) [item('AI agents…', () => AgentsPage.show(context, app))],
         [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
       ],
       'Query': [
@@ -128,6 +130,7 @@ class Menus extends StatelessWidget {
             on: w != null,
             keys: _keys(LogicalKeyboardKey.keyD),
           ),
+          item('Design a diagram…', () => DesignerPage.show(context, app, w!), on: w?.design != null),
           item('Compare with another schema…', () => ComparePage.show(context, app, w!), on: w?.design != null),
           item('New table…', () => DesignPage.show(context, app, w!), on: w?.design != null),
         ],

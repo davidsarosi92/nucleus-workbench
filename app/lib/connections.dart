@@ -10,6 +10,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'agents.dart';
 import 'core.dart';
 import 'marks.dart';
 import 'export.dart';
@@ -116,6 +117,12 @@ class ConnectionsPage extends StatelessWidget {
                       ),
                     ),
                   OutlinedButton(onPressed: () => Tour.start(app), child: const Text('Tour of nucleus')),
+                  if (hasAgents)
+                    OutlinedButton.icon(
+                      onPressed: () => AgentsPage.show(context, app),
+                      icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                      label: const Text('AI agents'),
+                    ),
                   IconButton(
                     tooltip: 'Settings',
                     icon: const Icon(Icons.settings_outlined),
@@ -336,7 +343,15 @@ class _ConnectionFormState extends State<ConnectionForm> {
         if (_sshSecret.text.isNotEmpty || widget.edit == null) 'secret': _sshSecret.text,
       };
     }
-    return t == null ? null : {...t, if (_mark != null) 'mark': _mark, if (_readOnly) 'read_only': true};
+    return t == null
+        ? null
+        : {
+            ...t,
+            if (_mark != null) 'mark': _mark,
+            if (_readOnly) 'read_only': true,
+            // Set on the page of agents.
+            'agents': ?_t['agents'],
+          };
   }
 
   Map<String, Object?>? _place() {

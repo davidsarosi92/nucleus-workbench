@@ -251,6 +251,9 @@ struct ConnState {
     caps: Caps,
     catalog: Arc<Catalog>,
     catalog_version: u64,
+    /// How often it was asked to be read anew, and how many of these are over.
+    asked: u64,
+    refreshed: u64,
     running: Option<Arc<Run>>,
     /// The session is in a statement, whoever still waits for it.
     inside: bool,
@@ -271,6 +274,8 @@ pub struct ConnStatus {
     pub caps: Caps,
     /// Grows when the catalog was read anew.
     pub catalog_version: u64,
+    /// Which [`Conn::refresh`] is over, by its number.
+    pub refreshed: u64,
 }
 
 enum Order {
@@ -307,6 +312,8 @@ impl Conn {
             caps: Caps::default(),
             catalog: Arc::default(),
             catalog_version: 0,
+            asked: 0,
+            refreshed: 0,
             running: None,
             inside: false,
             canceller: None,
@@ -339,8 +346,12 @@ impl Conn {
         run
     }
 
-    pub fn refresh(&self) {
+    /// Has the catalog read anew; its number among those asked for.
+    pub fn refresh(&self) -> u64 {
+        let mut s = lock(&self.state);
+        s.asked += 1;
         let _ = self.orders.send(Order::Catalog);
+        s.asked
     }
 
     pub fn choose_schema(&self, name: &str) {
@@ -444,6 +455,7 @@ impl Conn {
             server: s.server.clone(),
             caps: s.caps.clone(),
             catalog_version: s.catalog_version,
+            refreshed: s.refreshed,
         }
     }
 }
@@ -499,12 +511,12 @@ impl Worker {
                 continue;
             }
             match order {
-                Order::Catalog if self.session.is_some() => self.read_catalog(),
                 // Asked for with no connection: a wish to have one again.
                 Order::Catalog => {
-                    if self.connect().is_ok() {
+                    if self.session.is_some() || self.connect().is_ok() {
                         self.read_catalog();
                     }
+                    lock(&self.state).refreshed += 1;
                 }
                 Order::Schema(name) => self.choose_schema(name),
                 Order::Run(r) => self.execute(&r),
