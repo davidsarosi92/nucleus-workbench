@@ -57,48 +57,52 @@ class TourCard extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
       decoration: BoxDecoration(color: c.secondaryContainer, borderRadius: BorderRadius.circular(8)),
+      // Never more than a part of the page, however large the letters.
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.38),
       child: DefaultTextStyle.merge(
         style: TextStyle(color: c.onSecondaryContainer),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(tour.step.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                ),
-                Text('${tour.at + 1} of ${tour.steps.length}', style: const TextStyle(fontSize: 12)),
-                IconButton(
-                  tooltip: 'Leave the tour',
-                  icon: const Icon(Icons.close, size: 16),
-                  onPressed: () {
-                    w.tour = null;
-                    w.poll();
-                  },
-                ),
-              ],
-            ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: (MediaQuery.sizeOf(context).height * 0.1).clamp(32, 96)),
-              child: SingleChildScrollView(child: Text(tour.step.text, style: const TextStyle(fontSize: 13))),
-            ),
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              children: [
-                FilledButton(onPressed: w.running ? null : w.executeAll, child: const Text('Run this step')),
-                TextButton(
-                  onPressed: tour.at == 0 || w.running ? null : () => _go(tour.at - 1),
-                  child: const Text('Back'),
-                ),
-                TextButton(
-                  onPressed: tour.at + 1 == tour.steps.length || w.running ? null : () => _go(tour.at + 1),
-                  child: const Text('Next'),
-                ),
-              ],
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(tour.step.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  Text('${tour.at + 1} of ${tour.steps.length}', style: const TextStyle(fontSize: 12)),
+                  IconButton(
+                    tooltip: 'Leave the tour',
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () {
+                      w.tour = null;
+                      w.poll();
+                    },
+                  ),
+                ],
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: (MediaQuery.sizeOf(context).height * 0.1).clamp(32, 96)),
+                child: SingleChildScrollView(child: Text(tour.step.text, style: const TextStyle(fontSize: 13))),
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton(onPressed: w.running ? null : w.executeAll, child: const Text('Run this step')),
+                  TextButton(
+                    onPressed: tour.at == 0 || w.running ? null : () => _go(tour.at - 1),
+                    child: const Text('Back'),
+                  ),
+                  TextButton(
+                    onPressed: tour.at + 1 == tour.steps.length || w.running ? null : () => _go(tour.at + 1),
+                    child: const Text('Next'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

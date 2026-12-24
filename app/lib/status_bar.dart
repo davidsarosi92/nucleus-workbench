@@ -7,6 +7,12 @@ import 'closing.dart';
 import 'core.dart';
 import 'model.dart';
 
+/// Room for one part of a page at a time: a phone, upright or on its side.
+bool small(BuildContext context) {
+  final s = MediaQuery.sizeOf(context);
+  return s.width < 700 || s.height < 440;
+}
+
 String duration(int ms) => switch (ms) {
   < 1000 => '$ms ms',
   < 60000 => '${(ms / 1000).toStringAsFixed(1)} s',
@@ -21,7 +27,7 @@ String count(int n) => n.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'
 /// Says something for a moment, above the status bar: its Stop stays free.
 void say(BuildContext context, String text, {SnackBarAction? action}) {
   if (!context.mounted) return;
-  final phone = MediaQuery.sizeOf(context).width < 700;
+  final phone = small(context);
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(

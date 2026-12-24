@@ -154,7 +154,7 @@ class HomeState extends State<Home> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: app,
     builder: (context, _) {
-      final touch = MediaQuery.sizeOf(context).width < 700;
+      final touch = small(context);
       final active = app.active;
       return Scaffold(
         appBar: touch
@@ -597,7 +597,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
   void _changed() {
     if (w.refused != _refused) {
       _refused = w.refused;
-      if (_tab != 1 && MediaQuery.sizeOf(context).width < 700) show(1); // where the values are given
+      if (_tab != 1 && small(context)) show(1); // where the values are given
     }
     if (w.run == _run) return;
     _run = w.run;
@@ -767,7 +767,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
 
   @override
   Widget build(BuildContext context) {
-    final touch = MediaQuery.sizeOf(context).width < 700;
+    final touch = small(context);
     return ListenableBuilder(
       listenable: w,
       builder: (context, _) => Column(
