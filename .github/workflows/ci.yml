@@ -70,7 +70,7 @@ jobs:
           echo "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3  $RUNNER_TEMP/h2.jar" | sha256sum -c
           echo "a3f53a2aa15ae9425a9e793bbe9c8e5288febeb4b65ef5c1a4e80d4c2045cf08  $RUNNER_TEMP/sqlite.jar" | sha256sum -c
           echo "f327f63e15e49b827966756d8ccc504f615e6abc382b131dcade415b4a920421  $RUNNER_TEMP/duckdb.jar" | sha256sum -c
-          curl -fsSL https://github.com/davidsarosi92/nucleus/releases/download/v0.4.7/nucleus-0.4.7-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          curl -fsSL https://github.com/davidsarosi92/nucleus/releases/download/v0.4.8/nucleus-0.4.8-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
           timeout 60 sh -c 'until pg_isready -h 127.0.0.1; do sleep 1; done'
           # Over TCP: while they set themselves up they listen on a socket only.
           for port in 3306 3307; do

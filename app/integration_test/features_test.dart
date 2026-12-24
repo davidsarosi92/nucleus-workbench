@@ -394,7 +394,8 @@ void main() {
     await t.tap(find.text('Sessions').first);
     await t.pump();
     expect(find.textContaining('connected'), findsWidgets);
-    expect(find.byTooltip('End the session'), findsNothing, reason: 'it cannot, and does not offer it');
+    expect(find.textContaining('(this page)'), findsOneWidget);
+    expect(find.byTooltip('End the session'), findsOneWidget, reason: "the editor's, not the page's own");
     for (final l in server.lists) {
       page.go(l['name'] as String);
       await t.pump();
@@ -467,8 +468,23 @@ void main() {
       'an answer',
       () => find.byType(RolePage).evaluate().isEmpty || find.text('It could not be done').evaluate().isNotEmpty,
     );
+    Navigator.of(t.element(find.byType(ServerPage, skipOffstage: false))).popUntil((r) => r is! DialogRoute);
+    while (find.byType(RolePage).evaluate().isNotEmpty) {
+      Navigator.of(t.element(find.byType(RolePage))).pop();
+      await t.pumpUntilSettled();
+    }
+    // The editor's session ended from here: gone from the list, and the editor finds out.
+    page.go('Sessions');
+    await t.pumpUntilSettled();
+    ScaffoldMessenger.of(t.element(find.byType(ServerPage))).clearSnackBars();
+    await t.pumpUntilSettled();
+    await t.tap(find.byTooltip('End the session'));
+    await sure('End it', 'its transaction undone');
     Navigator.of(t.element(find.byType(Home, skipOffstage: false))).popUntil((r) => r.isFirst);
     await t.pumpUntilSettled();
+    w.sql.text = 'SELECT 1';
+    w.executeAll();
+    await t.until('that it was ended', () => w.linkState == 'lost' || w.error != null);
     app.close(w);
     await t.pump();
   });

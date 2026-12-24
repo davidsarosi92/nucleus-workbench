@@ -207,7 +207,8 @@ fn a_nucleus_server() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     looked_after(&mut *s, Kind::Nucleus);
-    if s.run(TELLS, &mut All::default()).is_ok() {
+    s.run(TELLS, &mut All::default()).expect("WORKBENCH_TEST_NUCLEUS is 0.4.8 or newer");
+    {
         let a = Kind::Nucleus.admin().telling();
         let mut other = open().unwrap();
         let long = "SELECT count(*) FROM generate_series(1, 100000000000)";

@@ -497,8 +497,13 @@ fn answer(q: &Value) -> Result<Value, String> {
             let c = conn()?;
             let kind = kind_of(&c)?;
             let id = text("session")?;
-            let sql = if text("op")? == "stop_session" { kind.cancel(id)? } else { kind.end(id)? };
-            ask(&c, &sql, 1)?;
+            let stop = text("op")? == "stop_session";
+            let sql = if stop { kind.cancel(id)? } else { kind.end(id)? };
+            let (_, rows) = ask(&c, &sql, 1)?;
+            // nucleus and PostgreSQL answer whether there was anything to stop.
+            if rows.iter().flatten().flatten().any(|v| v == "false" || v == "f") {
+                return Err(if stop { "It runs nothing any more." } else { "It has ended already." }.into());
+            }
             json!(sql)
         }
         "layout" => {

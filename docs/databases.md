@@ -10,11 +10,10 @@ a button that could not work is not there.
 
 Built in, over nucleus's own protocol (`ncp`), with TLS and client
 certificates; or as an engine inside the app, for a scratch database or a
-folder.  Stopping a statement at once needs a server newer than 0.4.7;
-on an older one Stop takes effect once rows arrive.  Tables as they were
-need a server run with `--history`.  What other sessions run is shown, and
-can be stopped, on a server that tells it (0.4.8 and newer); on an older one
-only who is connected.
+folder.  Made for nucleus 0.4.8, whose engine is the one inside.  Older
+servers can be connected to, but there Stop takes effect only once rows
+arrive, and of other sessions only who is connected is shown, not what they
+run.  Tables as they were need a server run with `--history`.
 
 ## Others, through JDBC
 
