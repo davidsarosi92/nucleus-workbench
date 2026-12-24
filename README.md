@@ -37,7 +37,8 @@ through their makers' drivers.
 - **Tables designed** — columns, keys, indexes, relations, checks — with
   the SQL in sight before it runs, and **the schema drawn** as a diagram
   that arranges itself, saved as SVG or PNG.  **Or drawn first**: tables,
-  fields and relations put on paper with the mouse or by taps, kept as a file,
+  fields and relations put on paper with the mouse or by taps, each with its
+  properties beside it, kept as a file,
   and applied when they are right.
 - **Rows changed in place**: type over a cell, add or delete rows, look at
   the SQL, and all of it is saved or none.  Results are filtered and
@@ -65,7 +66,7 @@ through their makers' drivers.
 
 | | |
 |---|---|
-| ![A schema drawn before it is made](docs/screenshots/desktop-designer.png) | ![A schema's diagram](docs/screenshots/desktop-diagram-large.png) |
+| ![A schema drawn before it is made, with what a relation is](docs/screenshots/desktop-designer-relation.png) | ![A schema's diagram](docs/screenshots/desktop-diagram-large.png) |
 | ![A schema's diagram, one table's relations](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
 | ![A server's load, one session waiting for another](docs/screenshots/desktop-load.png) | ![Its sessions](docs/screenshots/desktop-who-waits.png) |
 | ![An AI agent's change waiting for a decision](docs/screenshots/desktop-agents.png) | ![Two schemas compared](docs/screenshots/desktop-compare.png) |

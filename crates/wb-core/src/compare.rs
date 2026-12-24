@@ -31,7 +31,9 @@ pub struct Comparison {
 /// Without what is another in every schema: the schema's own name in it.
 fn body(i: &Index) -> (&[String], bool, &str, bool, &str) {
     let own = if i.special { i.definition.split_once(" USING ").map_or(&*i.definition, |d| d.1) } else { "" };
-    (&i.columns, i.unique, &i.method, i.constraint, own)
+    // The usual kind goes without saying.
+    let method = if i.method == "btree" { "" } else { &*i.method };
+    (&i.columns, i.unique, method, i.constraint, own)
 }
 
 fn follows(a: &str) -> &str {
@@ -64,6 +66,12 @@ fn matched<T>(
         let found = p.map(|p| &there[free.remove(p)]);
         take(&mut list[n], found);
     }
+}
+
+/// Its name, if it was given another on paper since it was read. One read
+/// from a database is called as it was.
+fn renamed(was: &Option<String>, name: &str) -> Option<String> {
+    (!name.is_empty() && was.as_ref().is_some_and(|w| w != name)).then(|| name.to_string())
 }
 
 /// `from`, as a change of `to`: what is there already is called as it is.
@@ -111,7 +119,11 @@ fn aimed(
         |i| &i.name,
         |a, b| body(a) == body(b),
         |i, old| match old {
-            Some(o) if body(o) == body(i) => *i = o.clone(),
+            Some(o) if body(o) == body(i) => {
+                let name = renamed(&i.was, &i.name).unwrap_or_else(|| o.name.clone());
+                *i = o.clone();
+                i.name = name;
+            }
             // One with more to it is made anew, not changed.
             _ => {
                 i.was = None;
@@ -130,7 +142,11 @@ fn aimed(
         |c| &c.name,
         |a, b| a.expression == b.expression,
         |c, old| match old {
-            Some(o) if o.expression == c.expression => *c = o.clone(),
+            Some(o) if o.expression == c.expression => {
+                let name = renamed(&c.was, &c.name).unwrap_or_else(|| o.name.clone());
+                *c = o.clone();
+                c.name = name;
+            }
             _ => c.was = None,
         },
     );
@@ -140,19 +156,22 @@ fn aimed(
         |k| &k.name,
         |a, b| relation(a) == relation(b),
         |k, old| match old {
-            Some(o) if relation(o) == relation(k) => *k = o.clone(),
+            // Under another name it goes, and is made again.
+            Some(o) if relation(o) == relation(k) && renamed(&k.was, &k.name).is_none_or(|n| n == o.name) => {
+                *k = o.clone();
+            }
             _ => k.was = None,
         },
     );
     // Their order says nothing.
     t.indexes.sort_by_key(|i| {
-        (b.indexes.iter().position(|o| o.name == i.name).unwrap_or(usize::MAX), i.name.clone())
+        (b.indexes.iter().position(|o| o.was == i.was).unwrap_or(usize::MAX), i.name.clone())
     });
     t.checks.sort_by_key(|i| {
-        (b.checks.iter().position(|o| o.name == i.name).unwrap_or(usize::MAX), i.name.clone())
+        (b.checks.iter().position(|o| o.was == i.was).unwrap_or(usize::MAX), i.name.clone())
     });
     t.foreign_keys.sort_by_key(|i| {
-        (b.foreign_keys.iter().position(|o| o.name == i.name).unwrap_or(usize::MAX), i.name.clone())
+        (b.foreign_keys.iter().position(|o| o.was == i.was).unwrap_or(usize::MAX), i.name.clone())
     });
     t
 }
@@ -433,6 +452,14 @@ fn settled(kind: Kind, syntax: &Syntax, plan: &[TableDesign], to: &[TableDesign]
                     }
                 }
             }
+            // One it made itself it gives up silently once another serves.
+            let all = t.indexes.clone();
+            t.indexes.retain(|i| {
+                i.unique
+                    || there.indexes.iter().any(|o| o.name == i.name)
+                    || !t.foreign_keys.iter().any(|k| k.columns == i.columns)
+                    || !all.iter().any(|o| o.name != i.name && o.columns.starts_with(&i.columns))
+            });
             for i in there.indexes.iter().filter(|i| !i.unique) {
                 let serves = t.foreign_keys.iter().any(|k| k.columns == i.columns);
                 if serves && !t.indexes.iter().any(|o| o.columns == i.columns || o.name == i.name) {

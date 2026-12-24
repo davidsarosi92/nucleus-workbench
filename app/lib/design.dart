@@ -33,6 +33,15 @@ class DraftColumn {
   bool get isNew => json['was'] == null;
 }
 
+/// What happens to a row when the one it refers to goes or changes.
+String ruleText(String a) => switch (a) {
+  'no action' => tr('Refuse (no action)'),
+  'restrict' => tr('Refuse at once (restrict)'),
+  'cascade' => tr('Follow it (cascade)'),
+  'set null' => tr('Set NULL'),
+  _ => tr('Set the default'),
+};
+
 /// Something named that stands on columns: an index or a foreign key. Its
 /// columns are [DraftColumn]s, or texts where they are expressions.
 class DraftPart {
@@ -765,16 +774,7 @@ class DesignPageState extends State<DesignPage> {
                 _choice(
                   label,
                   k.json[field] as String,
-                  {
-                    for (final a in _rules[rule] as List)
-                      a as String: switch (a) {
-                        'no action' => tr('Refuse (no action)'),
-                        'restrict' => tr('Refuse at once (restrict)'),
-                        'cascade' => tr('Follow it (cascade)'),
-                        'set null' => tr('Set NULL'),
-                        _ => tr('Set the default'),
-                      },
-                  },
+                  {for (final a in _rules[rule] as List) a as String: ruleText(a)},
                   (a) => k.json[field] = a,
                   width: 220,
                 ),

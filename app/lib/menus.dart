@@ -38,6 +38,12 @@ class Menus extends StatelessWidget {
   static SingleActivator _keys(LogicalKeyboardKey k, {bool shift = false}) =>
       SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS, shift: shift);
 
+  /// The app's own: on macOS in the menu of its name, as is usual there.
+  List<_Item> _own(BuildContext context) => [
+    if (hasAgents) (label: tr('AI agents…'), run: () => AgentsPage.show(context, app), keys: null),
+    (label: tr('Settings…'), run: () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma)),
+  ];
+
   /// Groups, with lines between them.
   Map<String, List<List<_Item>>> _menus(BuildContext context, Workspace? w) {
     _Item item(String label, VoidCallback run, {bool on = true, SingleActivator? keys}) =>
@@ -85,8 +91,7 @@ class Menus extends StatelessWidget {
             item(tr('Load a backup or run a file…'), () => showRunFile(context, app, w!), on: w != null),
           ],
         [item(tr('Copy tables to another database…'), () => showMigrate(context, app, w!), on: w != null)],
-        if (hasAgents) [item(tr('AI agents…'), () => AgentsPage.show(context, app))],
-        [item(tr('Settings…'), () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
+        if (!Platform.isMacOS) _own(context),
       ],
       'Query': [
         [
@@ -232,11 +237,12 @@ class Menus extends StatelessWidget {
         PlatformMenuItem item(_Item i) => PlatformMenuItem(label: i.label, onSelected: i.run, shortcut: i.keys);
         return PlatformMenuBar(
           menus: [
-            const PlatformMenu(
+            PlatformMenu(
               label: 'nucleus workbench',
               menus: [
-                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.about),
-                PlatformMenuItemGroup(
+                const PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.about),
+                PlatformMenuItemGroup(members: _own(context).map(item).toList()),
+                const PlatformMenuItemGroup(
                   members: [
                     PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide),
                     PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit),

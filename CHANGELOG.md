@@ -28,7 +28,8 @@ The first preview is being made.  In it so far:
   back; export as CSV, Excel,
   JSON and `INSERT`s, with the columns chosen and ordered;
 - tables designed; the schema as a diagram, saved as SVG or PNG; a schema
-  drawn on paper, kept as a file, and applied to a database;
+  drawn on paper, kept as a file, and applied to a database, with each
+  relation's name, kind, direction and rules beside it;
 - the server looked after: load, sessions, locks, users, roles and rights,
   and each database's own statistics;
 - AI agents let in through an MCP server of the workbench's own: they read

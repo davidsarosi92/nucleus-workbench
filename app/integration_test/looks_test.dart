@@ -542,6 +542,19 @@ void main() {
       await t.pump(const Duration(milliseconds: 500));
       await shot('designer');
       final designer = t.state<DesignerPageState>(find.byType(DesignerPage));
+      designer.line = 0;
+      designer.change(() {});
+      await t.pump(const Duration(milliseconds: 300));
+      if (find.text('Properties…').evaluate().isNotEmpty) {
+        await t.tap(find.text('Properties…'));
+        await t.pump();
+      }
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('designer-relation');
+      if (find.byType(BottomSheet).evaluate().isNotEmpty) Navigator.pop(t.element(find.byType(BottomSheet)));
+      designer.line = null;
+      designer.change(() {});
+      await t.pump(const Duration(milliseconds: 500));
       designer.addTable(const Offset(620, 330));
       await t.pump(const Duration(milliseconds: 300));
       await t.enterText(find.byType(TextField), 'shelf');

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use arrow_array::{Array, RecordBatch};
 use arrow_schema::SchemaRef;
 use wb_core::compare::{Comparison, planned};
-use wb_core::design::{self, Column, Kind, Reference, TableDesign};
+use wb_core::design::{self, Column, Index, Kind, Reference, TableDesign};
 use wb_core::driver::*;
 use wb_core::jdbc::Jdbc;
 use wb_core::library::Library;
@@ -176,6 +176,29 @@ fn through(s: &mut dyn Session) {
     let of = |n: &str| c.tables.iter().find(|t| t.name == n).unwrap();
     assert!(of(&half[0].name).problem.contains("needs a type") && of(&half[1].name).problem.is_empty());
     assert_eq!(c.script.statements.len(), 1, "{c:#?}");
+
+    // One to one and many to one again, under another name: what a relation
+    // stands on is made and dropped below it.
+    let (mut plan, mut now) = (plan, now);
+    for one in [true, false] {
+        plan = now.clone();
+        let t = plan.iter_mut().find(|t| t.name == same("wbp_order")).unwrap();
+        if one {
+            t.indexes.push(Index { columns: vec![same("buyer")], unique: true, ..Index::default() });
+            t.foreign_keys[0].name = same("wbp_bought_by");
+        } else {
+            t.indexes.retain(|i| !i.unique);
+        }
+        let c = look(&plan, &now, None);
+        put(s, &c);
+        now = own(s, kind);
+        let t = now.iter().find(|t| t.name == same("wbp_order")).unwrap();
+        assert_eq!(t.indexes.iter().any(|i| i.unique), one, "{kind:?}: {t:#?}");
+        assert_eq!(t.foreign_keys.len(), 1, "{kind:?}: {t:#?}");
+        assert_eq!(t.foreign_keys[0].name, same("wbp_bought_by"), "{kind:?}");
+        let again = look(&plan, &now, None);
+        assert!(again.tables.iter().all(|t| t.state == "same"), "{kind:?}: {again:#?}");
+    }
 
     let twice = vec![plan[0].clone(), plan[0].clone()];
     assert!(planned(kind, &syntax, &twice, &now, None).unwrap_err().contains("two tables"));

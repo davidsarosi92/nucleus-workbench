@@ -99,12 +99,13 @@ class PlanTable {
   List<Json> get relations => (design['foreign_keys'] as List).cast();
   Json? column(String name) => columns.where((c) => c['name'] == name).firstOrNull;
 
+  /// Whether what these hold together is there once.
+  bool once(List<String> columns) =>
+      setEquals({...key}, {...columns}) ||
+      indexes.any((i) => i['unique'] == true && setEquals({...i['columns'] as List}, {...columns}));
+
   /// Whether each value of it is there once.
-  bool single(String column) =>
-      key.length == 1 && key.single == column ||
-      indexes.any(
-        (i) => i['unique'] == true && (i['columns'] as List).length == 1 && (i['columns'] as List).single == column,
-      );
+  bool single(String column) => once([column]);
 
   /// [name], or with a number after it if that is taken.
   String free(String name) {
@@ -255,6 +256,73 @@ class Plan {
     return null;
   }
 
+  /// One to one, or many to one.
+  void setOne(PlanTable t, Json k, bool one) {
+    final columns = (k['columns'] as List).cast<String>();
+    if (one == t.once(columns)) return;
+    one
+        ? t.indexes.add({
+            ...PlanTable._parts['indexes']!,
+            'columns': [...columns],
+            'unique': true,
+          })
+        : t.indexes.removeWhere((i) => i['unique'] == true && setEquals({...i['columns'] as List}, {...columns}));
+  }
+
+  bool needed(PlanTable t, Json k) => (k['columns'] as List).every((c) => t.column(c as String)?['nullable'] != true);
+
+  /// Whether a row can be without it.
+  void setNeeded(PlanTable t, Json k, bool needed) {
+    for (final c in k['columns'] as List) {
+      if (!t.key.contains(c)) t.column(c as String)!['nullable'] = !needed;
+    }
+    // What takes no NULL cannot be set to it.
+    for (final rule in needed ? const ['on_delete', 'on_update'] : const <String>[]) {
+      if (k[rule] == 'set null') k[rule] = 'no action';
+    }
+  }
+
+  void setRule(PlanTable t, Json k, String rule, String to) {
+    k[rule] = to;
+    if (to == 'set null') setNeeded(t, k, false);
+  }
+
+  /// Its own fields that nothing else stands on.
+  List<String> spare(PlanTable t, Json k) => [
+    for (final c in (k['columns'] as List).cast<String>())
+      if (!t.key.contains(c) &&
+          !t.relations.any((o) => !identical(o, k) && (o['columns'] as List).contains(c)) &&
+          !tables.any((o) => o.relations.any((r) => _here(r, t.name) && (r['to_columns'] as List).contains(c))))
+        c,
+  ];
+
+  /// The other way round: that table refers to this one's key. [without]:
+  /// the fields it needs no more.
+  Json turn(PlanTable t, Json k, List<String> without) {
+    final b = of(k['to'] as String)!, own = (k['columns'] as List).cast<String>();
+    final one = t.once(own), keyed = setEquals({...t.key}, {...own});
+    t.relations.remove(k);
+    final columns = keyed ? [...(k['to_columns'] as List).cast<String>()] : _fields(b, t, nullable: true);
+    _relation(b, columns, t, keyed ? [...own] : [...t.key]);
+    final out = b.relations.last;
+    setOne(b, out, one || b.once(columns));
+    setRule(b, out, 'on_delete', k['on_delete'] == 'set null' && keyed ? 'no action' : k['on_delete'] as String);
+    without.forEach(_dropper(t));
+    return out;
+  }
+
+  void Function(String) _dropper(PlanTable t) =>
+      (c) => dropColumn(t, c);
+
+  /// Many to many instead: by a table between the two.
+  PlanTable? between(PlanTable t, Json k, List<String> without, {required bool cascade}) {
+    final made = join(t, of(k['to'] as String)!, cascade: cascade);
+    if (made == null) return null;
+    t.relations.remove(k);
+    without.forEach(_dropper(t));
+    return made;
+  }
+
   /// Many to many: a table between the two.
   PlanTable? join(PlanTable a, PlanTable b, {required bool cascade}) {
     if (a.key.isEmpty || b.key.isEmpty) return null;
@@ -309,6 +377,12 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   ({PlanTable table, String column})? _pulled;
   Offset _at = Offset.zero;
   _Spot? _spot;
+
+  /// A relation's name is being typed: the keys are its own.
+  bool _naming = false;
+
+  /// For its properties on a page of their own.
+  final _changes = ValueNotifier(0);
   final _text = TextEditingController();
   final _focus = FocusNode();
   final _keys = FocusNode();
@@ -333,6 +407,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   @override
   void dispose() {
     drawing?.forget();
+    _changes.dispose();
     _text.dispose();
     _focus.dispose();
     _keys.dispose();
@@ -366,6 +441,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                 to: places[k['to']]!,
                 columns: (k['columns'] as List).cast<String>(),
                 toColumns: (k['to_columns'] as List).cast<String>(),
+                one: t.once((k['columns'] as List).cast<String>()),
               ),
     ])..measure();
   }
@@ -400,6 +476,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       if (_chosen != null && _chosen! >= plan.tables.length) _chosen = null;
       if (field != null && chosen?.column(field!) == null) field = null;
     });
+    _changes.value++;
   }
 
   void _go(List<String> from, List<String> to) {
@@ -967,7 +1044,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (line case final n?) {
       final r = _relationOf(n);
       if (r != null) change(() => r.$1.relations.remove(r.$2));
-      return setState(() => line = null);
+      setState(() => line = null);
+      _changes.value++;
+      return;
     }
     final t = chosen;
     if (t == null) return;
@@ -983,6 +1062,185 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: children),
     ),
   );
+
+  bool _roomy(Size s) => s.width >= 700 && s.height >= 400;
+
+  // ------------------------------------------------ a relation's properties
+
+  /// Which of a relation's fields go with it; null: none of it is to be.
+  Future<List<String>?> _without(PlanTable t, Json k) async {
+    final spare = plan.spare(t, k);
+    if (spare.every((c) => t.column(c)!['was'] == null)) return spare;
+    final fields = [for (final c in spare) '${t.name}.$c'].join(', ');
+    return showDialog<List<String>>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('Drop {0} too?', [fields])),
+        content: Text(
+          tr('It is not needed any more, but rows may hold values in it. They are lost once you apply the diagram.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(context, spare), child: Text(tr('Drop'))),
+          FilledButton(onPressed: () => Navigator.pop(context, <String>[]), child: Text(tr('Keep'))),
+        ],
+      ),
+    );
+  }
+
+  Future<void> turn(PlanTable t, Json k) async {
+    if (t.key.isEmpty) return say(context, tr('{0} has no key to refer to.', [t.name]));
+    final without = await _without(t, k);
+    if (without == null || !mounted) return;
+    late Json now;
+    change(() => now = plan.turn(t, k, without));
+    var n = 0;
+    while (_relationOf(n) != null && !identical(_relationOf(n)!.$2, now)) {
+      n++;
+    }
+    setState(() => _choose(null, relation: n));
+    _changes.value++;
+  }
+
+  Future<void> between(PlanTable t, Json k) async {
+    if (t.key.isEmpty || plan.of(k['to'] as String)!.key.isEmpty) {
+      return say(context, tr('Both tables need a key first.'));
+    }
+    final without = await _without(t, k);
+    if (without == null || !mounted) return;
+    PlanTable? made;
+    final cascade = (_rules['on_delete'] as List).contains('cascade');
+    change(() => made = plan.between(t, k, without, cascade: cascade));
+    setState(() => _choose(plan.tables.indexOf(made!)));
+    _changes.value++;
+    if (k['was'] != null) {
+      say(context, tr('{0} is made empty: which rows belong together now is not copied to it.', [made!.name]));
+    }
+  }
+
+  /// Of the chosen relation; each change is on the paper at once.
+  Widget _properties() {
+    final r = line == null ? null : _relationOf(line!);
+    if (r == null) return const SizedBox.shrink();
+    final (t, k) = r;
+    final own = (k['columns'] as List).cast<String>(), to = k['to'] as String;
+    final one = t.once(own), keyed = own.every(t.key.contains), itself = to == t.name;
+    final quiet = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant);
+    Widget choice(String label, String value, Map<String, String> all, void Function(String) set) =>
+        DropdownButtonFormField<String>(
+          key: ValueKey((label, value, line)),
+          initialValue: value,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
+          items: [
+            for (final e in all.entries)
+              DropdownMenuItem(
+                value: e.key,
+                child: Text(e.value, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (v) => v == null || v == value ? null : set(v),
+        );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 14,
+      children: [
+        Text(
+          '${t.name}.${own.join(', ')} → $to.${(k['to_columns'] as List).join(', ')}',
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        _RelationName(
+          key: ObjectKey(k),
+          name: k['name'] as String,
+          typing: (on) => mounted ? setState(() => _naming = on) : null,
+          said: (s) => change(() => k['name'] = s),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            choice(
+              tr('Kind of relation'),
+              one ? 'one' : 'many',
+              {'one': tr('One to one'), 'many': tr('Many to one'), 'both': tr('Many to many')},
+              (v) {
+                if (v == 'both') {
+                  between(t, k).ignore();
+                } else if (v == 'many' && setEquals({...t.key}, {...own})) {
+                  say(context, tr('It is the key of {0}, so it is there once.', [t.name]));
+                } else {
+                  change(() => plan.setOne(t, k, v == 'one'));
+                }
+                // The field shows again what is so.
+                setState(() {});
+                _changes.value++;
+              },
+            ),
+            Text(
+              one
+                  ? tr('At most one row of {0} refers to a row of {1}.', [t.name, to])
+                  : tr('Any number of rows of {0} can refer to the same row of {1}.', [t.name, to]),
+              style: quiet,
+            ),
+          ],
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(tr('Required')),
+          subtitle: Text(tr('No row of {0} without it', [t.name])),
+          value: plan.needed(t, k),
+          onChanged: keyed ? null : (on) => change(() => plan.setNeeded(t, k, on)),
+        ),
+        for (final (label, rule) in [
+          (tr('When that row is deleted'), 'on_delete'),
+          (tr('When its key changes'), 'on_update'),
+        ])
+          if ((_rules[rule] as List).isNotEmpty)
+            choice(label, (_rules[rule] as List).contains(k[rule]) ? k[rule] as String : 'no action', {
+              for (final a in (_rules[rule] as List).cast<String>())
+                if (a != 'set null' || !keyed) a: ruleText(a),
+            }, (a) => change(() => plan.setRule(t, k, rule, a))),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (!itself)
+              TextButton.icon(
+                onPressed: () => turn(t, k).ignore(),
+                icon: const Icon(Icons.swap_horiz, size: 18),
+                label: Text(tr('Turn it round')),
+              ),
+            TextButton(onPressed: () => open(t), child: Text(tr('The table…'))),
+            TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// The same, where there is no room beside the paper.
+  void properties() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder: (context) => ListenableBuilder(
+      listenable: _changes,
+      builder: (context, _) {
+        // Taken out, or a table now.
+        if (line == null || _relationOf(line!) == null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.pop(context);
+          });
+        }
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+          child: _properties(),
+        );
+      },
+    ),
+  ).ignore();
 
   Widget? _about() {
     final outline = TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.outline);
@@ -1006,27 +1264,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           '${t.name}.${(k['columns'] as List).join(', ')} → ${k['to']}.${(k['to_columns'] as List).join(', ')}',
           style: bold,
         ),
-        if ((_rules['on_delete'] as List).isNotEmpty)
-          SizedBox(
-            width: 230,
-            child: DropdownButton<String>(
-              isExpanded: true,
-              value: (_rules['on_delete'] as List).contains(k['on_delete']) ? k['on_delete'] as String : 'no action',
-              underline: const SizedBox.shrink(),
-              items: [
-                for (final a in (_rules['on_delete'] as List).cast<String>())
-                  DropdownMenuItem(
-                    value: a,
-                    child: Text(
-                      tr('on delete: {0}', [a]),
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-              ],
-              onChanged: (a) => change(() => k['on_delete'] = a),
-            ),
-          ),
+        TextButton(onPressed: properties, child: Text(tr('Properties…'))),
         TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
       ]);
     }
@@ -1141,7 +1379,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           ],
         ),
         body: CallbackShortcuts(
-          bindings: _spot != null
+          bindings: _spot != null || _naming
               ? const {}
               : {
                   ...both(LogicalKeyboardKey.keyZ, undo),
@@ -1221,6 +1459,19 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                       Positioned(right: 12, top: 12, child: _zooms()),
                     if (_spot case final s?)
                       _editor(s)
+                    else if (line != null && _roomy(box.biggest) && _relationOf(line!) != null)
+                      Positioned(
+                        right: 12,
+                        top: 64,
+                        width: 320,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: box.maxHeight - 76),
+                          child: Card(
+                            elevation: 4,
+                            child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: _properties()),
+                          ),
+                        ),
+                      )
                     else if (about != null)
                       Positioned(
                         left: 12,
@@ -1244,6 +1495,51 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       ),
     );
   }
+}
+
+/// Taken when it is entered or left.
+class _RelationName extends StatefulWidget {
+  const _RelationName({required this.name, required this.typing, required this.said, super.key});
+  final String name;
+  final ValueChanged<bool> typing;
+  final ValueChanged<String> said;
+
+  @override
+  State<_RelationName> createState() => _RelationNameState();
+}
+
+class _RelationNameState extends State<_RelationName> {
+  late final _text = TextEditingController(text: widget.name);
+
+  void _take() {
+    final now = _text.text.trim();
+    if (now != widget.name) widget.said(now);
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    skipTraversal: true,
+    onFocusChange: (on) {
+      widget.typing(on);
+      if (!on) _take();
+    },
+    child: TextField(
+      controller: _text,
+      onSubmitted: (_) => _take(),
+      decoration: InputDecoration(
+        labelText: tr('Name'),
+        hintText: tr('Made up if empty'),
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+    ),
+  );
 }
 
 /// Which tables of the database are to be on the diagram.

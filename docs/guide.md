@@ -223,7 +223,20 @@ one.  The database stays as it is until you apply the plan.
 - **Relations**: draw a line with the mouse from one field to another; from
   which end does not matter, the key is found.  By taps, as on a phone: tap a
   field, **Refers to…**, then the other.  From a table, **Refers to…** makes
-  the field as well, and **Many to many…** a table between the two.
+  the field as well, and **Many to many…** a table between the two, whose
+  key is both of theirs; it is a table like any other, to be renamed and
+  given fields of its own.
+- **What a relation is**: click its line.  Beside the paper (on a phone under
+  **Properties…**) are its name, its kind, whether a row can be without it,
+  and what happens when the row it refers to is deleted or its key changes.
+  - **One to one** makes its field unique; **Many to many** puts a table
+    between the two instead.  At the line's ends a fork is many, a bar one.
+  - **Turn it round** makes the other table refer to this one.
+  - A field that is needed no more goes with it.  If the database has it
+    already you are asked first, for its values are lost with it.  Which rows
+    belonged together is not copied to the new field or table.
+
+  ![A relation's properties beside the paper](screenshots/desktop-designer-relation.png)
 - **Everything…** opens the whole table: indexes, checks, defaults.
 - **Take back** (⌘Z) and **Do again** (⇧⌘Z) for every step.
 - **Save** writes a small text file (`….diagram.json`) that git can compare.

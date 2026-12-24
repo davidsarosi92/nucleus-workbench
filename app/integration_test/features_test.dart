@@ -1858,6 +1858,127 @@ void main() {
     await t.pumpUntilSettled();
   });
 
+  testWidgets('what a relation is: its name, kind, direction and rules', (t) async {
+    await start(t);
+    final w = t.app.scratch('Related');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE a (id integer PRIMARY KEY)');
+    await t.run('CREATE TABLE b (id integer PRIMARY KEY, a_id integer REFERENCES a (id))');
+    await t.run('INSERT INTO a VALUES (1), (2)');
+    await t.run('INSERT INTO b VALUES (1, 1), (2, 2)');
+    await t.until('the tables', () => w.tables.length == 2 && w.foreignKeys.length == 1);
+    DesignerPage.show(t.element(find.byType(Home)), t.app, w).ignore();
+    await t.pumpUntilSettled();
+    final page = t.state<DesignerPageState>(find.byType(DesignerPage));
+    page.take().ignore();
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Add'));
+    await t.until('the lines', () => page.drawing!.relations.length == 1);
+    await t.pumpUntilSettled();
+    Json k(String table) => page.plan.of(table)!.relations.single;
+
+    Future<void> look() async {
+      ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
+      page.line = 0;
+      page.change(() {});
+      await t.pumpUntilSettled();
+      if (find.text('Properties…').evaluate().isNotEmpty) await t.tap(find.text('Properties…'));
+      await t.pumpUntilSettled();
+    }
+
+    Future<void> pick(String now, String next) async {
+      await t.reach(find.text(now).last);
+      await t.pumpUntilSettled();
+      await t.tap(find.text(next).last);
+      await t.pumpUntilSettled();
+    }
+
+    await look();
+    expect(find.text('Many to one'), findsOneWidget);
+    expect(page.drawing!.relations.single.one, isFalse);
+    final name = find.widgetWithText(TextField, 'Name');
+    await t.tap(name);
+    await t.pump();
+    await t.enterText(name, 'b_of_a');
+    // Backspace is the name's while it is typed, and takes no line out.
+    await t.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await t.pump();
+    expect(page.plan.of('b')!.relations, hasLength(1));
+    await t.enterText(name, 'b_of_a');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpUntilSettled();
+    expect(k('b')['name'], 'b_of_a');
+    await pick('Many to one', 'One to one');
+    expect(page.drawing!.relations.single.one, isTrue);
+    await t.reach(find.byType(Switch));
+    await t.pumpUntilSettled();
+    expect(page.plan.of('b')!.column('a_id')!['nullable'], isFalse);
+    // What takes no NULL is not set to it: the one gives way to the other.
+    page.change(() => page.plan.setRule(page.plan.of('b')!, k('b'), 'on_delete', 'set null'));
+    expect(page.plan.needed(page.plan.of('b')!, k('b')), isFalse);
+    page.change(() => page.plan.setNeeded(page.plan.of('b')!, k('b'), true));
+    expect(k('b')['on_delete'], 'no action');
+    page.change(() => page.plan.setRule(page.plan.of('b')!, k('b'), 'on_delete', 'cascade'));
+
+    Future<String> made() async {
+      if (find.byType(BottomSheet).evaluate().isNotEmpty) Navigator.pop(t.element(find.byType(BottomSheet)));
+      await t.pumpUntilSettled();
+      page.apply().ignore();
+      await t.pumpUntilSettled();
+      final look = t.state<ComparePageState>(find.byType(ComparePage));
+      await t.until('the look', () => !look.busy && look.found != null, told: () => '${look.error}');
+      final sql = look.sql;
+      await t.pumpUntilSettled();
+      await t.reach(find.textContaining('Change Related'));
+      await t.tap(find.text('Change it'));
+      await t.until('it is made', () => find.byType(ComparePage).evaluate().isEmpty);
+      await t.until('it is known', () => page.plan.tables.every((x) => x.design['was'] == x.name));
+      await t.pumpUntilSettled();
+      return sql;
+    }
+
+    expect(await made(), allOf(contains('b_of_a'), contains('CASCADE'), contains('UNIQUE'), contains('SET NOT NULL')));
+
+    // Round, and the field that had it asked about: there are values in it.
+    await look();
+    await t.reach(find.text('Turn it round'));
+    await t.pumpUntilSettled();
+    expect(find.text('Drop b.a_id too?'), findsOneWidget);
+    await t.tap(find.text('Keep'));
+    await t.pumpUntilSettled();
+    expect(page.plan.of('b')!.relations, isEmpty);
+    expect(page.plan.of('b')!.column('a_id'), isNotNull);
+    expect(
+      [k('a')['columns'], k('a')['to'], page.drawing!.relations.single.one],
+      [
+        ['b_id'],
+        'b',
+        true,
+      ],
+    );
+    page.undo();
+    await t.pumpUntilSettled();
+    expect(k('b')['columns'], ['a_id']);
+
+    // Many to many: the table between is made, and chosen.
+    await look();
+    await pick('One to one', 'Many to many');
+    await t.tap(find.text('Drop').last);
+    await t.pumpUntilSettled();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(page.chosen!.name, 'b_a');
+    expect(page.plan.of('b_a')!.key, ['b_id', 'a_id']);
+    expect(page.plan.of('b')!.column('a_id'), isNull);
+    expect(await made(), allOf(contains('CREATE TABLE b_a'), contains('DROP COLUMN a_id')));
+    await t.until('its relations', () => w.foreignKeys.length == 2);
+    expect(page.edited && page.plan.tables.isEmpty, isFalse);
+    page.plan.tables.clear();
+    Navigator.pop(t.element(find.byType(DesignerPage)));
+    await t.pumpUntilSettled();
+    t.app.close(w);
+    await t.pumpUntilSettled();
+  });
+
   testWidgets('another language, from now on and after a restart', (t) async {
     await start(t);
     final w = t.app.scratch('Kept');

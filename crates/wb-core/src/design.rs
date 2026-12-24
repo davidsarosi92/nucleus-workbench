@@ -1075,7 +1075,17 @@ impl Writer<'_> {
                 && plain(&a.on_update) == plain(&b.on_update)
         };
         let kept_foreign = |k: &Reference| after.foreign_keys.iter().any(|a| a.was == k.was && same(a, k));
-        for k in foreign.iter().filter(|k| !kept_foreign(k)) {
+        // An index under another name only is renamed, not built again.
+        let body = |i: &Index| (i.columns.clone(), i.unique, i.method.clone(), i.constraint);
+        let kept_index = |i: &Index| after.indexes.iter().find(|a| a.was == i.was && body(a) == body(i));
+        // MySQL gives up no index a relation stands on: the relation steps
+        // aside and comes back with one of its own.
+        let aside = |k: &Reference| {
+            self.kind.mysql()
+                && indexes.iter().any(|i| i.columns.starts_with(&k.columns) && kept_index(i).is_none())
+        };
+        let aside: Vec<Option<String>> = foreign.iter().filter(|k| aside(k)).map(|k| k.was.clone()).collect();
+        for k in foreign.iter().filter(|k| !kept_foreign(k) || aside.contains(&k.was)) {
             self.drop_reference(was, &k.name);
         }
         let kept_check = |k: &Check| after.checks.iter().any(|a| a == k);
@@ -1083,9 +1093,6 @@ impl Writer<'_> {
             let n = self.n(&k.name);
             self.alter(was, &format!("DROP CONSTRAINT {n}"));
         }
-        // An index under another name only is renamed, not built again.
-        let body = |i: &Index| (i.columns.clone(), i.unique, i.method.clone(), i.constraint);
-        let kept_index = |i: &Index| after.indexes.iter().find(|a| a.was == i.was && body(a) == body(i));
         for i in &indexes {
             if kept_index(i).is_none() {
                 if i.special && after.indexes.iter().any(|a| a.was == i.was) {
@@ -1221,7 +1228,7 @@ impl Writer<'_> {
             self.alter(t, &format!("ADD {what}"));
         }
         for k in &after.foreign_keys {
-            if !foreign.iter().any(|o| o.was == k.was && same(o, k)) {
+            if aside.contains(&k.was) || !foreign.iter().any(|o| o.was == k.was && same(o, k)) {
                 let what = self.reference(k);
                 self.alter(t, &format!("ADD {what}"));
             }

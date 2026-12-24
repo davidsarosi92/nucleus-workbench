@@ -49,7 +49,8 @@ class DiagramTable {
   }
 }
 
-typedef Relation = ({int from, int to, List<String> columns, List<String> toColumns});
+/// [one]: a row there is referred to by one here at most.
+typedef Relation = ({int from, int to, List<String> columns, List<String> toColumns, bool one});
 
 /// The colours of a picture.
 class DiagramColors {
@@ -137,12 +138,16 @@ class Drawing {
           pen,
         );
         if (scale < 0.4) continue;
-        // Many here, one there.
+        // Many here or one, one there.
         final foot = a.translate(sa * 9, 0);
-        canvas
-          ..drawLine(foot, a.translate(0, -5), pen)
-          ..drawLine(foot, a.translate(0, 5), pen)
-          ..drawLine(b.translate(sb * 7, -5), b.translate(sb * 7, 5), pen);
+        if (r.one) {
+          canvas.drawLine(a.translate(sa * 7, -5), a.translate(sa * 7, 5), pen);
+        } else {
+          canvas
+            ..drawLine(foot, a.translate(0, -5), pen)
+            ..drawLine(foot, a.translate(0, 5), pen);
+        }
+        canvas.drawLine(b.translate(sb * 7, -5), b.translate(sb * 7, 5), pen);
       }
     }
     for (final (i, t) in tables.indexed) {
@@ -246,7 +251,8 @@ class Drawing {
           '${tables[r.from].table.name}.${r.columns.join(', ')} → ${tables[r.to].table.name}.${r.toColumns.join(', ')}';
       out.writeln(
         '<path d="M${n(p.dx)} ${n(p.dy)}C${n(p.dx + sp * reach)} ${n(p.dy)} ${n(q.dx + sq * reach)} ${n(q.dy)} '
-        '${n(q.dx)} ${n(q.dy)}M${n(p.dx)} ${n(p.dy - 5)}L${n(p.dx + sp * 9)} ${n(p.dy)}L${n(p.dx)} ${n(p.dy + 5)}'
+        '${n(q.dx)} ${n(q.dy)}'
+        '${r.one ? 'M${n(p.dx + sp * 7)} ${n(p.dy - 5)}v10' : 'M${n(p.dx)} ${n(p.dy - 5)}L${n(p.dx + sp * 9)} ${n(p.dy)}L${n(p.dx)} ${n(p.dy + 5)}'}'
         'M${n(q.dx + sq * 7)} ${n(q.dy - 5)}v10"><title>${plain(title)}</title></path>',
       );
     }
@@ -492,7 +498,19 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     final d = Drawing(tables, [
       for (final k in links)
         if ((places[k.table], places[k.references]) case (final a?, final b?))
-          (from: a, to: b, columns: k.columns, toColumns: k.toColumns),
+          (
+            from: a,
+            to: b,
+            columns: k.columns,
+            toColumns: k.toColumns,
+            one: setEquals(
+              {...k.columns},
+              {
+                for (final c in tables[a].table.columns)
+                  if (c.key) c.name,
+              },
+            ),
+          ),
     ])..measure();
     try {
       final kept = anew || _only != null ? null : await Core.slow({'op': 'setting', 'name': _key});

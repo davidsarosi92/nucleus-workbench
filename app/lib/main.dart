@@ -213,7 +213,7 @@ class HomeState extends State<Home> {
                   if (active != null) ...[
                     // The bar is no higher and no wider for larger letters.
                     MediaQuery.withClampedTextScaling(maxScaleFactor: 1.2, child: RunButton(app, active)),
-                    MoreMenu(app, active),
+                    MoreMenu(app, active, whole: true),
                   ],
                   const SizedBox(width: 4),
                 ],
@@ -319,9 +319,12 @@ class RunButton extends StatelessWidget {
 
 /// How it would run, pages, and queries about the database.
 class MoreMenu extends StatelessWidget {
-  const MoreMenu(this.app, this.w, {super.key});
+  const MoreMenu(this.app, this.w, {this.whole = false, super.key});
   final AppState app;
   final Workspace w;
+
+  /// With what is the whole app's: on a phone there is no other place.
+  final bool whole;
 
   /// Says why something could not be done, if so.
   static void tell(BuildContext context, String? why) {
@@ -405,10 +408,12 @@ class MoreMenu extends StatelessWidget {
         if (w.design != null)
           PopupMenuItem(value: () => showBackup(context, app, w), child: Text(tr('Make a backup…'))),
         PopupMenuItem(value: () => showRunFile(context, app, w), child: Text(tr('Load a backup or run a file…'))),
-        const PopupMenuDivider(),
       ],
-      if (hasAgents) PopupMenuItem(value: () => AgentsPage.show(context, app), child: Text(tr('AI agents'))),
-      PopupMenuItem(value: () => SettingsPage.show(context, app), child: Text(tr('Settings'))),
+      if (whole) ...[
+        const PopupMenuDivider(),
+        if (hasAgents) PopupMenuItem(value: () => AgentsPage.show(context, app), child: Text(tr('AI agents'))),
+        PopupMenuItem(value: () => SettingsPage.show(context, app), child: Text(tr('Settings'))),
+      ],
       if (w.views.isNotEmpty) const PopupMenuDivider(),
       for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),
     ],
@@ -627,6 +632,21 @@ class _Tabs extends StatelessWidget {
               ),
             ),
           ),
+          // The app's, not a page's: beside the tabs, on every one of them.
+          if (hasAgents)
+            IconButton(
+              tooltip: tr('AI agents'),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.smart_toy_outlined, size: 18),
+              onPressed: () => AgentsPage.show(context, app),
+            ),
+          IconButton(
+            tooltip: tr('Settings'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.settings_outlined, size: 18),
+            onPressed: () => SettingsPage.show(context, app),
+          ),
+          const SizedBox(width: 4),
         ],
       ),
     );

@@ -460,7 +460,12 @@ void main() {
           designer().line = 0;
           designer().change(() {});
           await t.pump();
-          expect(find.textContaining('on delete:'), findsOneWidget);
+          // Beside the paper, or where there is no room on a sheet.
+          if (find.text(tr('Properties…')).evaluate().isNotEmpty) {
+            await t.tap(find.text(tr('Properties…')));
+            await t.pump(const Duration(milliseconds: 400));
+          }
+          expect(find.text(tr('Turn it round')), findsOneWidget);
         },
       );
       await dialog(

@@ -14,8 +14,8 @@ It is on computers, not on phones.
 ## Letting one in
 
 1. Save the connection, if it is not saved yet.
-2. Open **AI agents** (at the connections, in the ⋯ menu, or in the
-   application's menu) and turn **Let agents in** on.  It is off until then,
+2. Open **AI agents** (the robot at the right end of the tabs; on macOS
+   also in the application's menu, elsewhere under File) and turn **Let agents in** on.  It is off until then,
    and stays as you leave it.
 3. Under **What they may use** choose for each connection:
 

@@ -123,11 +123,13 @@ class ConnectionsPage extends StatelessWidget {
                       icon: const Icon(Icons.smart_toy_outlined, size: 18),
                       label: Text(tr('AI agents')),
                     ),
-                  IconButton(
-                    tooltip: tr('Settings'),
-                    icon: const Icon(Icons.settings_outlined),
-                    onPressed: () => SettingsPage.show(context, app),
-                  ),
+                  // Beside the tabs, where there are any.
+                  if (small(context))
+                    IconButton(
+                      tooltip: tr('Settings'),
+                      icon: const Icon(Icons.settings_outlined),
+                      onPressed: () => SettingsPage.show(context, app),
+                    ),
                 ],
               ),
             ),
