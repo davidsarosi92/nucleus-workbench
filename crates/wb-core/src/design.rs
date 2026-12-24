@@ -44,6 +44,8 @@ pub struct Rules {
     pub on_update: Vec<&'static str>,
     pub create_schema: bool,
     pub create_database: bool,
+    /// One script can hold several schemas, each entered by name.
+    pub several_schemas: bool,
 }
 
 const ACTIONS: [&str; 5] = ["no action", "restrict", "cascade", "set null", "set default"];
@@ -168,6 +170,7 @@ impl Kind {
             alter_key: self != Self::Nucleus,
             comments: self != Self::Sqlserver,
             together: self.postgres() || self == Self::Sqlserver,
+            several_schemas: self.mysql() || self == Self::Postgres,
             types: types.to_vec(),
             methods: match self {
                 Self::Nucleus => vec!["btree", "json", "text"],
@@ -339,7 +342,7 @@ struct Questions {
 
 const POSTGRES: Questions = Questions {
     tables: "SELECT c.relname::text, obj_description(c.oid, 'pg_class') FROM pg_class c \
-        WHERE c.relkind IN ('r', 'p') AND c.relnamespace = current_schema()::regnamespace ORDER BY 1",
+        WHERE c.relkind IN ('r', 'p') AND c.relnamespace = quote_ident(current_schema())::regnamespace ORDER BY 1",
     columns: "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod), \
         CASE WHEN a.attnotnull THEN '' ELSE 'y' END, \
         CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, d.adrelid) END, \
@@ -348,7 +351,7 @@ const POSTGRES: Questions = Questions {
         CASE WHEN a.attidentity <> '' THEN 'y' ELSE '' END, '' \
         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
         LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum \
-        WHERE c.relkind IN ('r', 'p') AND c.relnamespace = current_schema()::regnamespace \
+        WHERE c.relkind IN ('r', 'p') AND c.relnamespace = quote_ident(current_schema())::regnamespace \
         ORDER BY c.relname, a.attnum",
     keys: "SELECT c.relname::text, x.relname::text, coalesce(k.contype::text, 'i'), \
         CASE WHEN i.indisunique THEN 'y' ELSE '' END, m.amname::text, \
@@ -362,20 +365,20 @@ const POSTGRES: Questions = Questions {
         LEFT JOIN pg_constraint k ON k.conindid = i.indexrelid AND k.contype IN ('p', 'u') AND k.conrelid = c.oid \
         CROSS JOIN LATERAL generate_series(1, i.indnkeyatts) n \
         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[n - 1] AND i.indkey[n - 1] <> 0 \
-        WHERE c.relnamespace = current_schema()::regnamespace \
+        WHERE c.relnamespace = quote_ident(current_schema())::regnamespace \
           AND NOT EXISTS (SELECT 1 FROM pg_constraint e WHERE e.conindid = i.indexrelid AND e.contype = 'x') \
         ORDER BY 1, 2, n",
     checks: "SELECT c.relname::text, k.conname::text, pg_get_expr(k.conbin, k.conrelid, true) FROM pg_constraint k \
         JOIN pg_class c ON c.oid = k.conrelid WHERE k.contype = 'c' \
-        AND c.relnamespace = current_schema()::regnamespace ORDER BY 1, 2",
+        AND c.relnamespace = quote_ident(current_schema())::regnamespace ORDER BY 1, 2",
     foreign: "SELECT c.relname::text, k.conname::text, a.attname::text, \
-        CASE WHEN f.relnamespace = c.relnamespace THEN '' ELSE f.relnamespace::regnamespace::text END, \
+        CASE WHEN f.relnamespace = c.relnamespace THEN '' ELSE (SELECT x.nspname::text FROM pg_namespace x WHERE x.oid = f.relnamespace) END, \
         f.relname::text, b.attname::text, k.confdeltype::text, k.confupdtype::text \
         FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class f ON f.oid = k.confrelid \
         CROSS JOIN LATERAL generate_series(1, array_length(k.conkey, 1)) n \
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.conkey[n] \
         JOIN pg_attribute b ON b.attrelid = f.oid AND b.attnum = k.confkey[n] \
-        WHERE k.contype = 'f' AND c.relnamespace = current_schema()::regnamespace ORDER BY 1, 2, n",
+        WHERE k.contype = 'f' AND c.relnamespace = quote_ident(current_schema())::regnamespace ORDER BY 1, 2, n",
 };
 
 const NUCLEUS: Questions = Questions {
@@ -576,16 +579,25 @@ fn mysql_default(kind: Kind, r: &[String]) -> String {
     }
 }
 
-/// The tables of the schema names are looked up in.
-pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
-    let q = match kind {
+fn questions(kind: Kind) -> Questions {
+    match kind {
         Kind::Nucleus => NUCLEUS,
         Kind::Postgres => POSTGRES,
         Kind::Mysql => MYSQL,
         Kind::Mariadb => MARIADB,
         Kind::Sqlserver => SQLSERVER,
         Kind::Oracle => ORACLE,
-    };
+    }
+}
+
+/// Only the names of the tables [`read`] gives.
+pub(crate) fn names(s: &mut dyn Session, kind: Kind) -> Result<Vec<String>, Failure> {
+    Ok(texts(s, questions(kind).tables)?.into_iter().map(|mut r| r.remove(0)).collect())
+}
+
+/// The tables of the schema names are looked up in.
+pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
+    let q = questions(kind);
     let mut tables: Vec<TableDesign> = texts(s, q.tables)?
         .into_iter()
         .map(|r| TableDesign {

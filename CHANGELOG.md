@@ -21,7 +21,9 @@ The first preview is being made.  In it so far:
 - the server looked after: load, sessions, locks, users, roles and rights,
   and each database's own statistics;
 - tables copied between any two of the six databases, with their indexes,
-  defaults, checks, relations and numbering; backups made and loaded;
+  defaults, checks, relations and numbering;
+- backups of tables, schemas or a whole database, compressed if wanted, loaded
+  whole or in part, with a choice for tables that are there already;
 - of nucleus: live queries, branches, tables as they were, plans drawn,
   queries examined, a guided tour;
 - a log, a status bar, settings, light and dark, a layout for phones.

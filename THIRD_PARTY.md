@@ -22,6 +22,7 @@ What came from elsewhere:
 
 | Crate | Version | Licence |
 |---|---|---|
+| [adler2](https://crates.io/crates/adler2) | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | [aes](https://crates.io/crates/aes) | 0.9.4 | MIT OR Apache-2.0 |
 | [ahash](https://crates.io/crates/ahash) | 0.8.17 | MIT OR Apache-2.0 |
 | [aho-corasick](https://crates.io/crates/aho-corasick) | 1.1.5 | Unlicense OR MIT |
@@ -113,6 +114,7 @@ What came from elsewhere:
 | [log](https://crates.io/crates/log) | 0.4.35 | MIT OR Apache-2.0 |
 | [memchr](https://crates.io/crates/memchr) | 2.8.4 | Unlicense OR MIT |
 | [memoffset](https://crates.io/crates/memoffset) | 0.9.1 | MIT |
+| [miniz_oxide](https://crates.io/crates/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | [multiversion_no_op](https://crates.io/crates/multiversion_no_op) | 1.0.0 | Apache-2.0 OR MIT |
 | [nix](https://crates.io/crates/nix) | 0.32.0 | MIT |
 | [num](https://crates.io/crates/num) | 0.4.3 | MIT OR Apache-2.0 |

@@ -137,15 +137,53 @@ administrator.
 **Open an SQL file…**, **Save** and **Save as…** work on the page's text; a
 dot on the tab marks what is not saved.
 
-**Make a backup…** writes the schema's tables into one SQL file: keys,
-indexes, relations and, if you want, rows.  **Load a backup or run a
-file…** runs a file of any size without opening it.  On nucleus,
-PostgreSQL and SQL Server it is done whole or not at all; on the others
-what came before an error stays.
+**Make a backup…** writes tables into one SQL file, with their keys, indexes
+and relations.  You choose:
 
-Two things to know: a backup is **plain text, not encrypted**, and views,
-functions and triggers are in it only on nucleus — the workbench says what
-was left out.  For a server's real backups use its own tools as well.
+- **From**: the page's schema, which the file then does not name, so that it
+  can be loaded into any; or, on PostgreSQL, MySQL and MariaDB, the whole
+  database or some of its schemas.  Tables are ticked one by one.
+- **What**: structure and rows, only the structure, or only the rows.
+- **The file makes each table**: with a plain `CREATE`, only if it is not
+  there, or again after dropping it.  This is written into the file in the
+  database's own words, for whoever runs it with another program.  A table
+  that is kept still gets the file's rows: those with the same keys fail.
+- **Compressed**: a `.sql.gz`.
+
+**Load a backup or run a file…** looks into the file first.  Of a backup made
+here you tick the tables and choose structure, rows or both.  It says which
+tables are there already, and how they differ from the backup's.  For those
+you choose:
+
+| | |
+|---|---|
+| Load nothing | the default |
+| Leave them as they are | only the others are loaded |
+| Add the rows to theirs | no row there is changed; one with a key that is there makes it fail |
+| Drop them and make them again | you are shown what would be lost, and asked again |
+
+Any other SQL file, a dump of another program among them, is run whole, of
+any size, without opening it.  **Go on after errors** runs each statement by
+itself and tells at the end which failed.  Files of `pg_dump` need its
+`--inserts`.
+
+On nucleus, PostgreSQL and SQL Server a file is loaded whole or not at all,
+unless it is to go on after errors; on the others what came before an error
+stays, and so does a dropped table's loss.
+
+Good to know:
+
+- A backup is **not encrypted**, compressed or not.
+- Views, functions and triggers are in it only as far as nucleus has them;
+  the workbench says what was left out, relations to tables you did not tick
+  among it.
+- Only the rows, into tables that refer to each other in a ring: on nucleus,
+  PostgreSQL and SQL Server such relations are taken off and put back,
+  checked; on MySQL and MariaDB they are not checked while loading; on Oracle
+  it fails.
+- On nucleus a file that makes tables only if they are not there cannot say
+  so of types: run twice by another program it stops at them.
+- For a server's real backups use its own tools as well.
 
 ## Keys
 

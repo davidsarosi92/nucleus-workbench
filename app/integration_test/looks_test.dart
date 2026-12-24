@@ -426,7 +426,31 @@ void main() {
         unawaited(showBackup(t.element(find.byType(WorkspaceView)), app, w));
         await t.pump(const Duration(milliseconds: 500));
         await shot('backup');
-        Navigator.pop(t.element(find.text('With the rows')));
+        Navigator.pop(t.element(find.byType(BackupForm)));
+        await t.pump(const Duration(milliseconds: 500));
+        unawaited(
+          showDialog<void>(
+            context: t.element(find.byType(WorkspaceView)),
+            builder: (_) => RestoreForm(w, '/backups/webshop.sql.gz', const {
+              'about': {'what': 'all', 'schemas': <String>[]},
+              'tables': [
+                {'schema': '', 'name': 'customers', 'rows': 5000, 'there': true, 'differs': <String>[]},
+                {
+                  'schema': '',
+                  'name': 'orders',
+                  'rows': 200000,
+                  'there': true,
+                  'differs': ['note is not in the backup'],
+                },
+                {'schema': '', 'name': 'order_lines', 'rows': 600000, 'there': false, 'differs': <String>[]},
+                {'schema': '', 'name': 'products', 'rows': 500, 'there': false, 'differs': <String>[]},
+              ],
+            }),
+          ),
+        );
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('restore');
+        Navigator.pop(t.element(find.byType(RestoreForm)));
         await t.pump(const Duration(milliseconds: 500));
       }
       for (final (name, tags, sql) in [

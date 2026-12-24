@@ -333,30 +333,53 @@ fn answer(q: &Value) -> Result<Value, String> {
             json(&job(number("job")?, |p| export::export(&set, &o, &path, p))?)
         }
         // A schema as a script, and a script run, each in a session of its own.
-        "backup" | "run_file" => {
+        "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" => {
             let opener = app()
                 .openers
                 .get(&number("conn")?)
                 .cloned()
                 .ok_or_else(|| "no such connection".to_string())?;
-            let path = PathBuf::from(text("path")?);
+            let path = PathBuf::from(q["path"].as_str().unwrap_or_default());
             let mut s = opener().map_err(|e| e.message)?;
             if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
                 s.choose_schema(name).map_err(|e| e.message)?;
             }
             let kind = s.caps().design.map(|d| d.kind);
             if text("op")? == "run_file" {
-                let r = job(number("job")?, |p| script::run(&mut *s, kind, &path, p));
-                json(&r.map_err(|e| e.message)?)
-            } else {
-                let kind = kind.ok_or("this database cannot be backed up here yet")?;
-                let (of, rows) = (text("of")?.to_string(), q["rows"] != false);
-                let r = job(number("job")?, |p| script::backup(&mut *s, kind, &of, &path, rows, p));
-                json(&r.map_err(|e| e.message)?)
+                let go_on = q["go_on"] == true;
+                let r = job(number("job")?, |p| script::run(&mut *s, kind, &path, go_on, p));
+                return Ok(json(&r.map_err(|e| e.message)?));
+            }
+            let kind = kind.ok_or("this database cannot be backed up here yet")?;
+            macro_rules! given {
+                ($k:expr) => {
+                    serde_json::from_value(q[$k].clone()).map_err(|e| e.to_string())?
+                };
+            }
+            match text("op")? {
+                "backup" => {
+                    let (of, choice): (_, script::Choice) = (text("of")?.to_string(), given!("choice"));
+                    let r = job(number("job")?, |p| script::backup(&mut *s, kind, &of, &path, &choice, p));
+                    json(&r.map_err(|e| e.message)?)
+                }
+                "restore" => {
+                    let how: script::How = given!("how");
+                    let r = job(number("job")?, |p| script::restore(&mut *s, kind, &path, &how, p));
+                    json(&r.map_err(|e| e.message)?)
+                }
+                "backup_tables" => {
+                    let schemas: Vec<String> = given!("schemas");
+                    json(&script::tables(&mut *s, kind, &schemas).map_err(|e| e.message)?)
+                }
+                "look_backup" => json(&script::look(&mut *s, kind, &path).map_err(|e| e.message)?),
+                _ => {
+                    let tables: Vec<(String, String)> = given!("tables");
+                    json(&script::losing(&mut *s, kind, &path, &tables).map_err(|e| e.message)?)
+                }
             }
         }
         "open_sql" => json(&script::open(&PathBuf::from(text("path")?))?),
-        "whose_backup" => json!(script::whose(&PathBuf::from(text("path")?))),
+        "whose_backup" => json!(script::about(&PathBuf::from(text("path")?)).map(|a| a.kind)),
         "migrate" => {
             let opener = |k: &str| {
                 let id = number(k)?;

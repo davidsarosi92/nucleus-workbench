@@ -177,6 +177,25 @@ void main() {
         },
       );
       await dialog('backup', (c) => showBackup(c, app, w));
+      await dialog(
+        'loading a backup',
+        (c) => showDialog<void>(
+          context: c,
+          builder: (_) => RestoreForm(w, '/a/folder/a-backup-with-quite-a-long-name-as-people-give-them.sql.gz', {
+            'about': {'what': 'all', 'schemas': <String>[]},
+            'tables': [
+              for (final n in [table.name, 'b'])
+                {
+                  'schema': '',
+                  'name': n,
+                  'rows': 123456789,
+                  'there': true,
+                  'differs': ['c is integer, in the backup character varying(200)', 'd is not there'],
+                },
+            ],
+          }),
+        ),
+      );
       final never = Completer<void>();
       await dialog(
         'a backup under way',

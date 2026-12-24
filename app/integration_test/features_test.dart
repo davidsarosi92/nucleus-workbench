@@ -15,6 +15,7 @@ import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/status_bar.dart' show count;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -647,8 +648,10 @@ void main() {
     await t.until('it', () => two.linkState == 'ready');
     await t.pump();
     final loaded = askRunFile(context, app, two, at('backup.sql'));
-    await t.until('the question', () => find.text('Load this backup?').evaluate().isNotEmpty);
+    await t.until('the form', () => find.byType(RestoreForm).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
+    expect(find.text('${count(3000)} rows'), findsOneWidget);
+    expect(find.text('Tables that are there already'), findsNothing);
     await t.tap(find.text('Load'));
     await t.until('the tables', () => two.tables.length == 2);
     await loaded;
@@ -664,6 +667,77 @@ void main() {
     await t.tap(find.text('OK'));
     await t.pumpUntilSettled();
     await again;
+
+    // Over what is there: told first, asked for twice, and only what is
+    // ticked.
+    Future<void> pick(String label, String value) async {
+      await t.tap(find.widgetWithText(DropdownButtonFormField<String>, label));
+      await t.pumpUntilSettled();
+      await t.tap(find.text(value).last);
+      await t.pumpUntilSettled();
+    }
+
+    await t.run("UPDATE a SET t = 'mine' WHERE id = 1");
+    var over = askRunFile(context, app, two, at('backup.sql'));
+    await t.until('the form', () => find.byType(RestoreForm).evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    FilledButton load() => t.widget(find.widgetWithText(FilledButton, 'Load'));
+    expect(find.text('Already there'), findsNWidgets(2));
+    expect(load().onPressed, isNull);
+    await pick('Tables that are there already', 'Drop them and make them again');
+    await t.ensureVisible(find.widgetWithText(CheckboxListTile, 'b'));
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(CheckboxListTile, 'b'));
+    await t.pumpUntilSettled();
+    expect(find.text('1 of 2 tables'), findsOneWidget);
+    await t.tap(find.text('Load'));
+    await t.until('what is lost', () => find.text('Drop a?').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('a: 3000 rows\n• b: its relation'), findsOneWidget);
+    await t.tap(find.text('Drop and load'));
+    await over;
+    await t.until('it', () => two.linkState == 'ready' && find.byType(JobDialog).evaluate().isEmpty);
+    await t.pumpUntilSettled();
+    await t.run('SELECT count(*), min(t) FROM a');
+    expect((cell(two, 0, 0), cell(two, 0, 1)), ('3000', "it's 1"));
+
+    // Chosen in the form: compressed, the structure alone.
+    BackupChoice? choice;
+    unawaited(showDialog<BackupChoice>(context: context, builder: (_) => BackupForm(two)).then((c) => choice = c));
+    await t.until('the tables', () => find.text('2 of 2 tables').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await pick('What', 'Only the structure');
+    await pick('The file makes each table', 'Only if it is not there');
+    await t.ensureVisible(find.text('Compressed (.sql.gz)'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Compressed (.sql.gz)'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Choose the file…'));
+    await t.pumpUntilSettled();
+    expect((choice!.what, choice!.there, choice!.packed, choice!.tables), ('structure', 'keep', true, null));
+    final packed = backupTo(context, app, two, at('backup.sql.gz'), choice: choice!);
+    await t.until('the report', () => find.text('Backed up').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('without rows'), findsOneWidget);
+    await t.tap(find.text('OK'));
+    await packed;
+    await t.pumpUntilSettled();
+    expect(File(at('backup.sql.gz')).readAsBytesSync().take(2), [0x1f, 0x8b]);
+
+    // Another's file goes on after what fails.
+    File(at('other.sql')).writeAsStringSync('DROP TABLE no_such;\nCREATE TABLE other_one (id int);\n');
+    over = askRunFile(context, app, two, at('other.sql'));
+    await t.until('the question', () => find.text('Run other.sql?').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Go on after errors'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Run').last);
+    await t.until('the report', () => find.text('1 statements failed').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('OK'));
+    await over;
+    await t.until('the table', () => two.linkState == 'ready' && two.tables.any((x) => x.name == 'other_one'));
+    await t.pumpUntilSettled();
 
     // The result as INSERTs of the table it is from.
     await t.run('SELECT id, t FROM "a" WHERE id < 3 ORDER BY id');

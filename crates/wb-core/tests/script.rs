@@ -14,7 +14,7 @@ use wb_core::format;
 use wb_core::library::Library;
 use wb_core::nucleus::Nucleus;
 use wb_core::params::{Param, Type, fill, find};
-use wb_core::script::{backup, run, whose};
+use wb_core::script::{Choice, How, Meeting, There, What, about, backup, look, losing, restore, run, tables};
 use wb_core::store::ColumnInfo;
 
 #[derive(Default)]
@@ -213,11 +213,12 @@ fn there_and_back<'a>(s: &'a mut dyn Session, again: Option<&'a mut dyn Session>
     let before = look(s);
     assert_eq!(before.1.len(), 2, "{kind:?}");
     asked(s, kind);
-    let b = backup(s, kind, "a test", path, true, &Default::default())
+    let b = backup(s, kind, "a test", path, &Choice::default(), &Default::default())
         .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
     assert!(b.tables >= 2 && b.rows >= 3, "{kind:?}: {b:?}");
     let file = std::fs::read_to_string(path).unwrap();
-    assert_eq!(whose(path).unwrap(), format!("{kind:?}").to_lowercase());
+    assert_eq!(about(path).unwrap().kind, format!("{kind:?}").to_lowercase());
+    assert_eq!(about(path).unwrap().tables.len(), b.tables);
 
     let s = match again {
         Some(s) => s,
@@ -234,7 +235,7 @@ fn there_and_back<'a>(s: &'a mut dyn Session, again: Option<&'a mut dyn Session>
             s
         }
     };
-    let r = run(s, Some(kind), path, &Default::default()).unwrap();
+    let r = run(s, Some(kind), path, false, &Default::default()).unwrap();
     assert!(r.error.is_none(), "{kind:?}: {r:?}\n{file}");
     let after = look(s);
     assert_eq!(after.1, before.1, "{kind:?}\n{file}");
@@ -247,14 +248,229 @@ fn there_and_back<'a>(s: &'a mut dyn Session, again: Option<&'a mut dyn Session>
     }
 
     // Run once more nothing is replaced, and where it can be nothing is left.
-    let r = run(s, Some(kind), path, &Default::default()).unwrap();
+    let r = run(s, Some(kind), path, false, &Default::default()).unwrap();
     assert!(r.error.is_some() && r.line > 0 && r.at.contains("CREATE"), "{kind:?}: {r:?}");
     assert_eq!(r.undone, kind.rules().together, "{kind:?}: {r:?}");
+    choices(s, kind, path, &before.1, &before.2, &before.0);
     drop_all(s, kind);
 
     // Cut short it is not begun.
     std::fs::write(path, &file[..file.len() / 2]).unwrap();
-    assert!(run(s, Some(kind), path, &Default::default()).unwrap_err().message.contains("not whole"));
+    assert!(run(s, Some(kind), path, false, &Default::default()).unwrap_err().message.contains("not whole"));
+}
+
+fn id(n: &str, kind: Kind) -> (String, String) {
+    (String::new(), if kind == Kind::Oracle { n.to_uppercase() } else { n.into() })
+}
+
+/// The file's own ways with what is there, and those of loading it here.
+fn choices(
+    s: &mut dyn Session,
+    kind: Kind,
+    path: &PathBuf,
+    a_rows: &[String],
+    b_rows: &[String],
+    tables_were: &[wb_core::design::TableDesign],
+) {
+    let none = Default::default();
+    let (mut packed, mut other) = (path.clone(), path.clone());
+    packed.set_extension("sql.gz");
+    other.set_extension("other.sql");
+    let state = |s: &mut dyn Session| {
+        (ask(s, "SELECT * FROM bk_a ORDER BY id"), ask(s, "SELECT * FROM bk_b ORDER BY id"))
+    };
+    let same = |s: &mut dyn Session, what: &str| {
+        assert_eq!(state(s), (a_rows.to_vec(), b_rows.to_vec()), "{kind:?}: {what}");
+        let mut now = read(s, kind).unwrap();
+        now.retain(|t| t.name.to_lowercase().starts_with("bk_"));
+        for c in now.iter_mut().flat_map(|t| &mut t.columns) {
+            c.extra.clear();
+        }
+        assert_eq!(now, tables_were, "{kind:?}: {what}");
+    };
+    let good = |r: Result<wb_core::script::Ran, Failure>, what: &str| {
+        let r = r.unwrap_or_else(|e| panic!("{kind:?}: {what}: {}", e.message));
+        assert!(r.error.is_none(), "{kind:?}: {what}: {r:?}");
+        r
+    };
+    // As it was before the row the test added.
+    let how = |there, what, only: Option<&[&str]>| How {
+        tables: only.map(|o| o.iter().map(|n| id(n, kind)).collect()),
+        what,
+        there,
+    };
+    let e = restore(s, kind, path, &how(Meeting::Stop, What::All, None), &none).unwrap_err();
+    assert!(e.message.to_lowercase().contains("already there: bk_"), "{}", e.message);
+    let met = look(s, kind, path).unwrap().unwrap();
+    assert!(met.tables.iter().all(|t| t.there && t.differs.is_empty()), "{met:?}");
+    let all: Vec<_> = met.tables.iter().map(|t| (t.schema.clone(), t.name.clone())).collect();
+    let lost = losing(s, kind, path, &all).unwrap();
+    assert!(
+        lost.len() >= 2 && lost.iter().any(|l| l.ends_with("bk_b: 1 row") || l.ends_with("BK_B: 1 row")),
+        "{lost:?}"
+    );
+    let lost = losing(s, kind, path, &[id("bk_b", kind)]).unwrap();
+    assert!(lost.len() == 2 && lost[1].to_lowercase().contains("bk_a_other"), "{lost:?}");
+    good(restore(s, kind, path, &how(Meeting::Replace, What::All, None), &none), "replaced");
+    same(s, "replaced");
+
+    // The file drops them itself, packed, and twice.
+    let choice = Choice { there: There::Replace, ..Choice::default() };
+    let b = backup(s, kind, "", &packed, &choice, &none).unwrap();
+    assert!(b.bytes < std::fs::metadata(path).unwrap().len(), "{b:?}");
+    for _ in 0..2 {
+        good(run(s, Some(kind), &packed, false, &none), "a file that drops them");
+        same(s, "a file that drops them");
+    }
+    let bytes = std::fs::read(&packed).unwrap();
+    std::fs::write(&packed, &bytes[..bytes.len() / 2]).unwrap();
+    let e = run(s, Some(kind), &packed, false, &none).unwrap_err();
+    assert!(e.message.contains("broken or cut short"), "{}", e.message);
+    same(s, "a broken file");
+
+    // Made only if they are not there: over them, and where there are none.
+    let choice = Choice { there: There::Keep, what: What::Structure, ..Choice::default() };
+    backup(s, kind, "", &other, &choice, &none).unwrap();
+    let file = std::fs::read_to_string(&other).unwrap();
+    assert!(!file.contains("INSERT INTO"));
+    let r = run(s, Some(kind), &other, false, &none).unwrap();
+    assert!(r.error.is_none(), "{kind:?}: {r:?}\n{file}");
+    same(s, "kept");
+    drop_all(s, kind);
+    for _ in 0..2 {
+        let r = run(s, Some(kind), &other, false, &none).unwrap();
+        assert!(r.error.is_none(), "{kind:?}: {r:?}\n{file}");
+    }
+    assert_eq!(state(s), (vec![], vec![]), "{kind:?}");
+    // The structure alone, then the rows alone, which refer to each other in
+    // a ring.
+    drop_all(s, kind);
+    good(restore(s, kind, path, &how(Meeting::Stop, What::Structure, None), &none), "structure");
+    assert_eq!(state(s), (vec![], vec![]), "{kind:?}");
+    if kind != Kind::Oracle {
+        good(restore(s, kind, path, &how(Meeting::Stop, What::Rows, None), &none), "rows");
+        same(s, "structure, then rows");
+    } else {
+        let r = restore(s, kind, path, &how(Meeting::Stop, What::Rows, None), &none).unwrap();
+        assert!(r.error.is_some(), "{kind:?}: {r:?}");
+        good(restore(s, kind, path, &how(Meeting::Replace, What::All, None), &none), "all of it");
+    }
+    if kind == Kind::Oracle {
+        ask(s, "ALTER TABLE bk_a DROP CONSTRAINT bk_a_other");
+    }
+    let choice = Choice { what: What::Rows, ..Choice::default() };
+    backup(s, kind, "", &other, &choice, &none).unwrap();
+    assert!(!std::fs::read_to_string(&other).unwrap().contains("CREATE "));
+    let r = restore(s, kind, &other, &how(Meeting::Add, What::All, None), &none).unwrap();
+    assert!(r.error.is_some(), "{kind:?}: the same keys again");
+    ask(s, "UPDATE bk_a SET other = NULL");
+    ask(s, "DELETE FROM bk_b");
+    ask(s, "DELETE FROM bk_a");
+    good(restore(s, kind, &other, &how(Meeting::Add, What::All, None), &none), "rows alone");
+    assert_eq!(state(s), (a_rows.to_vec(), b_rows.to_vec()), "{kind:?}");
+    assert!(restore(s, kind, &other, &how(Meeting::Stop, What::Structure, None), &none).is_err());
+
+    // One of them gone: only that is made, the other is left as it is.
+    let is_there = "ALTER TABLE bk_a DROP";
+    let key = if matches!(kind, Kind::Mysql | Kind::Mariadb) { "FOREIGN KEY" } else { "CONSTRAINT" };
+    if kind != Kind::Oracle {
+        ask(s, &format!("{is_there} {key} bk_a_other"));
+    }
+    ask(s, "DROP TABLE bk_b");
+    ask(s, "UPDATE bk_a SET t = 'mine' WHERE id = 7");
+    let r = good(restore(s, kind, path, &how(Meeting::Skip, What::All, None), &none), "one skipped");
+    assert!(r.notes[0].to_lowercase().contains("left as they are: bk_a"), "{r:?}");
+    assert_eq!(state(s).1, b_rows, "{kind:?}");
+    assert!(state(s).0[1].contains("mine"), "{kind:?}");
+
+    // Not alike is told, and rows that would not fit are not begun.
+    ask(s, "DELETE FROM bk_b");
+    ask(s, &format!("ALTER TABLE bk_b ADD more {}", if kind == Kind::Oracle { "NUMBER(10)" } else { "int" }));
+    let met = look(s, kind, path).unwrap().unwrap();
+    let b = met.tables.iter().find(|t| t.name.eq_ignore_ascii_case("bk_b")).unwrap();
+    assert!(b.differs.len() == 1 && b.differs[0].to_lowercase() == "more is not in the backup", "{b:?}");
+    good(restore(s, kind, path, &how(Meeting::Add, What::All, Some(&["bk_b"])), &none), "added");
+    assert!(state(s).0[1].contains("mine"), "{kind:?}: only the chosen one");
+
+    // One chosen alone, where the other is not.
+    drop_all(s, kind);
+    let r = good(restore(s, kind, path, &how(Meeting::Stop, What::All, Some(&["bk_b"])), &none), "one alone");
+    if !matches!(kind, Kind::Mysql | Kind::Mariadb) {
+        assert!(r.notes.iter().any(|n| n.contains("a relation of")), "{kind:?}: {r:?}");
+    }
+    assert_eq!(ask(s, "SELECT count(*) FROM bk_b"), ["1|"]);
+    let only = Choice { tables: Some(vec![id("bk_b", kind)]), ..Choice::default() };
+    assert_eq!(backup(s, kind, "", &other, &only, &none).unwrap().tables, 1);
+
+    // A file of another's goes on after what fails, if asked to.
+    std::fs::write(&other, "DROP TABLE bk_none;\nDELETE FROM bk_b;\nSELECT nothing FROM bk_none;\n").unwrap();
+    let r = run(s, Some(kind), &other, true, &none).unwrap();
+    assert!(r.error.is_none(), "{kind:?}: {r:?}");
+    assert_eq!((r.failed, r.statements, r.failures[1].line), (2, 1, 3), "{kind:?}: {r:?}");
+    assert_eq!(ask(s, "SELECT count(*) FROM bk_b"), ["0|"]);
+    assert!(run(s, Some(kind), &other, false, &none).unwrap().error.is_some());
+}
+
+/// Two schemas in one file, which refer to each other.
+fn schemas(s: &mut dyn Session, kind: Kind, path: &PathBuf) {
+    let none = Default::default();
+    let (one, two) = ("Bk one", "Bk two");
+    let q = |n: &str| s_quoted(kind, n);
+    let make = if kind == Kind::Postgres { "SCHEMA" } else { "DATABASE" };
+    let gone = |s: &mut dyn Session| {
+        let end = if kind == Kind::Postgres { " CASCADE" } else { "" };
+        let _ = s.run("SET FOREIGN_KEY_CHECKS = 0", &mut All::default());
+        for x in [two, one] {
+            let _ = s.run(&format!("DROP {make} IF EXISTS {}{end}", q(x)), &mut All::default());
+        }
+        let _ = s.run("SET FOREIGN_KEY_CHECKS = 1", &mut All::default());
+    };
+    gone(s);
+    for x in [one, two] {
+        ask(s, &format!("CREATE {make} {}", q(x)));
+    }
+    for sql in [
+        format!("CREATE TABLE {}.t (id int PRIMARY KEY)", q(one)),
+        format!(
+            "CREATE TABLE {}.t (id int PRIMARY KEY, o int, CONSTRAINT to_one FOREIGN KEY (o) REFERENCES {}.t (id))",
+            q(two),
+            q(one)
+        ),
+        format!("INSERT INTO {}.t VALUES (1)", q(one)),
+        format!("INSERT INTO {}.t VALUES (5, 1)", q(two)),
+    ] {
+        ask(s, &sql);
+    }
+    let both = vec![two.to_string(), one.to_string()];
+    let names = tables(s, kind, &both).unwrap();
+    assert_eq!(names, both.iter().map(|x| (x.clone(), vec!["t".to_string()])).collect::<Vec<_>>());
+    let choice = Choice { schemas: both.clone(), ..Choice::default() };
+    let b = backup(s, kind, "", path, &choice, &none).unwrap();
+    assert_eq!((b.tables, b.rows), (2, 2), "{b:?}");
+    let seen = |s: &mut dyn Session| {
+        ask(s, &format!("SELECT t.o, x.id FROM {}.t t JOIN {}.t x ON x.id = t.o", q(two), q(one)))
+    };
+    let file = std::fs::read_to_string(path).unwrap();
+    gone(s);
+    let how = |there| How { there, ..How::default() };
+    let r = restore(s, kind, path, &how(Meeting::Stop), &none).unwrap();
+    assert!(r.error.is_none(), "{kind:?}: {r:?}\n{file}");
+    assert_eq!(seen(s), ["1|1|"]);
+    s.choose_schema(two).unwrap();
+    assert_eq!(read(s, kind).unwrap()[0].foreign_keys[0].to_schema, one, "{kind:?}");
+    assert!(restore(s, kind, path, &how(Meeting::Stop), &none).unwrap_err().message.contains("Bk two.t"));
+    let r = restore(s, kind, path, &how(Meeting::Replace), &none);
+    // The relation from the other schema is its own to drop.
+    let r = r.unwrap();
+    assert!(r.error.is_none(), "{kind:?}: {r:?}\n{file}");
+    assert_eq!(seen(s), ["1|1|"]);
+    gone(s);
+    let choice = Choice { schemas: vec![one.into()], ..Choice::default() };
+    assert!(backup(s, kind, "", path, &choice, &none).is_err());
+}
+
+fn s_quoted(kind: Kind, n: &str) -> String {
+    if kind == Kind::Postgres { format!("\"{n}\"") } else { format!("`{n}`") }
 }
 
 #[test]
@@ -271,18 +487,29 @@ fn backups() {
     ask(&mut a, "SELECT setval('s', 41, true)");
     ask(&mut a, "INSERT INTO many SELECT i, 'row ' || i FROM generate_series(1, 200000) AS g(i)");
     let p = dir.join("many.sql");
-    assert_eq!(backup(&mut a, Kind::Nucleus, "", &p, true, &Default::default()).unwrap().rows, 200_000);
-    assert!(run(&mut b, Some(Kind::Nucleus), &p, &Default::default()).unwrap().error.is_none());
+    assert_eq!(
+        backup(&mut a, Kind::Nucleus, "", &p, &Choice::default(), &Default::default()).unwrap().rows,
+        200_000
+    );
+    assert!(run(&mut b, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap().error.is_none());
     assert_eq!(ask(&mut b, "SELECT count(*), max(t) FROM many"), ["200000|row 99999|"]);
     assert_eq!(ask(&mut b, "SELECT nextval('s')"), ["42|"]);
-    let r = backup(&mut a, Kind::Nucleus, "", &p, false, &Default::default()).unwrap();
+    let r = backup(
+        &mut a,
+        Kind::Nucleus,
+        "",
+        &p,
+        &Choice { what: What::Structure, ..Choice::default() },
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(r.rows, 0);
     assert!(!std::fs::read_to_string(&p).unwrap().contains("INSERT"));
 
     // A script of someone's: its own transaction, a failure told by its line.
     std::fs::write(&p, "BEGIN;\nCREATE TABLE x (id int PRIMARY KEY);\n\nCOMMIT;\nSELECT\n  nothing;\n")
         .unwrap();
-    let r = run(&mut b, Some(Kind::Nucleus), &p, &Default::default()).unwrap();
+    let r = run(&mut b, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap();
     assert_eq!((r.line, r.undone, r.statements), (5, true, 3), "{r:?}");
     assert!(b.catalog().unwrap().tables.iter().all(|t| t.name != "x"));
 
@@ -314,6 +541,9 @@ fn backups() {
                 s.choose_schema("bk_own").unwrap();
             }
             there_and_back(&mut *s, None, &dir.join(format!("{n}.sql")));
+            if !matches!(kind, Kind::Sqlserver | Kind::Oracle) {
+                schemas(&mut *s, kind, &dir.join(format!("{n}-two.sql")));
+            }
             eprintln!("{kind:?}: there and back");
         }
     }

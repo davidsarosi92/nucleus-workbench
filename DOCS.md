@@ -55,7 +55,7 @@
 | `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
 | `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
-| `script` | literals of each database, backups, files of any size run |
+| `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
 | `design` | a table as data, and the statements that make or change it, by database |
 | `diagram` | the schema's layout, and its SVG |
 | `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
