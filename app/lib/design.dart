@@ -499,7 +499,6 @@ class DesignPageState extends State<DesignPage> {
   );
 
   Widget _card(List<Widget> children, {VoidCallback? drop, String what = 'it'}) => Card(
-    key: ObjectKey(drop),
     margin: const EdgeInsets.only(bottom: 8),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),

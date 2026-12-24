@@ -282,7 +282,22 @@ void main() {
     await t.enterText(field('Table name'), 'orders');
     await t.tap(find.text('Add column'));
     await t.pump();
-    await t.enterText(field('Name').last, 'customer');
+    // Typed letter by letter: what the draft is told between does not take the field away.
+    final name = find.descendant(of: field('Name').last, matching: find.byType(EditableText));
+    await t.tap(field('Name').last);
+    await t.pumpUntilSettled();
+    final typed = t.state<EditableTextState>(name);
+    for (var i = 1; i <= 'customer'.length; i++) {
+      typed.updateEditingValue(
+        TextEditingValue(
+          text: 'customer'.substring(0, i),
+          selection: TextSelection.collapsed(offset: i),
+        ),
+      );
+      await t.pumpUntilSettled();
+      expect(typed.mounted && typed.widget.focusNode.hasFocus, isTrue, reason: 'after ${'customer'.substring(0, i)}');
+    }
+    expect(d.draft!.columns.last.name, 'customer');
     await part('Relations');
     await t.tap(find.text('Add relation'));
     await t.pump(const Duration(milliseconds: 300));
