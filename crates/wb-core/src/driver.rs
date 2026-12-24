@@ -112,6 +112,10 @@ pub struct Done {
 /// Something another thread may do to a session that is busy.
 pub type Signal = Arc<dyn Fn() + Send + Sync>;
 
+/// Aims at the statement running now, and gives what stops that one and no
+/// other; none while nothing runs yet. Quick: it may be held back by a lock.
+pub type Aim = Arc<dyn Fn() -> Option<Box<dyn FnOnce() + Send>> + Send + Sync>;
+
 /// One connection, used by one thread.
 pub trait Session: Send {
     /// Runs one statement.
@@ -142,7 +146,7 @@ pub trait Session: Send {
     fn caps(&self) -> Caps;
     fn server(&self) -> String;
     /// Stops the running statement; the session stays usable.
-    fn canceller(&self) -> Option<Signal> {
+    fn canceller(&self) -> Option<Aim> {
         None
     }
     /// Breaks the connection, whatever it waits for.

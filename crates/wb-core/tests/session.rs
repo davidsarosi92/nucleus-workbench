@@ -122,6 +122,33 @@ fn cancelling_stops_a_stream() {
     ok(&c, "SELECT 1"); // still usable
 }
 
+/// Statements that send nothing for long: stopped in the middle, at once, or
+/// before they are sent, and never the one after.
+#[test]
+fn cancelling_stops_a_statement_without_rows() {
+    let c = local();
+    ok(&c, "CREATE TABLE t (id int PRIMARY KEY)");
+    let long = "SELECT count(*) FROM generate_series(1, 100000000000)";
+    for wait_ms in [300, 0, 1, 5, 20] {
+        let r = c.run(long, 0);
+        std::thread::sleep(Duration::from_millis(wait_ms));
+        let from = Instant::now();
+        c.cancel(&r);
+        let next = c.run("INSERT INTO t SELECT coalesce(max(id), 0) + 1 FROM t", 0);
+        assert_eq!(wait(&r).phase, Phase::Cancelled);
+        assert!(from.elapsed() < Duration::from_secs(5), "{:?}", from.elapsed());
+        assert_eq!(wait(&next).phase, Phase::Done);
+    }
+    // In a transaction it fails, as after any error.
+    ok(&c, "BEGIN");
+    let r = c.run(long, 0);
+    std::thread::sleep(Duration::from_millis(50));
+    c.cancel(&r);
+    assert_eq!(wait(&r).phase, Phase::Cancelled);
+    assert_eq!(c.status().txn, Txn::Failed);
+    ok(&c, "ROLLBACK");
+}
+
 /// A driver that waits until broken, or panics.
 struct Stuck(Arc<AtomicBool>);
 

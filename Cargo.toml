@@ -8,10 +8,11 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [workspace.dependencies]
-# Pinned to a release, not to the neighbouring checkout: that one is worked on.
-nucleus-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.4.7" }
-nucleus-embedded = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.4.7", default-features = false }
-nucleus-tls-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.4.7" }
+# Pinned, not the neighbouring checkout: that one is worked on. A commit with
+# green CI until 0.4.8, which brings cancellation, is released; then its tag.
+nucleus-client = { git = "https://github.com/davidsarosi92/nucleus", rev = "faedc6b978df130150a8febb3b8a2aa7d7b13500" }
+nucleus-embedded = { git = "https://github.com/davidsarosi92/nucleus", rev = "faedc6b978df130150a8febb3b8a2aa7d7b13500", default-features = false }
+nucleus-tls-client = { git = "https://github.com/davidsarosi92/nucleus", rev = "faedc6b978df130150a8febb3b8a2aa7d7b13500" }
 
 [profile.dev.package."*"]
 # The engine and Arrow, unoptimised, dominate the tests.

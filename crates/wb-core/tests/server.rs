@@ -115,6 +115,31 @@ fn certificates_and_branches() {
     // Without TLS, for a server on this machine.
     connect(json!({"password": "nucleus"})).unwrap();
 
+    // Stopped while it computes, TLS or not, by a server that can be told;
+    // the session goes on, and can still be broken.
+    for more in [shown.clone(), json!({"password": "nucleus"})] {
+        let mut s = connect(more).unwrap();
+        let aim = s.canceller();
+        assert_eq!(aim.is_some(), s.caps().cancel);
+        let Some(aim) = aim else {
+            eprintln!("this server cannot be told to stop a statement");
+            continue;
+        };
+        assert!(aim().is_none(), "nothing runs");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            aim().expect("it runs")();
+        });
+        let e = s
+            .run("SELECT count(*) FROM generate_series(1, 100000000000) a", &mut Nowhere(0))
+            .expect_err("stopped");
+        assert_eq!((e.code.as_str(), e.lost), ("57014", false), "{e:?}");
+        assert_eq!(run(&mut s, "SELECT 1"), 1);
+        let b = s.breaker().expect("a breaker");
+        b();
+        assert!(s.run("SELECT 1", &mut Nowhere(0)).expect_err("broken").lost);
+    }
+
     // Broken from outside while it waits, TLS or not.
     for more in [shown.clone(), json!({"password": "nucleus"})] {
         let mut s = connect(more).unwrap();

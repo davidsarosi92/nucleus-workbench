@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
@@ -249,7 +249,7 @@ struct ConnState {
     catalog: Arc<Catalog>,
     catalog_version: u64,
     running: Option<Arc<Run>>,
-    canceller: Option<Signal>,
+    canceller: Option<Aim>,
     breaker: Option<Signal>,
 }
 
@@ -349,22 +349,34 @@ impl Conn {
     /// batch.
     pub fn cancel(&self, run: &Arc<Run>) {
         run.cancel.store(true, Ordering::Relaxed);
-        let mut queued = false;
-        let signal = {
+        let running = {
             let s = lock(&self.state);
-            if s.running.as_ref().is_some_and(|r| Arc::ptr_eq(r, run)) {
-                s.canceller.clone()
-            } else {
-                queued = true;
-                None
-            }
+            s.running.as_ref().is_some_and(|r| Arc::ptr_eq(r, run))
         };
-        if let Some(signal) = signal {
-            // It may talk to the server: not on the caller's thread.
-            std::thread::spawn(move || signal());
-        } else if queued {
+        if !running {
             run.finish(Phase::Cancelled, Done::default(), None);
+            return;
         }
+        // It may talk to the server: not on the caller's thread.
+        let (state, run) = (Arc::clone(&self.state), Arc::clone(run));
+        std::thread::spawn(move || {
+            loop {
+                // Aimed while the run cannot give way to the next one.
+                let stop = {
+                    let s = lock(&state);
+                    if !s.running.as_ref().is_some_and(|r| Arc::ptr_eq(r, &run)) {
+                        return;
+                    }
+                    let Some(aim) = &s.canceller else { return };
+                    aim()
+                };
+                match stop {
+                    Some(stop) => return stop(),
+                    // Its statement is not sent yet.
+                    None => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        });
     }
 
     /// Leaves the connection as it is, whatever it waits for: the way out
@@ -648,7 +660,9 @@ impl Worker {
                 if let Some(set) = run.result() {
                     done.count = set.usage().rows;
                 }
-                run.finish(if stopped && !run.live { Phase::Cancelled } else { Phase::Done }, done, None);
+                // A write that was over before it could be stopped is done.
+                let cut = stopped && !run.live && run.result().is_some();
+                run.finish(if cut { Phase::Cancelled } else { Phase::Done }, done, None);
             }
             Err(e) if stopped && !e.lost => run.finish(Phase::Cancelled, Done::default(), None),
             Err(mut e) => {

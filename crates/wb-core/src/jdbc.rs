@@ -410,13 +410,16 @@ impl Session for Jdbc {
         self.server.clone()
     }
 
-    fn canceller(&self) -> Option<Signal> {
+    fn canceller(&self) -> Option<Aim> {
         let (input, number) = (Arc::clone(&self.input), Arc::clone(&self.number));
         Some(Arc::new(move || {
             let mut b = vec![b'K'];
             b.extend(number.load(Ordering::SeqCst).to_be_bytes());
-            let mut i = lock(&input);
-            let _ = i.write_all(&b).and_then(|()| i.flush());
+            let input = Arc::clone(&input);
+            Some(Box::new(move || {
+                let mut i = lock(&input);
+                let _ = i.write_all(&b).and_then(|()| i.flush());
+            }))
         }))
     }
 

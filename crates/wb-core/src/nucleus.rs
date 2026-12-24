@@ -13,7 +13,9 @@ use std::time::Duration;
 use arrow_array::*;
 use arrow_buffer::{BooleanBuffer, Buffer, NullBuffer, OffsetBuffer, ScalarBuffer};
 use arrow_schema::{DataType, Field, Schema, TimeUnit};
-use nucleus_client::{Batch, Client, ColumnData, Config, Error, Secured, Tls, TxnStatus, Type, Value};
+use nucleus_client::{
+    Batch, CancelToken, Client, ColumnData, Config, Error, Secured, Tls, TxnStatus, Type, Value,
+};
 
 use crate::driver::*;
 use crate::migrate::Dialect;
@@ -22,42 +24,6 @@ use crate::store::ColumnInfo;
 const CONNECT: Duration = Duration::from_secs(10);
 /// Rows a batch: a page of the result.
 const BATCH: u32 = 16_384;
-/// A value as the server itself would print it, so that it reads it back the
-/// same: the client's own text leaves an array's elements unquoted.
-fn shown(v: &Value) -> String {
-    match v {
-        Value::Array(items) => {
-            let one = |v: &Value| {
-                if *v == Value::Null {
-                    return "NULL".to_string();
-                }
-                let t = shown(v);
-                let special = |c: char| c.is_whitespace() || matches!(c, '{' | '}' | ',' | '"' | '\\');
-                if t.is_empty() || t.eq_ignore_ascii_case("null") || t.contains(special) {
-                    format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
-                } else {
-                    t
-                }
-            };
-            format!("{{{}}}", items.iter().map(one).collect::<Vec<_>>().join(","))
-        }
-        Value::Interval { months, days, micros } => {
-            let (sign, us) = (if *micros < 0 { "-" } else { "" }, micros.unsigned_abs());
-            let mut t = format!(
-                "{months} mons {days} days {sign}{:02}:{:02}:{:02}",
-                us / 3_600_000_000,
-                us / 60_000_000 % 60,
-                us / 1_000_000 % 60
-            );
-            if us % 1_000_000 != 0 {
-                t.push_str(format!(".{:06}", us % 1_000_000).trim_end_matches('0'));
-            }
-            t
-        }
-        v => v.to_string(),
-    }
-}
-
 /// Rows a live query may have.
 const LIVE: usize = 100_000;
 /// 2000-01-01 as days since 1970-01-01.
@@ -90,6 +56,8 @@ const VIEWS: &[View] = &[
 pub struct Nucleus {
     client: Client,
     breaker: Option<Signal>,
+    /// What stops the statement running now.
+    stop: Arc<Mutex<Option<CancelToken>>>,
     /// The engine, when it runs here (closed after its session).
     _local: Option<Arc<nucleus_embedded::Database>>,
 }
@@ -139,13 +107,16 @@ fn keep_alive(tcp: &TcpStream) -> io::Result<()> {
 #[derive(Debug)]
 struct Held {
     tls: nucleus_tls_client::ClientTls,
-    socket: Mutex<Option<TcpStream>>,
+    /// The session's: a cancellation's own connection comes after it.
+    socket: OnceLock<TcpStream>,
 }
 
 impl Tls for Held {
     fn connect(&self, tcp: TcpStream, host: &str) -> io::Result<Secured> {
         keep_alive(&tcp)?;
-        *self.socket.lock().unwrap_or_else(|e| e.into_inner()) = Some(tcp.try_clone()?);
+        if self.socket.get().is_none() {
+            let _ = self.socket.set(tcp.try_clone()?);
+        }
         self.tls.connect(tcp, host).map_err(|e| io::Error::new(e.kind(), format!("TLS with {host}: {e}")))
     }
 }
@@ -188,12 +159,15 @@ impl Nucleus {
             ..Config::default()
         };
         if any || encrypted.unwrap_or(!loopback(host)) {
-            let held = Arc::new(Held { tls: tls(files)?, socket: Mutex::default() });
+            let held = Arc::new(Held { tls: tls(files)?, socket: OnceLock::new() });
             // By the client itself: it binds the login to the TLS session.
             let client = Client::connect(Config { tls: Some(held.clone()), ..config }).map_err(failure)?;
-            let socket = held.socket.lock().unwrap_or_else(|e| e.into_inner()).take();
-            let breaker = socket.map(|s| Arc::new(move || _ = s.shutdown(Shutdown::Both)) as Signal);
-            return Ok(Self { client, breaker, _local: None });
+            let breaker: Signal = Arc::new(move || {
+                if let Some(s) = held.socket.get() {
+                    let _ = s.shutdown(Shutdown::Both);
+                }
+            });
+            return Ok(Self { client, breaker: Some(breaker), stop: Arc::default(), _local: None });
         }
         let mut last = Failure::lost(format!("{host}: no address"));
         let addresses = (host, port).to_socket_addrs().map_err(|e| Failure::lost(format!("{host}: {e}")))?;
@@ -208,11 +182,22 @@ impl Nucleus {
             tcp.set_nodelay(true)?;
             keep_alive(&tcp)?;
             tcp.set_read_timeout(Some(CONNECT))?;
-            let client = Client::over(Box::new(Tcp(Arc::clone(&tcp))), config).map_err(failure)?;
+            // The first is this connection; the others are cancellations'.
+            let first = Mutex::new(Some(Arc::clone(&tcp)));
+            let dial = move || -> io::Result<Box<dyn nucleus_client::Stream>> {
+                if let Some(t) = first.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    return Ok(Box::new(Tcp(t)));
+                }
+                let t = TcpStream::connect_timeout(&a, CONNECT)?;
+                t.set_read_timeout(Some(CONNECT))?;
+                Ok(Box::new(t))
+            };
+            let client = Client::over_dialed(dial, config).map_err(failure)?;
             tcp.set_read_timeout(None)?;
             return Ok(Self {
                 client,
                 breaker: Some(Arc::new(move || _ = tcp.shutdown(Shutdown::Both))),
+                stop: Arc::default(),
                 _local: None,
             });
         }
@@ -247,14 +232,19 @@ impl Nucleus {
     }
 
     fn session(db: Arc<nucleus_embedded::Database>, database: &str) -> Result<Self, Failure> {
-        let pipe = db.connect().map_err(Failure::new)?;
         let config = Config {
             client_name: "nucleus workbench".into(),
             database: database.into(),
             ..Config::default()
         };
-        let client = Client::over(Box::new(pipe), config).map_err(failure)?;
-        Ok(Self { client, breaker: None, _local: Some(db) })
+        // Weakly: the engine closes with its sessions.
+        let engine = Arc::downgrade(&db);
+        let dial = move || -> io::Result<Box<dyn nucleus_client::Stream>> {
+            let db = engine.upgrade().ok_or_else(|| io::Error::other("the database is closed"))?;
+            Ok(Box::new(db.connect().map_err(io::Error::other)?))
+        };
+        let client = Client::over_dialed(dial, config).map_err(failure)?;
+        Ok(Self { client, breaker: None, stop: Arc::default(), _local: Some(db) })
     }
 
     pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
@@ -265,10 +255,25 @@ impl Nucleus {
     pub fn client(&mut self) -> &mut Client {
         &mut self.client
     }
+
+    /// Lets the next statement be stopped, until what it returns is dropped.
+    fn stoppable(&self) -> Stoppable {
+        *self.stop.lock().unwrap_or_else(|e| e.into_inner()) = self.client.cancel_token();
+        Stoppable(Arc::clone(&self.stop))
+    }
+}
+
+struct Stoppable(Arc<Mutex<Option<CancelToken>>>);
+
+impl Drop for Stoppable {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 impl Session for Nucleus {
     fn run(&mut self, sql: &str, sink: &mut dyn Sink) -> Result<Done, Failure> {
+        let _stoppable = self.stoppable();
         let mut batches = self.client.batches(sql, &[], BATCH).map_err(failure)?;
         let types: Vec<Type> = batches.columns().iter().map(|c| c.ty.clone()).collect();
         let schema = Arc::new(Schema::new(
@@ -359,7 +364,9 @@ impl Session for Nucleus {
     }
 
     fn live(&mut self, sql: &str, tell: &mut dyn FnMut(Option<Changed>) -> Flow) -> Result<Done, Failure> {
+        let stoppable = self.stoppable();
         let mut s = self.client.subscribe(sql.trim().trim_end_matches(';'), &[]).map_err(failure)?;
+        drop(stoppable); // from here `tell` ends it
         let numeric = |t: &Type| {
             matches!(t, Type::SmallInt | Type::Integer | Type::Int | Type::Real | Type::Float | Type::Numeric)
         };
@@ -387,7 +394,7 @@ impl Session for Nucleus {
                         Arc::new(StringArray::from_iter(s.rows().iter().map(|r| match &r[c] {
                             Value::Null => None,
                             Value::Bool(b) => Some(b.to_string()),
-                            v => Some(shown(v)),
+                            v => Some(v.to_string()),
                         }))) as ArrayRef
                     })
                     .collect();
@@ -435,9 +442,9 @@ impl Session for Nucleus {
     }
 
     fn caps(&self) -> Caps {
-        // `cancel` waits for the protocol's message (after 0.4.7).
         Caps {
-            cancel: false,
+            // A server up to 0.4.7 cannot be told.
+            cancel: self.client.cancel_token().is_some(),
             as_of: true,
             live: true,
             branches: true,
@@ -453,6 +460,15 @@ impl Session for Nucleus {
 
     fn server(&self) -> String {
         self.client.server_version().into()
+    }
+
+    fn canceller(&self) -> Option<Aim> {
+        self.client.cancel_token()?;
+        let stop = Arc::clone(&self.stop);
+        Some(Arc::new(move || {
+            let token = stop.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+            Some(Box::new(move || _ = token.cancel()))
+        }))
     }
 
     fn breaker(&self) -> Option<Signal> {
@@ -545,7 +561,7 @@ fn arrow_batch(schema: &Arc<Schema>, types: &[Type], b: &Batch) -> Result<Record
                 for r in 0..rows {
                     match b.value(r, i).map_err(failure)? {
                         Value::Null => s.append_null(),
-                        v => s.append_value(shown(&v)),
+                        v => s.append_value(v.to_string()),
                     }
                 }
                 Arc::new(s.finish())
