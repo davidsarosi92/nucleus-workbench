@@ -115,6 +115,8 @@ void main() {
       }
       // In the other languages, some of them wordier, where there is least room.
       t.view.physicalSize = sizes.first;
+      // Letters are wider on some systems than on others: a tenth more, so that it is seen on each.
+      t.platformDispatcher.textScaleFactorTestValue = 1.1;
       for (final l in languages.keys.skip(1)) {
         await speak(l);
         at = '$what, in ${languages[l]}';

@@ -161,6 +161,12 @@ class StatusBar extends StatelessWidget {
       'busy' || 'connecting' => const Color(0xFFD29922),
       _ => c.error,
     };
+    final state = switch (txn) {
+      'open' => small(context) ? tr('Open§transaction') : tr('Transaction open'),
+      'failed' => small(context) ? tr('Failed') : tr('Transaction failed'),
+      _ => null,
+    };
+    final loud = TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600);
     final narrow = small(context) ? TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)) : null;
     return Semantics(
       liveRegion: stalled || lost,
@@ -198,16 +204,26 @@ class StatusBar extends StatelessWidget {
                               ),
                             ),
                           ),
-                        Expanded(child: Text(describe(w), maxLines: 1, overflow: TextOverflow.ellipsis)),
-                        if (txn == 'open' || txn == 'failed')
+                        // On a phone one text with what is going on, so that it gives way and the buttons do not.
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                if (small(context) && state != null) ...[
+                                  TextSpan(text: state, style: loud),
+                                  const TextSpan(text: ' · '),
+                                ],
+                                TextSpan(text: describe(w)),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (!small(context) && state != null)
                           Padding(
                             padding: const EdgeInsets.only(left: 12),
-                            child: Text(
-                              small(context)
-                                  ? (txn == 'open' ? tr('Open§transaction') : tr('Failed'))
-                                  : (txn == 'open' ? tr('Transaction open') : tr('Transaction failed')),
-                              style: TextStyle(color: stalled ? fore : c.error, fontWeight: FontWeight.w600),
-                            ),
+                            child: Text(state, style: loud),
                           ),
                         if ((txn == 'open' || txn == 'failed') && !w.running && w.job == null) ...[
                           if (txn == 'open')
