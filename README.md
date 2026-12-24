@@ -39,7 +39,7 @@ What it does so far:
   PostgreSQL so far: counted on both sides, nothing there replaced;
 - light and dark;
 - results sorted by their heads, exported as CSV, Excel, JSON or `INSERT`s
-  in the words of the database they are for, copied.
+  in the words of the database they are for, copied;
 - SQL files opened, changed and saved; a schema with its rows backed up into
   one, and files of any size run: all of it or nothing, where the database can.
 
@@ -53,6 +53,12 @@ flutter test integration_test/app_test.dart -d macos    # the app over the real 
 ```
 
 The icons are drawn from `app/assets/workbench.svg` by `tools/icons.py`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): a contribution needs its authors'
+[licence agreement](CLA.md), signed by a comment on the first pull request.
+Vulnerabilities are reported privately: [SECURITY.md](SECURITY.md).
 
 ## License
 
