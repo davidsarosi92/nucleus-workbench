@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'files.dart';
 import 'status_bar.dart';
 import 'model.dart';
 
@@ -76,6 +77,7 @@ Future<T?> _ask<T>(BuildContext context, String title, String text, List<Widget>
 /// Closes a page and its session; asks first where something would be
 /// lost. False: it stays.
 Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
+  if (!await keepEdits(context, w) || !context.mounted) return false;
   if (_atStake(w) case final s?) {
     final way = await _ask<_Way>(
       context,
@@ -117,7 +119,7 @@ Future<bool> closeAll(BuildContext context, AppState app) async {
     final yes = await _ask<bool>(
       context,
       'Quit?',
-      'Tables are still being copied.',
+      '${app.copies.map((j) => j.what).join('\n')}: not over yet.',
       (context) => [FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Stop and quit'))],
     );
     if (yes != true) return false;
@@ -127,7 +129,7 @@ Future<bool> closeAll(BuildContext context, AppState app) async {
     }
   }
   for (final w in [...app.open]) {
-    if (_atStake(w) == null) continue;
+    if (_atStake(w) == null && !w.edited) continue;
     app.show(w);
     if (!context.mounted || !await closePage(context, app, w)) return false;
   }

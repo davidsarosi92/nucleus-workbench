@@ -76,6 +76,10 @@ class ExportOptions {
     'null': '',
     'decimal_comma': false,
     'json_lines': false,
+    // Empty: as the result's own database, and the table it is from.
+    'dialect': '',
+    'table': '',
+    'create': true,
     'folder': null,
   };
 
@@ -92,6 +96,17 @@ class ExportOptions {
     final downloads = '$home${Platform.pathSeparator}Downloads';
     return Directory(downloads).existsSync() ? downloads : home;
   }
+}
+
+/// The file a page's text is from.
+class SqlFile {
+  SqlFile(this.path, this.text, {this.crlf = false});
+  final String path;
+
+  /// As it is there.
+  final String text;
+  final bool crlf;
+  String get name => path.split(Platform.pathSeparator).last;
 }
 
 /// Work on a result beside its connection: sorting it, exporting it.
@@ -149,7 +164,7 @@ class AppState extends ChangeNotifier {
   /// Why nothing can be remembered, if so.
   String? trouble;
 
-  /// Tables being copied between two of the connections.
+  /// Longer work beside the pages: tables copied, backups, files run.
   final List<Job> copies = [];
 
   void copying(Job j, bool on) {
@@ -339,6 +354,28 @@ class Workspace extends ChangeNotifier {
   /// Being shown nucleus.
   Tour? tour;
 
+  SqlFile? file;
+
+  /// Its file's text was changed here.
+  bool get edited => file != null && sql.text != file!.text;
+
+  /// What it is called on its tab.
+  String get label => file == null ? title : '$title · ${file!.name}${edited ? ' •' : ''}';
+
+  void setFile(SqlFile? f) {
+    file = f;
+    if (f != null && sql.text != f.text) sql.text = f.text;
+    notifyListeners();
+  }
+
+  /// The table the shown result is from, as far as its words tell.
+  String? get resultTable {
+    final s = results.where((r) => r.run == run).firstOrNull?.sql ?? '';
+    const one = r'(?:[\w$]+|"[^"]+"|`[^`]+`|\[[^\]]+\])';
+    final m = RegExp('\\bfrom\\s+(?:$one\\s*\\.\\s*)*($one)', caseSensitive: false, unicode: true).firstMatch(s);
+    return m?.group(1)?.replaceAll(RegExp(r'^["`\[]|["`\]]$'), '');
+  }
+
   /// What it is connected to.
   Map<String, Object?>? get target => _target ?? _app.saved.where((c) => c.id == _saved).firstOrNull?.target;
 
@@ -413,7 +450,10 @@ class Workspace extends ChangeNotifier {
   /// Writes the result, in the order shown.
   Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done) =>
       _work('Exporting', (job) async {
-        final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': o.core, 'path': path});
+        final options = o.core;
+        if (options['dialect'] == '') options['dialect'] = design?['kind'] ?? 'postgres';
+        if ((options['table'] as String).trim().isEmpty) options['table'] = resultTable ?? 'result';
+        final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': options, 'path': path});
         done(r as Map<String, dynamic>);
       });
 

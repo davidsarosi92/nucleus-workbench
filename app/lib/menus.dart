@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'connections.dart';
 import 'export.dart';
+import 'files.dart';
 import 'main.dart';
 import 'migrate.dart';
 import 'design.dart';
@@ -53,6 +54,28 @@ class Menus extends StatelessWidget {
             keys: _keys(LogicalKeyboardKey.keyW),
           ),
         ],
+        if (hasFiles)
+          [
+            item(
+              'Open an SQL file…',
+              () => openSql(context, app, w!),
+              on: w != null,
+              keys: _keys(LogicalKeyboardKey.keyO),
+            ),
+            item('Save', () => saveSql(context, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyS)),
+            item(
+              'Save as…',
+              () => saveSql(context, w!, as: true),
+              on: w != null,
+              keys: _keys(LogicalKeyboardKey.keyS, shift: true),
+            ),
+            item('Close the file', () => closeSql(context, w!), on: w?.file != null),
+          ],
+        if (hasFiles)
+          [
+            item('Make a backup…', () => showBackup(context, app, w!), on: w?.design != null),
+            item('Load a backup or run a file…', () => showRunFile(context, app, w!), on: w != null),
+          ],
         [item('Copy tables to another database…', () => showMigrate(context, app, w!), on: w != null)],
         [item('Settings…', () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma))],
       ],

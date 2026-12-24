@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,8 @@ import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/export.dart';
+import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
@@ -445,5 +448,126 @@ void main() {
     expect(onlyReads('/* a */ -- b\n SELECT 1'), isTrue);
     expect(onlyReads('WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x'), isFalse);
     expect(onlyReads('CALL p()'), isFalse);
+  });
+
+  testWidgets('SQL files, a backup made and loaded, a result as INSERTs', (t) async {
+    await start(t);
+    final app = t.app;
+    final context = t.element(find.byType(Home));
+    final dir = Directory.systemTemp.createTempSync('wb-files').path;
+    String at(String name) => '$dir${Platform.pathSeparator}$name';
+    final w = app.scratch('One');
+    await t.until('it', () => w.linkState == 'ready');
+
+    // Opened on the empty page, changed, saved with the line ends it had.
+    File(at('a.sql')).writeAsStringSync('SELECT 1;\r\nSELECT 2;\r\n');
+    await openSqlAt(context, app, w, at('a.sql'));
+    await t.pump();
+    expect((w.sql.text, w.edited), ('SELECT 1;\nSELECT 2;\n', false));
+    expect(find.text('One · a.sql'), findsOneWidget);
+    w.sql.text = 'SELECT 3;\n';
+    await t.pump();
+    expect(find.text('One · a.sql •'), findsOneWidget);
+    expect(await saveSqlAt(context, w, at('a.sql')), isTrue);
+    expect((File(at('a.sql')).readAsStringSync(), w.edited), ('SELECT 3;\r\n', false));
+
+    // Another program wrote it meanwhile: asked, and not replaced.
+    File(at('a.sql')).writeAsStringSync('SELECT 4;');
+    w.sql.text = 'SELECT 5;';
+    final saved = saveSqlAt(context, w, at('a.sql'));
+    await t.until('the question', () => find.text('Replace a.sql?').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect(await saved, isFalse);
+    expect(File(at('a.sql')).readAsStringSync(), 'SELECT 4;');
+
+    // A second file has a page of its own; the first is not opened twice.
+    File(at('b.sql')).writeAsBytesSync([0x2d, 0x2d, 0x20, 0xf5]);
+    await openSqlAt(context, app, w, at('b.sql'));
+    final b = app.active!;
+    expect((app.open.length, b.sql.text), (2, '-- ő'));
+    await openSqlAt(context, app, b, at('a.sql'));
+    expect((app.open.length, app.active), (2, w));
+    expect(await closePage(context, app, b), isTrue);
+
+    // Not saved yet: kept when told so, else left.
+    await t.pumpUntilSettled();
+    var closed = closePage(context, app, w);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    expect((await closed, app.open.contains(w)), (false, true));
+    final left = closeSql(context, w);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Don’t save'));
+    await t.pumpUntilSettled();
+    await left;
+    expect((w.file, w.sql.text), (null, ''));
+
+    // There and back.
+    await t.run('CREATE TABLE a (id int PRIMARY KEY, t text)');
+    await t.run('CREATE TABLE b (id int PRIMARY KEY, a_id int REFERENCES a (id))');
+    await t.run("INSERT INTO a SELECT i, 'it''s ' || i FROM generate_series(1, 3000) AS g(i)");
+    await t.run('INSERT INTO b VALUES (1, 7)');
+    final made = backupTo(context, app, w, at('backup.sql'));
+    await t.until('the report', () => find.text('Backed up').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('2 tables'), findsOneWidget);
+    expect(find.byType(JobDialog), findsNothing);
+    await t.tap(find.text('OK'));
+    await t.pumpUntilSettled();
+    await made;
+    expect(app.copies, isEmpty);
+
+    final two = app.scratch('Two');
+    await t.until('it', () => two.linkState == 'ready');
+    await t.pump();
+    final loaded = askRunFile(context, app, two, at('backup.sql'));
+    await t.until('the question', () => find.text('Load this backup?').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Load'));
+    await t.until('the tables', () => two.tables.length == 2);
+    await loaded;
+    await t.until('it', () => two.linkState == 'ready');
+    await t.run('SELECT count(*), min(t) FROM a');
+    expect((cell(two, 0, 0), cell(two, 0, 1)), ('3000', "it's 1"));
+
+    // Again it cannot be: told where, and nothing changed.
+    final again = runFile(context, app, two, at('backup.sql'));
+    await t.until('the report', () => find.textContaining('Failed at line').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('Nothing of the file stayed.'), findsOneWidget);
+    await t.tap(find.text('OK'));
+    await t.pumpUntilSettled();
+    await again;
+
+    // The result as INSERTs of the table it is from.
+    await t.run('SELECT id, t FROM "a" WHERE id < 3 ORDER BY id');
+    var o = const ExportOptions({'kind': 'sql'});
+    expect(await two.exportTo(at('r.sql'), o, (_) {}), isNull);
+    expect(
+      File(at('r.sql')).readAsStringSync(),
+      'CREATE TABLE IF NOT EXISTS a (\n  id bigint,\n  t text\n);\n\n'
+              "INSERT INTO a (id, t) VALUES\n(1, 'it''s 1'),\n(2, 'it''s 2');\n"
+          .replaceFirst('bigint', 'integer'),
+    );
+    o = o.having('header', false);
+    expect(await two.exportTo(at('r.sql'), o, (_) {}), isNull);
+    expect(File(at('r.sql')).readAsStringSync(), startsWith('INSERT INTO a VALUES\n(1,'));
+    unawaited(showExport(context, app, two));
+    await t.pumpUntilSettled();
+    await t.tap(find.descendant(of: find.byType(ExportForm), matching: find.text('CSV')));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('SQL (INSERT)').last);
+    await t.pumpUntilSettled();
+    expect(find.text('Column names in every INSERT'), findsOneWidget);
+    expect(find.text('CREATE TABLE first, if it is not there'), findsOneWidget);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    for (final w in [...app.open]) {
+      app.close(w);
+    }
+    await t.pump();
   });
 }

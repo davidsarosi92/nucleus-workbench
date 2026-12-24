@@ -50,7 +50,9 @@ fn mysql_and_mariadb() {
     std::thread::scope(|s| {
         for (i, one) in all.split_whitespace().enumerate() {
             let (jar, url) = one.split_once('|').unwrap();
-            s.spawn(move || works(i, jar, url));
+            // A database of its own: other tests have tables of these names.
+            let url = format!("{url}_types?createDatabaseIfNotExist=true");
+            s.spawn(move || works(i, jar, &url));
         }
     });
 }
@@ -97,7 +99,7 @@ fn works(i: usize, jar: &str, url: &str) {
     }
     until("the catalog", || c.catalog().foreign_keys.len() == 1);
     let k = c.catalog();
-    assert_eq!((k.schema.as_str(), k.tables.len()), ("shop", 2), "{:?}", k.tables);
+    assert_eq!((k.schema.as_str(), k.tables.len()), ("shop_types", 2), "{:?}", k.tables);
     assert!(
         !k.schemas.iter().any(|s| ["mysql", "sys", "information_schema"].contains(&&s[..])),
         "{:?}",

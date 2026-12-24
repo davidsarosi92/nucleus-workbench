@@ -38,7 +38,10 @@ What it does so far:
 - tables copied between databases with their keys, into nucleus and
   PostgreSQL so far: counted on both sides, nothing there replaced;
 - light and dark;
-- results sorted by their heads, exported as CSV, Excel or JSON, copied.
+- results sorted by their heads, exported as CSV, Excel, JSON or `INSERT`s
+  in the words of the database they are for, copied.
+- SQL files opened, changed and saved; a schema with its rows backed up into
+  one, and files of any size run: all of it or nothing, where the database can.
 
 ```sh
 cargo test --workspace

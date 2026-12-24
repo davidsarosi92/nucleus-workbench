@@ -204,12 +204,12 @@ impl Nucleus {
         Err(last)
     }
 
-    /// `:memory:` and a name: one database for all who open it while any
-    /// has it open.
+    /// A folder, or `:memory:` and a name: one database for all who open it
+    /// while any has it open.
     pub fn shared(path: &str, options: &str, branch: Option<&str>) -> Result<Self, Failure> {
         type Open = Mutex<HashMap<String, Weak<nucleus_embedded::Database>>>;
         static OPEN: OnceLock<Open> = OnceLock::new();
-        if !path.starts_with(nucleus_embedded::MEMORY) || path == nucleus_embedded::MEMORY {
+        if path == nucleus_embedded::MEMORY {
             return Self::local(path, options).and_then(|s| match branch {
                 Some(b) => Self::session(s._local.clone().expect("local"), b),
                 None => Ok(s),
@@ -221,7 +221,9 @@ impl Nucleus {
             match open.get(path).and_then(Weak::upgrade) {
                 Some(d) => d,
                 None => {
-                    let d = nucleus_embedded::Database::open(nucleus_embedded::MEMORY, options);
+                    let memory = path.starts_with(nucleus_embedded::MEMORY);
+                    let place = if memory { nucleus_embedded::MEMORY } else { path };
+                    let d = nucleus_embedded::Database::open(place, options);
                     let d = Arc::new(d.map_err(Failure::new)?);
                     open.insert(path.into(), Arc::downgrade(&d));
                     d

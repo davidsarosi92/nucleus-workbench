@@ -18,7 +18,7 @@ import 'status_bar.dart';
 /// Phones have no folders to choose: they copy, for now.
 final bool hasFiles = !(Platform.isAndroid || Platform.isIOS);
 
-const kinds = {'csv': 'CSV', 'xlsx': 'Excel (xlsx)', 'json': 'JSON'};
+const kinds = {'csv': 'CSV', 'xlsx': 'Excel (xlsx)', 'json': 'JSON', 'sql': 'SQL (INSERT)'};
 
 /// A name for the file, free in [folder].
 String freeName(String folder, Workspace w, String kind) {
@@ -152,7 +152,30 @@ class ExportForm extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         choice('kind', 'Format', kinds),
-        if (o.kind == 'csv') ...[
+        if (o.kind == 'sql') ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: TextFormField(
+              initialValue: o.get<String>('table'),
+              decoration: const InputDecoration(
+                labelText: 'Table',
+                hintText: 'The one the result is from',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => onChanged(o.having('table', v)),
+            ),
+          ),
+          choice('dialect', 'Written for', const {
+            '': 'The result’s own database',
+            'nucleus': 'nucleus',
+            'postgres': 'PostgreSQL',
+            'mysql': 'MySQL',
+            'mariadb': 'MariaDB',
+            'sqlserver': 'SQL Server',
+            'oracle': 'Oracle',
+          }),
+        ],
+        if (o.kind == 'csv' || o.kind == 'sql')
           choice('encoding', 'Encoding', const {
             'utf-8': 'UTF-8',
             'utf-8-bom': 'UTF-8 with a mark (BOM), for Excel',
@@ -161,6 +184,13 @@ class ExportForm extends StatelessWidget {
             'windows-1252': 'Windows-1252 (Western)',
             'utf-16le': 'UTF-16',
           }),
+        if (o.kind == 'sql') ...[
+          choice('crlf', 'Line ends', const {false: 'LF (macOS, Linux)', true: 'CR LF (Windows)'}),
+          const SizedBox(height: 8),
+          yes('header', 'Column names in every INSERT'),
+          if (o.get<bool>('header')) yes('create', 'CREATE TABLE first, if it is not there'),
+        ],
+        if (o.kind == 'csv') ...[
           choice('separator', 'Between values', const {
             ',': 'Comma ( , )',
             ';': 'Semicolon ( ; )',
@@ -176,7 +206,11 @@ class ExportForm extends StatelessWidget {
           yes('decimal_comma', 'Decimal comma in numbers'),
         ],
         if (o.kind == 'xlsx') ...[const SizedBox(height: 8), yes('header', 'Column names in the first row')],
-        if (o.kind == 'json') ...[const SizedBox(height: 8), yes('json_lines', 'A row a line, not one array')],
+        if (o.kind == 'json') ...[
+          const SizedBox(height: 8),
+          yes('header', 'Column names with every value'),
+          yes('json_lines', 'A row a line, not one array'),
+        ],
       ],
     );
   }

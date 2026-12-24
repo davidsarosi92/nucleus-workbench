@@ -5,6 +5,8 @@
 /// the usual size and larger: nothing overflows, no button is out of sight.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,8 +15,10 @@ import 'package:workbench/connections.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/export.dart';
+import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
+import 'package:workbench/model.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
@@ -153,6 +157,27 @@ void main() {
     );
     await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
     await dialog('export', (c) => showExport(c, app, w));
+    await dialog(
+      'export as SQL',
+      (c) => showExport(c, app, w),
+      then: () async {
+        await t.tap(find.descendant(of: find.byType(ExportForm), matching: find.text('CSV')));
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(find.text('SQL (INSERT)').last);
+        await t.pump(const Duration(milliseconds: 400));
+      },
+    );
+    await dialog('backup', (c) => showBackup(c, app, w));
+    final never = Completer<void>();
+    await dialog(
+      'a backup under way',
+      (c) => showDialog<void>(context: c, builder: (_) => JobDialog(Job('Backing up $long'), never.future)),
+    );
+    w.setFile(SqlFile('/a/folder/a-file-with-quite-a-long-name-as-people-give-them.sql', 'x'));
+    w.sql.text = 'y';
+    await look('page of a file');
+    await dialog('closing a file', (c) => closeSql(c, w));
+    w.setFile(null);
     await dialog('as it was', (c) => showPast(c, w, table));
     await dialog('copy tables', (c) => showMigrate(c, app, w));
     await dialog(

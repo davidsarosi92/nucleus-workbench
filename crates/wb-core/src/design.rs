@@ -299,7 +299,7 @@ impl Sink for Texts {
     }
 }
 
-fn texts(s: &mut dyn Session, sql: &str) -> Result<Vec<Vec<String>>, Failure> {
+pub(crate) fn texts(s: &mut dyn Session, sql: &str) -> Result<Vec<Vec<String>>, Failure> {
     let mut t = Texts::default();
     s.run(sql, &mut t)?;
     Ok(t.0)
@@ -432,6 +432,8 @@ const MARIADB: Questions = Questions {
     ..MYSQL
 };
 
+// To sort definitions of any length it asks for more memory than a small
+// server has, and waits for it for 25 seconds: without hashes it needs little.
 const SQLSERVER: Questions = Questions {
     tables: "SELECT name, '' FROM sys.tables WHERE schema_id = SCHEMA_ID() AND is_ms_shipped = 0 ORDER BY 1",
     columns: "SELECT t.name, c.name, TYPE_NAME(c.user_type_id) + CASE \
@@ -449,7 +451,7 @@ const SQLSERVER: Questions = Questions {
         LEFT JOIN sys.types y ON y.user_type_id = c.user_type_id \
         LEFT JOIN sys.default_constraints d ON d.object_id = c.default_object_id \
         LEFT JOIN sys.computed_columns g ON g.object_id = c.object_id AND g.column_id = c.column_id \
-        WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 ORDER BY t.name, c.column_id",
+        WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 ORDER BY t.name, c.column_id OPTION (LOOP JOIN, MAXDOP 1)",
     keys: "SELECT t.name, i.name, CASE WHEN i.is_primary_key = 1 THEN 'p' WHEN i.is_unique_constraint = 1 THEN 'u' ELSE 'i' END, \
         CASE WHEN i.is_unique = 1 THEN 'y' ELSE '' END, '', c.name, \
         CASE WHEN i.has_filter = 1 OR i.type NOT IN (1, 2) OR (i.type = 1 AND i.is_primary_key = 0) OR k.is_descending_key = 1 \
@@ -458,9 +460,9 @@ const SQLSERVER: Questions = Questions {
         FROM sys.tables t JOIN sys.indexes i ON i.object_id = t.object_id AND i.name IS NOT NULL \
         JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id AND k.is_included_column = 0 \
         JOIN sys.columns c ON c.object_id = k.object_id AND c.column_id = k.column_id \
-        WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 ORDER BY t.name, i.name, k.key_ordinal",
+        WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 ORDER BY t.name, i.name, k.key_ordinal OPTION (LOOP JOIN, MAXDOP 1)",
     checks: "SELECT t.name, k.name, k.definition FROM sys.check_constraints k JOIN sys.tables t \
-        ON t.object_id = k.parent_object_id WHERE t.schema_id = SCHEMA_ID() ORDER BY 1, 2",
+        ON t.object_id = k.parent_object_id WHERE t.schema_id = SCHEMA_ID() ORDER BY 1, 2 OPTION (LOOP JOIN, MAXDOP 1)",
     foreign: "SELECT t.name, k.name, a.name, CASE WHEN r.schema_id = t.schema_id THEN '' ELSE SCHEMA_NAME(r.schema_id) END, \
         r.name, b.name, REPLACE(k.delete_referential_action_desc, '_', ' '), \
         REPLACE(k.update_referential_action_desc, '_', ' ') \
@@ -469,7 +471,7 @@ const SQLSERVER: Questions = Questions {
         JOIN sys.foreign_key_columns c ON c.constraint_object_id = k.object_id \
         JOIN sys.columns a ON a.object_id = c.parent_object_id AND a.column_id = c.parent_column_id \
         JOIN sys.columns b ON b.object_id = c.referenced_object_id AND b.column_id = c.referenced_column_id \
-        WHERE t.schema_id = SCHEMA_ID() ORDER BY t.name, k.name, c.constraint_column_id",
+        WHERE t.schema_id = SCHEMA_ID() ORDER BY t.name, k.name, c.constraint_column_id OPTION (LOOP JOIN, MAXDOP 1)",
 };
 
 const ORACLE: Questions = Questions {

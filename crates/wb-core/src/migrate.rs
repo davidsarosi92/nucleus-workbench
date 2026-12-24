@@ -62,7 +62,7 @@ fn table_sql(schema: &str, name: &str, s: &Syntax) -> String {
 }
 
 /// The type a column gets, and whether it is only a stand-in.
-fn type_for(from: &str, to: Dialect) -> (String, bool) {
+pub(crate) fn type_for(from: &str, to: Dialect) -> (String, bool) {
     let low = from.trim().to_ascii_lowercase();
     if let Some(e) = low.strip_prefix('_').or_else(|| low.strip_suffix("[]")) {
         let (t, stand_in) = type_for(e, to);

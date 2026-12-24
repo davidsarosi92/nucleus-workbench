@@ -32,12 +32,15 @@ pub enum Kind {
     Csv,
     Xlsx,
     Json,
+    /// `INSERT`s.
+    Sql,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub kind: Kind,
+    /// The columns' names: a first row, JSON's keys, an `INSERT`'s list.
     pub header: bool,
     /// `utf-8`, `utf-8-bom`, `utf-16le`, or any name of the WHATWG's.
     pub encoding: String,
@@ -52,6 +55,11 @@ pub struct Options {
     pub decimal_comma: bool,
     /// A JSON document a line instead of an array.
     pub json_lines: bool,
+    /// The table of `INSERT`s, and whose SQL they are.
+    pub table: String,
+    pub dialect: crate::design::Kind,
+    /// With `header`, the table is made first, if it is not there.
+    pub create: bool,
 }
 
 impl Default for Options {
@@ -67,6 +75,9 @@ impl Default for Options {
             null: String::new(),
             decimal_comma: false,
             json_lines: false,
+            table: "result".into(),
+            dialect: crate::design::Kind::Postgres,
+            create: true,
         }
     }
 }
@@ -246,10 +257,10 @@ fn is_json(c: &ColumnInfo) -> bool {
     matches!(c.type_name.to_ascii_lowercase().as_str(), "json" | "jsonb")
 }
 
-fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Result<Written, String> {
-    // Columns of one name would hide each other.
+/// The columns' names, each once: of one name they would hide each other.
+fn once(columns: &[ColumnInfo]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for c in &set.columns {
+    for c in columns {
         let (mut name, mut n) = (c.name.clone(), 2);
         while names.contains(&name) {
             name = format!("{}_{n}", c.name);
@@ -257,7 +268,56 @@ fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Resu
         }
         names.push(name);
     }
-    let names: Vec<String> = names.iter().map(|n| serde_json::to_string(n).expect("a text")).collect();
+    names
+}
+
+fn inserts(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Result<Written, String> {
+    use crate::script::{Inserts, column_name, table_name, type_in};
+    if o.table.trim().is_empty() {
+        return Err("the table needs a name".into());
+    }
+    let (kind, newline) = (o.dialect, if o.crlf { "\r\n" } else { "\n" });
+    let (table, syntax) = (table_name(kind, &o.table), kind.syntax());
+    let names: Vec<String> = once(&set.columns).iter().map(|n| column_name(&syntax, n)).collect();
+    let mut out = Encoded::new(out, &o.encoding)?;
+    let mut w = Written::default();
+    if o.header && o.create {
+        let guard = if kind.if_not_exists() { "IF NOT EXISTS " } else { "" };
+        let columns: Vec<String> = names
+            .iter()
+            .zip(&set.columns)
+            .map(|(n, c)| format!("  {n} {}", type_in(kind, &c.type_name)))
+            .collect();
+        let sep = format!(",{newline}");
+        let sql = format!(
+            "CREATE TABLE {guard}{table} ({newline}{}{newline});{newline}{newline}",
+            columns.join(&sep)
+        );
+        out.text(&sql).map_err(|e| e.to_string())?;
+    }
+    let list = names.join(", ");
+    let mut rows = Inserts::new(kind, &table, o.header.then_some(&*list), newline);
+    let mut at = 0;
+    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+        at += 1;
+        for r in 0..b.num_rows() {
+            rows.row(&set.columns, &b, r)?;
+            if rows.sql.len() > 1 << 19 {
+                out.text(&rows.take()).map_err(|e| e.to_string())?;
+            }
+        }
+        w.rows += b.num_rows() as u64;
+        p.step(b.num_rows()).map_err(|e| e.to_string())?;
+    }
+    rows.end();
+    out.text(&rows.take()).and_then(|()| out.out.flush()).map_err(|e| e.to_string())?;
+    (w.bytes, w.replaced) = (out.bytes, out.replaced);
+    Ok(w)
+}
+
+fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Result<Written, String> {
+    let names: Vec<String> =
+        once(&set.columns).iter().map(|n| serde_json::to_string(n).expect("a text")).collect();
     let (mut text, mut cell, mut w) = (String::new(), String::new(), Written::default());
     if !o.json_lines {
         text.push('[');
@@ -271,9 +331,15 @@ fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Resu
             }
             w.rows += 1;
             for (i, c) in set.columns.iter().enumerate() {
-                text.push(if i == 0 { '{' } else { ',' });
-                text.push_str(&names[i]);
-                text.push(':');
+                text.push(match i {
+                    0 if o.header => '{',
+                    0 => '[',
+                    _ => ',',
+                });
+                if o.header {
+                    text.push_str(&names[i]);
+                    text.push(':');
+                }
                 let a = b.column(i);
                 if a.is_null(r) {
                     text.push_str("null");
@@ -290,7 +356,7 @@ fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Resu
                     text.push_str(&serde_json::to_string(&cell).expect("a text"));
                 }
             }
-            text.push('}');
+            text.push(if o.header { '}' } else { ']' });
             if o.json_lines {
                 text.push('\n');
             }
@@ -463,6 +529,7 @@ pub fn export(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result
         Kind::Csv => file().and_then(|f| separated(set, o, f, p)),
         Kind::Json => file().and_then(|f| json(set, o, f, p)),
         Kind::Xlsx => xlsx(set, o, &part, p),
+        Kind::Sql => file().and_then(|f| inserts(set, o, f, p)),
     };
     let r = r.and_then(|w| match std::fs::rename(&part, path) {
         Ok(()) => Ok(w),
@@ -594,6 +661,45 @@ mod tests {
         assert_eq!((&v[1]["ár"], &v[1]["név"]), (&"NaN".into(), &serde_json::Value::Null));
         let (_, b) = file("b.json", &Options { kind: Kind::Json, json_lines: true, ..Options::default() });
         assert_eq!(String::from_utf8(b).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn rows_without_names() {
+        let o = Options { kind: Kind::Json, header: false, ..Options::default() };
+        let v: serde_json::Value = serde_json::from_slice(&file("c.json", &o).1).unwrap();
+        assert_eq!((&v[0][0], &v[1][1]), (&1.into(), &serde_json::Value::Null));
+    }
+
+    #[test]
+    fn statements() {
+        use crate::design::Kind as Db;
+        let sql = |dialect, header, create| {
+            let o =
+                Options { kind: Kind::Sql, header, create, dialect, table: "t".into(), ..Options::default() };
+            String::from_utf8(file("a.sql", &o).1).unwrap()
+        };
+        let s = sql(Db::Postgres, true, true);
+        assert!(
+            s.starts_with("CREATE TABLE IF NOT EXISTS t (\n  id bigint,\n  \"név\" text,\n  \"ár\" numeric,"),
+            "{s}"
+        );
+        assert!(s.contains("INSERT INTO t (id, \"név\", \"ár\", nap, mikor, id_2) VALUES\n(1, 'Őz; \"kicsi\"\nés €', 1234.50, '2024-10-04',"));
+        assert!(
+            s.ends_with("(9007199254740993, NULL, 'NaN', 'infinity', '1970-01-01 00:00:00', '2');\n"),
+            "{s}"
+        );
+        let s = sql(Db::Mysql, false, true);
+        assert!(s.starts_with("INSERT INTO t VALUES\n(1,"), "{s}");
+        let s = sql(Db::Sqlserver, true, true);
+        assert!(
+            s.starts_with("CREATE TABLE t (")
+                && s.contains("N'Őz")
+                && s.contains("'2023-11-14T22:13:20.123456'"),
+            "{s}"
+        );
+        let s = sql(Db::Oracle, true, false);
+        assert_eq!(s.matches("INSERT INTO T (ID, ").count(), 2, "{s}");
+        assert!(s.contains("DATE '2024-10-04', TIMESTAMP '2023"), "{s}");
     }
 
     #[test]

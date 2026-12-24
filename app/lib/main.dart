@@ -14,6 +14,7 @@ import 'design.dart';
 import 'diagram.dart';
 import 'editor.dart';
 import 'export.dart';
+import 'files.dart';
 import 'grid.dart';
 import 'log_panel.dart';
 import 'marks.dart';
@@ -303,6 +304,16 @@ class MoreMenu extends StatelessWidget {
       if (w.design != null)
         PopupMenuItem(value: () => DesignPage.show(context, app, w), child: const Text('New table…')),
       PopupMenuItem(value: () => showMigrate(context, app, w), child: const Text('Copy tables to another database…')),
+      if (hasFiles) ...[
+        const PopupMenuDivider(),
+        PopupMenuItem(value: () => openSql(context, app, w), child: const Text('Open an SQL file…')),
+        PopupMenuItem(value: () => saveSql(context, w), child: const Text('Save the SQL')),
+        if (w.file != null) PopupMenuItem(value: () => closeSql(context, w), child: const Text('Close the file')),
+        if (w.design != null)
+          PopupMenuItem(value: () => showBackup(context, app, w), child: const Text('Make a backup…')),
+        PopupMenuItem(value: () => showRunFile(context, app, w), child: const Text('Load a backup or run a file…')),
+        const PopupMenuDivider(),
+      ],
       PopupMenuItem(value: () => SettingsPage.show(context, app), child: const Text('Settings')),
       if (w.views.isNotEmpty) const PopupMenuDivider(),
       for (final v in w.views) PopupMenuItem(enabled: !w.running, value: () => w.execute(v.sql), child: Text(v.name)),
@@ -401,7 +412,7 @@ class _ResultButtons extends StatelessWidget {
     final to = 'to ${app.export.folder}, as the settings say';
     return Row(
       children: [
-        for (final (kind, name) in [('csv', 'CSV'), ('xlsx', 'XLSX'), ('json', 'JSON')])
+        for (final (kind, name) in [('csv', 'CSV'), ('xlsx', 'XLSX'), ('json', 'JSON'), ('sql', 'SQL')])
           button(name, 'Export $to', () => quickExport(context, app, w, kind: kind)),
         PopupMenuButton<bool>(
           tooltip: 'Copy the result',
@@ -469,7 +480,11 @@ class _Tabs extends StatelessWidget {
                           constraints: const BoxConstraints(maxWidth: 220),
                           child: Tooltip(
                             message: w.target == null ? w.title : '${w.title}\n${SavedConnection.addressOf(w.target!)}',
-                            child: Text(w.title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                            child: ListenableBuilder(
+                              listenable: Listenable.merge([w, w.sql]),
+                              builder: (_, _) =>
+                                  Text(w.label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 4),

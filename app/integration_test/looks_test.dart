@@ -4,6 +4,7 @@
 // Pictures of the app at a desktop's and a phone's size, written to SHOTS;
 // a layout that overflows fails here on its own.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -14,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/export.dart';
+import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
@@ -156,6 +158,7 @@ void main() {
       ]) {
         if (!t.app.saved.any((c) => c.name == n)) await t.app.save(name: n, favourite: favourite, target: target);
       }
+      if (shots.isNotEmpty) await t.app.setExport(t.app.export.having('folder', '/Users/me/Exports'));
       themeMode.value = ThemeMode.light;
       await t.pump();
       await shot('connections');
@@ -356,7 +359,17 @@ void main() {
         showExport(t.element(find.byType(WorkspaceView)), app, w);
         await t.pump(const Duration(milliseconds: 500));
         await shot('export');
+        await t.tap(find.descendant(of: find.byType(ExportForm), matching: find.text('CSV')));
+        await t.pump(const Duration(milliseconds: 500));
+        await t.tap(find.text('SQL (INSERT)').last);
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('export-sql');
         Navigator.pop(t.element(find.byType(ExportForm)));
+        await t.pump(const Duration(milliseconds: 500));
+        unawaited(showBackup(t.element(find.byType(WorkspaceView)), app, w));
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('backup');
+        Navigator.pop(t.element(find.text('With the rows')));
         await t.pump(const Duration(milliseconds: 500));
       }
       t.part.show(1); // set, not tapped: the window may be smaller than the picture

@@ -140,7 +140,7 @@ class _Line extends StatelessWidget {
   );
 }
 
-/// Tables on their way from one database to another.
+/// Tables on their way from one database to another, a backup, a file run.
 class CopyTile extends StatefulWidget {
   const CopyTile(this.job, {super.key});
   final Job job;
@@ -176,7 +176,7 @@ class _CopyTileState extends State<CopyTile> {
             ? 'Stopping'
             : p == null
             ? 'Starting'
-            : '${p.$3} · ${count(p.$1)} rows',
+            : '${p.$3}${p.$2 == 0 ? '' : ' · ${(p.$1 * 100 / p.$2).floor()}%'}',
         stop: j.stopping
             ? null
             : () {
