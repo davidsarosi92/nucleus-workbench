@@ -12,8 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'design.dart';
 import 'model.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// The kinds this database has: word, label, template.
 List<Json> objectSorts(Workspace w) => ((w.design?['objects'] as List?) ?? const []).cast<Json>();
@@ -32,7 +32,7 @@ Future<void> openObject(BuildContext context, AppState app, Workspace w, Json ob
     final sql = await Core.slow({'op': 'object_text', 'conn': w.conn, 'schema': w.schema, 'object': object}) as String;
     app.page(w, sql);
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
 }
 
@@ -52,10 +52,7 @@ Future<void> dropObject(BuildContext context, AppState app, Workspace w, Json ob
           SqlView(w.conn, sql),
         ],
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Drop it'))),
-      ],
+      actions: [cancelButton(context), MainButton(tr('Drop'), () => Navigator.pop(context, true), loses: true)],
     ),
   );
   if (yes != true || !context.mounted) return;
@@ -210,7 +207,7 @@ class ObjectList extends ChangeNotifier {
                       child: Text(tr('Show rows')),
                     ),
                   PopupMenuItem(value: () => openObject(context, app, w, o), child: Text(tr('Open its SQL'))),
-                  PopupMenuItem(value: () => dropObject(context, app, w, o), child: Text(tr('Drop it…'))),
+                  PopupMenuItem(value: () => dropObject(context, app, w, o), child: Text(tr('Drop…'))),
                 ],
               ),
             ),

@@ -201,7 +201,7 @@ abstract final class Core {
       (label: (r as Map)['label'] as String, sql: r['sql'] as String),
   ];
 
-  static List<int> tokens(int conn, String sql) =>
+  static List<int> tokens(int? conn, String sql) =>
       (_ask({'op': 'tokens', 'conn': conn, 'sql': sql}) as List).cast<int>();
 
   static RowWindow? window(int run, int first, int count, List<int> columns) => using((arena) {

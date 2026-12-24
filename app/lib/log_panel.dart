@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// What ran, where, how long it took and how it ended; a tap puts a
 /// statement back into the editor.
@@ -62,11 +63,9 @@ class _LogPanelState extends State<LogPanel> {
                   onChanged: (_) => setState(() {}),
                   style: const TextStyle(fontSize: 13),
                   decoration: InputDecoration(
-                    isDense: true,
                     hintText: tr('Search the log'),
                     prefixIcon: Icon(Icons.search, size: 16),
                     prefixIconConstraints: BoxConstraints(minWidth: 32),
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -126,8 +125,8 @@ class _LogPanelState extends State<LogPanel> {
                                 maxLines: widget.touch ? 2 : 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontFamily: 'Menlo',
-                                  fontFamilyFallback: ['monospace', 'Consolas'],
+                                  fontFamily: codeFont,
+                                  fontFamilyFallback: codeFonts,
                                   fontSize: 12.5,
                                 ),
                               ),

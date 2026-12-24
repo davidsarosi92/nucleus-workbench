@@ -194,7 +194,7 @@ class ImportFormState extends State<ImportForm> {
         ),
       ],
     );
-    const box = InputDecoration(isDense: true, border: OutlineInputBorder());
+    const box = InputDecoration(isDense: true);
     if (_table case final table?) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -353,7 +353,7 @@ class ImportFormState extends State<ImportForm> {
                   child: TextField(
                     controller: _new,
                     onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(labelText: tr('Its name'), border: OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: tr('Its name')),
                   ),
                 )
               else ...[

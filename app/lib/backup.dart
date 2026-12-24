@@ -52,7 +52,7 @@ Widget _pick(String label, String value, Map<String, String> all, void Function(
     key: ValueKey('$label $value'),
     initialValue: value,
     isExpanded: true,
-    decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+    decoration: InputDecoration(labelText: label),
     items: [
       for (final e in all.entries)
         DropdownMenuItem(
@@ -64,16 +64,7 @@ Widget _pick(String label, String value, Map<String, String> all, void Function(
   ),
 );
 
-Widget _hint(BuildContext context, String text, {bool strong = false}) => Padding(
-  padding: const EdgeInsets.only(top: 6, bottom: 4),
-  child: Text(
-    text,
-    style: TextStyle(
-      fontSize: 12.5,
-      color: strong ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
-    ),
-  ),
-);
+Widget _hint(BuildContext context, String text, {bool strong = false}) => Hint(text, strong: strong);
 
 /// Tables to tick, by schema where there are several.
 class _Ticks extends StatelessWidget {
@@ -161,21 +152,16 @@ Widget _form(
             const SizedBox(height: 4),
             Expanded(
               child: error != null
-                  ? SingleChildScrollView(
-                      child: SelectableText(error, style: TextStyle(color: t.colorScheme.error)),
-                    )
+                  ? SingleChildScrollView(child: Wrong(error))
                   : parts == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const Nothing.yet()
                   : ListView(children: parts),
             ),
             const SizedBox(height: 12),
             OverflowBar(
               alignment: MainAxisAlignment.end,
               spacing: 8,
-              children: [
-                TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-                FilledButton(onPressed: onYes, child: Text(yes)),
-              ],
+              children: [cancelButton(context), MainButton(yes, onYes)],
             ),
           ],
         ),
@@ -422,7 +408,7 @@ class _RestoreFormState extends State<RestoreForm> {
       } on CoreError catch (e) {
         if (!mounted) return;
         setState(() => _looking = false);
-        return say(context, e.message);
+        return fail(context, e.message);
       }
       if (!mounted) return;
       setState(() => _looking = false);
@@ -438,6 +424,7 @@ class _RestoreFormState extends State<RestoreForm> {
               : tr('If the backup fails to load they are lost all the same: this database cannot take it back.'),
         ]),
         [(tr('Drop and load'), true)],
+        loses: true,
       );
       if (yes != true || !mounted) return;
     }
@@ -524,7 +511,7 @@ Future<void> askRunFile(BuildContext context, AppState app, Workspace w, String 
       looked = await Core.slow({'op': 'look_backup', ..._on(w), 'path': path}) as Map<String, dynamic>?;
     }
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
     return;
   }
   if (!context.mounted) return;
@@ -540,7 +527,6 @@ Future<void> askRunFile(BuildContext context, AppState app, Workspace w, String 
     builder: (context) => StatefulBuilder(
       builder: (context, set) => AlertDialog(
         scrollable: true,
-        constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
         title: Text(whose == null ? tr('Run {0}?', [_name(path)]) : tr('Load this backup?')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -577,11 +563,8 @@ Future<void> askRunFile(BuildContext context, AppState app, Workspace w, String 
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(whose == null ? tr('Run') : tr('Load')),
-          ),
+          cancelButton(context),
+          MainButton(whose == null ? tr('Run') : tr('Load'), () => Navigator.pop(context, true)),
         ],
       ),
     ),

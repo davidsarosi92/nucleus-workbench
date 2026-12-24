@@ -12,6 +12,7 @@ import 'core.dart';
 import 'export.dart';
 import 'model.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// A category: with others under it, or with settings of its own. A new one
 /// is a line in [settings].
@@ -298,10 +299,7 @@ class _DriversState extends State<_Drivers> {
               ? tr('No saved connection uses it.')
               : tr('These connections will not open without it: {0}.', [used.join(', ')]),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Remove'))),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Remove'), () => Navigator.pop(context, true), loses: true)],
       ),
     );
     if (yes == true) await _do(() => Core.slow({'op': 'driver_remove', 'id': d['id']}));
@@ -325,7 +323,7 @@ class _DriversState extends State<_Drivers> {
           ),
         ),
       if (_all?.isEmpty ?? false) Padding(padding: EdgeInsets.all(8), child: Text(tr('None yet.'))),
-      if (_error case final e?) Text(e, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (_error case final e?) Wrong(e),
       const SizedBox(height: 8),
       OutlinedButton(onPressed: () => _do(() => addDriver(context)), child: Text(tr('Add driver…'))),
     ],

@@ -13,6 +13,7 @@ import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 Future<void> showMigrate(BuildContext context, AppState app, Workspace from, {DbTable? table}) => showDialog(
   context: context,
@@ -139,7 +140,7 @@ class MigrateFormState extends State<MigrateForm> {
       DropdownButtonFormField<Workspace>(
         initialValue: target,
         isExpanded: true,
-        decoration: InputDecoration(labelText: tr('Into'), border: OutlineInputBorder()),
+        decoration: InputDecoration(labelText: tr('Into')),
         items: [
           for (final w in _targets)
             DropdownMenuItem(
@@ -251,12 +252,9 @@ class MigrateFormState extends State<MigrateForm> {
           const SizedBox(height: 16),
           Expanded(
             child: _targets.isEmpty
-                ? Center(
-                    child: Text(
-                      tr(
-                        'Open the database to copy into as well: it then appears here.\n\nNucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle can be copied into; any database can be copied from.',
-                      ),
-                      textAlign: TextAlign.center,
+                ? Nothing(
+                    tr(
+                      'Open the database to copy into as well: it then appears here.\n\nNucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle can be copied into; any database can be copied from.',
                     ),
                   )
                 : busy
@@ -265,11 +263,7 @@ class MigrateFormState extends State<MigrateForm> {
                 ? _reported(c)
                 : _choose(c),
           ),
-          if (_error case final e?)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: SelectableText(e, style: TextStyle(color: c.error)),
-            ),
+          if (_error case final e?) Padding(padding: const EdgeInsets.only(top: 8), child: Wrong(e)),
           const SizedBox(height: 12),
           OverflowBar(
             alignment: MainAxisAlignment.end,
@@ -284,9 +278,8 @@ class MigrateFormState extends State<MigrateForm> {
                   child: Text(tr('Stop')),
                 )
               else
-                TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close'))),
-              if (!busy && report == null && _targets.isNotEmpty)
-                FilledButton(onPressed: chosen.isEmpty ? null : start, child: Text(tr('Copy'))),
+                report == null ? cancelButton(context) : closeButton(context),
+              if (!busy && report == null && _targets.isNotEmpty) MainButton(tr('Copy'), chosen.isEmpty ? null : start),
             ],
           ),
         ],

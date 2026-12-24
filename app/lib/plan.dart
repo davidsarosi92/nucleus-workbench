@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 class PlanNode {
   PlanNode(this.depth, this.text);
@@ -102,12 +103,7 @@ class _PlanViewState extends State<PlanView> {
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
-    const mono = TextStyle(
-      fontFamily: 'Menlo',
-      fontFamilyFallback: ['monospace', 'Consolas'],
-      fontSize: 12.5,
-      height: 1.5,
-    );
+    const mono = TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 12.5, height: 1.5);
     final (:nodes, :notes) = readPlan(widget.lines);
     final all = nodes.firstOrNull?.ms ?? 0;
     final small = TextStyle(fontSize: 11.5, color: c.onSurfaceVariant);
@@ -220,7 +216,7 @@ class FindingsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    if (rows.isEmpty) return Center(child: Text(tr('Nothing to improve was found.')));
+    if (rows.isEmpty) return Nothing(tr('Nothing to improve was found.'));
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -239,7 +235,10 @@ class FindingsView extends StatelessWidget {
                       spacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        SelectableText(fix, style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5)),
+                        SelectableText(
+                          fix,
+                          style: const TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 12.5),
+                        ),
                         if (RegExp(r'^(CREATE|ALTER|DROP|ANALYZE)\b').hasMatch(fix))
                           TextButton(onPressed: () => onUse(fix), child: Text(tr('Put in the editor'))),
                       ],

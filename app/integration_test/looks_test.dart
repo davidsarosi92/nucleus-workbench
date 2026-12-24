@@ -30,6 +30,7 @@ import 'package:workbench/queries.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/ui.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/status_bar.dart' show small;
 import 'package:workbench/words.dart';
@@ -155,8 +156,8 @@ void main() {
                   valueListenable: themeMode,
                   builder: (_, mode, _) => MaterialApp(
                     debugShowCheckedModeBanner: false,
-                    theme: WorkbenchApp.theme(Brightness.light),
-                    darkTheme: WorkbenchApp.theme(Brightness.dark),
+                    theme: workbenchTheme(Brightness.light),
+                    darkTheme: workbenchTheme(Brightness.dark),
                     themeMode: mode,
                     home: const Home(),
                   ),

@@ -17,6 +17,7 @@ import 'model.dart';
 import 'queries.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 part 'backup.dart';
 part 'import.dart';
@@ -46,7 +47,7 @@ Future<void> openSqlAt(BuildContext context, AppState app, Workspace w, String p
       say(context, tr('{0} was read as {1}. It will be saved as UTF-8.', [_name(path), e]));
     }
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
 }
 
@@ -92,7 +93,7 @@ Future<bool> saveSqlAt(BuildContext context, Workspace w, String path) async {
     w.setFile(SqlFile(path, text, crlf: crlf));
     return true;
   } on FileSystemException catch (e) {
-    if (context.mounted) say(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
+    if (context.mounted) fail(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
     return false;
   }
 }
@@ -117,22 +118,22 @@ Future<bool> keepEdits(BuildContext context, AppState app, Workspace w) async {
   return !save || await saveSql(context, app, w);
 }
 
-Future<bool?> _ask(BuildContext context, String title, String text, List<(String, bool)> ways) => showDialog<bool>(
-  context: context,
-  builder: (context) => AlertDialog(
-    scrollable: true,
-    constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
-    title: Text(title),
-    content: Text(text),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-      for (final (name, value) in ways)
-        value
-            ? FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(name))
-            : TextButton(onPressed: () => Navigator.pop(context, false), child: Text(name)),
-    ],
-  ),
-);
+Future<bool?> _ask(BuildContext context, String title, String text, List<(String, bool)> ways, {bool loses = false}) =>
+    showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: Text(text),
+        actions: [
+          cancelButton(context),
+          for (final (name, value) in ways)
+            value
+                ? MainButton(name, () => Navigator.pop(context, true), loses: loses)
+                : OtherButton(name, () => Navigator.pop(context, false), loses: true),
+        ],
+      ),
+    );
 
 /// How far a longer work is. Hidden it goes on, among the live sessions.
 class JobDialog extends StatefulWidget {
@@ -168,7 +169,6 @@ class _JobDialogState extends State<JobDialog> {
     final part = p == null || p.$2 == 0 ? null : (p.$1 / p.$2).clamp(0.0, 1.0);
     return AlertDialog(
       scrollable: true,
-      constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
       title: Text(widget.job.what),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -184,15 +184,15 @@ class _JobDialogState extends State<JobDialog> {
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Hide'))),
-        TextButton(
-          onPressed: widget.job.stopping
+        OtherButton(tr('Hide'), () => Navigator.pop(context)),
+        MainButton(
+          tr('Stop'),
+          widget.job.stopping
               ? null
               : () {
                   widget.job.stopping = true;
                   Core.stopJob(widget.job.id);
                 },
-          child: Text(tr('Stop')),
         ),
       ],
     );
@@ -227,13 +227,4 @@ Future<Map<String, dynamic>?> _work(
   }
 }
 
-Future<void> _tell(BuildContext context, String title, String text) => showDialog<void>(
-  context: context,
-  builder: (context) => AlertDialog(
-    scrollable: true,
-    constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
-    title: Text(title),
-    content: SelectableText(text),
-    actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
-  ),
-);
+Future<void> _tell(BuildContext context, String title, String text) => showTold(context, title, text);

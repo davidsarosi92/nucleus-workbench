@@ -23,8 +23,8 @@ import 'core.dart';
 import 'design.dart';
 import 'export.dart';
 import 'model.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 part 'designer.dart';
 
@@ -413,7 +413,7 @@ mixin _Paper<T extends StatefulWidget> on State<T> {
           : await File(place.path).writeAsBytes(await d.png(c));
       if (mounted) say(context, tr('Saved: {0}', [place.path]));
     } on FileSystemException catch (e) {
-      if (mounted) say(context, tr('It could not be saved: {0}', [e.message]));
+      if (mounted) fail(context, tr('It could not be saved: {0}', [e.message]));
     }
   }
 }
@@ -541,7 +541,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
         t.place = Offset((p[0] as num).toDouble(), (p[1] as num).toDouble() + below);
       }
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
       return;
     }
     setState(() {
@@ -578,7 +578,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
       ]);
       await DesignerPage.show(context, widget.app, w, plan: plan);
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -611,12 +611,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
           focusNode: focus,
           autocorrect: false,
           style: const TextStyle(fontSize: 14),
-          decoration: InputDecoration(
-            hintText: tr('Find a table'),
-            isDense: true,
-            prefixIcon: Icon(Icons.search, size: 18),
-            border: OutlineInputBorder(),
-          ),
+          decoration: InputDecoration(hintText: tr('Find a table'), prefixIcon: Icon(Icons.search, size: 18)),
           onSubmitted: (_) => submit(),
         ),
       ),
@@ -662,9 +657,9 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
         ],
       ),
       body: d == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const Nothing.yet()
           : names.isEmpty
-          ? Center(child: Text(tr('There are no tables to draw yet.')))
+          ? Nothing(tr('There are no tables to draw yet.'))
           : LayoutBuilder(
               builder: (context, box) {
                 _seen(box.biggest);

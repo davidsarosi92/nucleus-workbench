@@ -16,6 +16,7 @@ import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 String short(String s) {
   final one = s.trim().replaceAll(RegExp(r'\s+'), ' ');
@@ -131,7 +132,7 @@ class Agents extends ChangeNotifier {
     try {
       Core.ask({'op': 'gate_answer', 'id': id, 'yes': yes, 'words': words});
     } on CoreError catch (e) {
-      _app.tell?.call(e.message);
+      _app.fail?.call(e.message);
     }
     look();
   }
@@ -150,7 +151,7 @@ class Agents extends ChangeNotifier {
     try {
       await Core.slow({'op': 'gate_drop_branch', 'saved': saved, 'name': name});
     } on CoreError catch (e) {
-      _app.tell?.call(e.message);
+      _app.fail?.call(e.message);
     }
     look();
   }
@@ -285,7 +286,7 @@ class AgentsPage extends StatelessWidget {
               target: {...c.target, 'agents': v}..removeWhere((k, x) => k == 'agents' && x == 'none'),
             );
           } on CoreError catch (e) {
-            if (context.mounted) say(context, e.message);
+            if (context.mounted) fail(context, e.message);
           }
         },
       ),
@@ -324,7 +325,7 @@ class AgentsPage extends StatelessWidget {
                     onChanged: agents.turn,
                   ),
                   if (agents.trouble case final why?) ...[
-                    SelectableText(why, style: TextStyle(color: c.error)),
+                    Wrong(why),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton(
@@ -403,7 +404,7 @@ class AgentsPage extends StatelessWidget {
                                 child: Text(tr('Compare its tables with the database’s')),
                               ),
                             ],
-                            PopupMenuItem(value: () => agents.dropBranch(e.key, b), child: Text(tr('Drop it'))),
+                            PopupMenuItem(value: () => agents.dropBranch(e.key, b), child: Text(tr('Drop'))),
                           ],
                         ),
                       ),
@@ -492,18 +493,7 @@ class _RequestCardState extends State<RequestCard> {
             Container(
               constraints: BoxConstraints(maxHeight: waits ? 320 : 96),
               decoration: BoxDecoration(color: c.surfaceContainerHighest, borderRadius: BorderRadius.circular(6)),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(10),
-                child: SelectableText(
-                  r['sql'] as String,
-                  style: const TextStyle(
-                    fontFamily: 'Menlo',
-                    fontFamilyFallback: ['monospace', 'Consolas'],
-                    fontSize: 13,
-                    height: 1.4,
-                  ),
-                ),
-              ),
+              child: SingleChildScrollView(padding: const EdgeInsets.all(10), child: SqlView(null, r['sql'] as String)),
             ),
             if (waits) ...[
               for (final x in r['touches'] as List)
@@ -523,38 +513,31 @@ class _RequestCardState extends State<RequestCard> {
                   autofocus: true,
                   minLines: 1,
                   maxLines: 4,
-                  decoration: InputDecoration(
-                    labelText: tr('Why not, or what instead (the agent reads it)'),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: InputDecoration(labelText: tr('Why not, or what instead (the agent reads it)')),
                 ),
                 const SizedBox(height: 12),
               ],
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _words == null
-                    ? [
-                        FilledButton(onPressed: () => widget.agents.answer(id, true), child: Text(tr('Run it'))),
-                        OutlinedButton(
-                          onPressed: () => setState(() => _words = TextEditingController()),
-                          child: Text(tr('Refuse…')),
-                        ),
-                      ]
-                    : [
-                        FilledButton(
-                          onPressed: () => widget.agents.answer(id, false, _words!.text),
-                          child: Text(tr('Refuse')),
-                        ),
-                        TextButton(
-                          onPressed: () => setState(() {
-                            _words!.dispose();
-                            _words = null;
-                          }),
-                          child: Text(tr('Back')),
-                        ),
-                      ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _words == null
+                      ? [
+                          OtherButton(tr('Refuse…'), () => setState(() => _words = TextEditingController())),
+                          MainButton(tr('Run it'), () => widget.agents.answer(id, true)),
+                        ]
+                      : [
+                          OtherButton(
+                            tr('Back'),
+                            () => setState(() {
+                              _words!.dispose();
+                              _words = null;
+                            }),
+                          ),
+                          MainButton(tr('Refuse'), () => widget.agents.answer(id, false, _words!.text)),
+                        ],
+                ),
               ),
             ] else ...[
               const SizedBox(height: 10),
@@ -621,12 +604,7 @@ class _Ways extends StatelessWidget {
             decoration: BoxDecoration(color: c.surfaceContainerHighest, borderRadius: BorderRadius.circular(6)),
             child: Text(
               text('…'),
-              style: const TextStyle(
-                fontFamily: 'Menlo',
-                fontFamilyFallback: ['monospace', 'Consolas'],
-                fontSize: 12,
-                height: 1.4,
-              ),
+              style: const TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 12, height: 1.4),
             ),
           ),
         ],

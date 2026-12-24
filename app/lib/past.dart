@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'words.dart';
+import 'ui.dart';
 
 Future<void> showPast(BuildContext context, Workspace w, DbTable t) =>
     showDialog(context: context, builder: (_) => PastDialog(w, t));
@@ -96,12 +97,7 @@ class _PastDialogState extends State<PastDialog> {
           const SizedBox(height: 12),
           TextField(
             controller: _when,
-            decoration: InputDecoration(
-              labelText: tr('At (your time)'),
-              errorText: _error,
-              errorMaxLines: 2,
-              border: const OutlineInputBorder(),
-            ),
+            decoration: InputDecoration(labelText: tr('At (your time)'), errorText: _error, errorMaxLines: 2),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -112,16 +108,11 @@ class _PastDialogState extends State<PastDialog> {
                 'The table of today is left as it is. The new one has the rows, not the keys and indexes.',
               ),
               helperMaxLines: 3,
-              border: OutlineInputBorder(),
             ),
           ),
         ],
       ),
     ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-      TextButton(onPressed: _restore, child: Text(tr('Restore'))),
-      FilledButton(onPressed: _show, child: Text(tr('Show'))),
-    ],
+    actions: [cancelButton(context), OtherButton(tr('Restore'), _restore), MainButton(tr('Show'), _show)],
   );
 }

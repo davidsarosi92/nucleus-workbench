@@ -850,7 +850,12 @@ fn answer(q: &Value) -> Result<Value, String> {
                 unit
             };
             let mut out = Vec::new();
-            for (class, span) in colour::classes(s, &conn()?.catalog(), &syntax()?) {
+            // Without a connection, what any SQL says by itself.
+            let (catalog, syntax) = match conn() {
+                Ok(c) => (c.catalog(), c.status().caps.syntax),
+                Err(_) => Default::default(),
+            };
+            for (class, span) in colour::classes(s, &catalog, &syntax) {
                 out.extend([class as usize, at(span.start), at(span.end)]);
             }
             json!(out)
@@ -955,6 +960,8 @@ mod tests {
         assert_eq!(s, json!({"start": 13, "end": 16}));
         let t = call(json!({"op": "tokens", "conn": c, "sql": "'𝄞' é"}));
         assert_eq!(t, json!([9, 0, 4, 0, 5, 6]));
+        let t = call(json!({"op": "tokens", "sql": "'𝄞' é"}));
+        assert_eq!(t[0], 9, "without a connection: {t}");
     }
 
     #[test]

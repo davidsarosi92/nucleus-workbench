@@ -8,9 +8,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'files.dart';
-import 'status_bar.dart';
 import 'model.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// Changes nothing, as far as its words tell.
 bool onlyReads(String sql) {
@@ -76,10 +76,7 @@ Future<T?> _ask<T>(BuildContext context, String title, String text, List<Widget>
         scrollable: true,
         title: Text(title),
         content: Text(text),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          ...actions(context),
-        ],
+        actions: [cancelButton(context), ...actions(context)],
       ),
     );
 
@@ -94,10 +91,10 @@ Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
       s.text,
       (context) => [
         if (s.commit) ...[
-          TextButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
-          FilledButton(onPressed: () => Navigator.pop(context, _Way.commit), child: Text(tr('Commit'))),
+          OtherButton(s.leave, () => Navigator.pop(context, _Way.leave), loses: true),
+          MainButton(tr('Commit'), () => Navigator.pop(context, _Way.commit)),
         ] else
-          FilledButton(onPressed: () => Navigator.pop(context, _Way.leave), child: Text(s.leave)),
+          MainButton(s.leave, () => Navigator.pop(context, _Way.leave), loses: true),
       ],
     );
     if (way == null) return false;
@@ -108,7 +105,7 @@ Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
       }
       if (w.phase != 'done') {
         app.show(w);
-        if (context.mounted) say(context, tr('Not committed: {0}', [w.error?['message'] ?? w.phase]));
+        if (context.mounted) fail(context, tr('Not committed: {0}', [w.error?['message'] ?? w.phase]));
         return false;
       }
     } else if (w.running || w.job != null) {
@@ -129,7 +126,7 @@ Future<bool> closeAll(BuildContext context, AppState app) async {
       context,
       tr('Quit?'),
       tr('{0}: not over yet.', [app.copies.map((j) => j.what).join('\n')]),
-      (context) => [FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Stop and quit')))],
+      (context) => [MainButton(tr('Stop and quit'), () => Navigator.pop(context, true), loses: true)],
     );
     if (yes != true) return false;
     for (final j in app.copies) {

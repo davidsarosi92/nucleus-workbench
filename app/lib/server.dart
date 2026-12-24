@@ -13,11 +13,12 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
-import 'design.dart' show Json, SqlView;
+import 'design.dart' show Json;
 import 'model.dart';
 import 'roles.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// A row of an answer, by the columns' names.
 typedef Line = Map<String, String?>;
@@ -282,11 +283,9 @@ class ServerPageState extends State<ServerPage> {
       );
       final wrong = server.errors['all'];
       final body = !ready
-          ? Center(
-              child: wrong == null
-                  ? const CircularProgressIndicator()
-                  : Padding(padding: const EdgeInsets.all(24), child: SelectableText(wrong)),
-            )
+          ? wrong == null
+                ? const Nothing.yet()
+                : Padding(padding: const EdgeInsets.all(16), child: Wrong(wrong))
           : chosen == null
           ? tree
           : narrow
@@ -468,22 +467,6 @@ class _Line extends CustomPainter {
 }
 
 /// Why something could not be asked.
-class Wrong extends StatelessWidget {
-  const Wrong(this.why, {super.key});
-  final String why;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: c.errorContainer, borderRadius: BorderRadius.circular(8)),
-      child: SelectableText(why, style: TextStyle(color: c.onErrorContainer)),
-    );
-  }
-}
-
 String _who(Line s) => [s['user_name'], s['app']].where((x) => x != null && x.isNotEmpty).join(' · ');
 
 int _ms(String? seconds) => ((double.tryParse(seconds ?? '') ?? 0) * 1000).round().clamp(0, 1 << 52);
@@ -524,10 +507,10 @@ class Holding extends StatelessWidget {
               if (server.can('end') && !yes(s['own']))
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: c.error, foregroundColor: c.onError),
-                    onPressed: () => endSession(context, server, s),
-                    child: Text(tr('End session {0}', [s['id']])),
+                  child: MainButton(
+                    tr('End session {0}', [s['id']]),
+                    () => endSession(context, server, s),
+                    loses: true,
                   ),
                 ),
             ],
@@ -551,21 +534,14 @@ Future<void> endSession(BuildContext context, Server server, Line s) async {
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Leave it'))),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-            foregroundColor: Theme.of(context).colorScheme.onError,
-          ),
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(tr('End it')),
-        ),
+        cancelButton(context),
+        MainButton(tr('End the session'), () => Navigator.pop(context, true), loses: true),
       ],
     ),
   );
   if (sure != true) return;
   final why = await server.onSession('end_session', s);
-  if (context.mounted) say(context, why ?? tr('Session {0} is ended.', [s['id']]));
+  if (context.mounted) why == null ? say(context, tr('Session {0} is ended.', [s['id']])) : fail(context, why);
 }
 
 /// Who is connected, and what each runs.
@@ -677,11 +653,7 @@ class _SessionsViewState extends State<SessionsView> {
                   sql.replaceAll(RegExp(r'\s+'), ' '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontFamilyFallback: ['Menlo', 'Consolas'],
-                    fontSize: 12,
-                  ),
+                  style: const TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 12),
                 ),
             ],
           ),
@@ -696,7 +668,8 @@ class _SessionsViewState extends State<SessionsView> {
                         icon: const Icon(Icons.stop_circle_outlined, size: 20),
                         onPressed: () async {
                           final why = await server.onSession('stop_session', s);
-                          if (context.mounted) say(context, why ?? tr('Session {0} was told to stop.', [id]));
+                          if (!context.mounted) return;
+                          why == null ? say(context, tr('Session {0} was told to stop.', [id])) : fail(context, why);
                         },
                       ),
                     if (server.can('end'))
@@ -778,7 +751,7 @@ class _ServerListState extends State<ServerList> {
       scrollable: true,
       title: Text(column),
       content: SelectableText(value),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
+      actions: [closeButton(context)],
     ),
   );
 
@@ -819,11 +792,9 @@ class _ServerListState extends State<ServerList> {
         if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Wrong(_error!)),
         Expanded(
           child: got == null
-              ? (_error == null ? const Center(child: CircularProgressIndicator()) : const SizedBox())
+              ? (_error == null ? const Nothing.yet() : const SizedBox())
               : got.rows.isEmpty
-              ? Center(
-                  child: Text(tr('There are none.'), style: TextStyle(color: c.onSurfaceVariant)),
-                )
+              ? Nothing(tr('There are none.'))
               : _table(c, got, scale),
         ),
       ],

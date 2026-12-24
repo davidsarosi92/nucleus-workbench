@@ -15,6 +15,7 @@ import 'core.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// Changes not saved yet, and what to do with them.
 class EditBar extends StatelessWidget {
@@ -46,10 +47,7 @@ class EditBar extends StatelessWidget {
                 if (w.editsOf(run)!.canUndo)
                   TextButton(onPressed: free ? () => w.undoEdit(run) : null, child: Text(tr('Undo'))),
                 TextButton(onPressed: free ? () => w.discardEdits(run) : null, child: Text(tr('Discard'))),
-                FilledButton(
-                  onPressed: free ? () => lookOver(context, w, run) : null,
-                  child: Text(tr('Look over and save…')),
-                ),
+                MainButton(tr('Look over and save…'), free ? () => lookOver(context, w, run) : null),
               ],
             ),
           ],
@@ -65,7 +63,7 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
   try {
     all = await w.editScript(run);
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
     return;
   }
   if (!context.mounted) return;
@@ -76,9 +74,10 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
       final low = small(context) || MediaQuery.heightOf(context) < 700;
       // A page of thousands could not be read, nor laid out in time.
       const most = 300;
-      final script = SelectableText(
+      final script = SqlView(
+        w.conn,
         '${all.take(most).join(';\n')};${all.length > most ? '\n\n-- ${tr('and {0} more', [count(all.length - most)])}' : ''}',
-        style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+        size: 12.5,
       );
       return AlertDialog(
         scrollable: low,
@@ -117,10 +116,7 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
             ],
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Save'))),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Save'), () => Navigator.pop(context, true))],
       );
     },
   );
@@ -133,7 +129,7 @@ Future<void> lookOver(BuildContext context, Workspace w, int run) async {
       scrollable: true,
       title: Text(tr('Not saved')),
       content: SelectableText(why),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+      actions: [closeButton(context)],
     ),
   );
 }
@@ -217,7 +213,7 @@ class _FilterBarState extends State<FilterBar> {
       do {
         _again = false;
         final why = await widget.w.filter(widget.run, [for (final c in _all) ?c.json]);
-        if (why != null && mounted) say(context, why);
+        if (why != null && mounted) fail(context, why);
       } while (_again && mounted);
     } finally {
       _busy = false;
@@ -238,7 +234,6 @@ class _FilterBarState extends State<FilterBar> {
             child: DropdownButton<int?>(
               value: of.column,
               isExpanded: true,
-              isDense: true,
               style: style,
               underline: const SizedBox(),
               items: [
@@ -261,7 +256,6 @@ class _FilterBarState extends State<FilterBar> {
             child: DropdownButton<String>(
               value: of.how,
               isExpanded: true,
-              isDense: true,
               style: style,
               underline: const SizedBox(),
               items: [
@@ -290,9 +284,7 @@ class _FilterBarState extends State<FilterBar> {
                     onChanged: (_) => _typed(),
                     onSubmitted: (_) => _apply(),
                     decoration: InputDecoration(
-                      isDense: true,
                       hintText: tr('Find in the result'),
-                      border: OutlineInputBorder(),
                       contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                     ),
                   ),
@@ -452,7 +444,7 @@ class _ValueSheetState extends State<ValueSheet> {
                   autocorrect: false,
                   enableSuggestions: false,
                   onChanged: (_) => _null ? setState(() => _null = false) : null,
-                  decoration: InputDecoration(border: const OutlineInputBorder(), hintText: _null ? 'NULL' : null),
+                  decoration: InputDecoration(hintText: _null ? 'NULL' : null),
                 ),
               ),
             if (_ready && _related.isNotEmpty)
@@ -509,7 +501,7 @@ class _ValueSheetState extends State<ValueSheet> {
                     },
                     child: Text(tr('Paste cells from here')),
                   ),
-                  FilledButton(onPressed: _keep, child: Text(tr('Done'))),
+                  MainButton(tr('Done'), _keep),
                 ],
               )
             else if (_ready)
@@ -533,7 +525,7 @@ Future<void> copyCells(BuildContext context, Workspace w, int run, CellRange at)
     final text = writeCells(await w.cellsOf(run, at));
     await Clipboard.setData(ClipboardData(text: text));
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
 }
 
@@ -561,7 +553,7 @@ Future<CellRange?> drawCells(BuildContext context, Workspace w, int run, CellRan
     if (done.say case final s?) say(context, s);
     return done.filled;
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
     return null;
   }
 }
@@ -570,6 +562,6 @@ Future<CellRange?> drawCells(BuildContext context, Workspace w, int run, CellRan
 void addRow(BuildContext context, Workspace w) {
   final run = w.run!;
   final why = w.cannotEdit(run);
-  if (why != null) return say(context, tr('No row can be added here: {0}', [why]));
+  if (why != null) return fail(context, tr('No row can be added here: {0}', [why]));
   w.addRow(run);
 }

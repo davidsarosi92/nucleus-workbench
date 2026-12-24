@@ -15,8 +15,8 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'export.dart';
 import 'model.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// The tables, or the queries kept.
 class SidePanel extends StatefulWidget {
@@ -102,7 +102,7 @@ Future<bool> keepQuery(BuildContext context, AppState app, Workspace w) async {
     w.setQuery(kept, fresh: false);
     return true;
   } on CoreError catch (e) {
-    if (context.mounted) say(context, tr('Not saved: {0}', [e.message]));
+    if (context.mounted) fail(context, tr('Not saved: {0}', [e.message]));
     return false;
   }
 }
@@ -145,7 +145,7 @@ class _QueriesPanelState extends State<QueriesPanel> {
     try {
       await f();
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -185,12 +185,9 @@ class _QueriesPanelState extends State<QueriesPanel> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text(tr('Delete “{0}”?', [q.name])),
+        title: Text(tr('Remove “{0}”?', [q.name])),
         content: Text(tr('The query is deleted from this computer. What it was run for stays as it is.')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Delete'))),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Remove'), () => Navigator.pop(context, true), loses: true)],
       ),
     );
     if (yes == true) await _tried(() => widget.app.forgetQuery(q));
@@ -223,11 +220,9 @@ class _QueriesPanelState extends State<QueriesPanel> {
                     onChanged: (_) => setState(() {}),
                     style: TextStyle(fontSize: size),
                     decoration: InputDecoration(
-                      isDense: true,
                       hintText: tr('Find a query'),
                       prefixIcon: Icon(Icons.search, size: 16),
                       prefixIconConstraints: BoxConstraints(minWidth: 32),
-                      border: OutlineInputBorder(),
                     ),
                   ),
                 ),
@@ -315,7 +310,7 @@ class _QueriesPanelState extends State<QueriesPanel> {
                                   ),
                                   if (hasFiles)
                                     PopupMenuItem(value: () => _export([q]), child: Text(tr('Write into a file…'))),
-                                  PopupMenuItem(value: () => _forget(q), child: Text(tr('Delete…'))),
+                                  PopupMenuItem(value: () => _forget(q), child: Text(tr('Remove…'))),
                                 ],
                               ),
                             ],
@@ -446,16 +441,12 @@ class _QueryFormState extends State<QueryForm> {
               controller: _name,
               autofocus: true,
               onSubmitted: (_) => _save(),
-              decoration: InputDecoration(labelText: tr('Name'), border: const OutlineInputBorder(), errorText: _wrong),
+              decoration: InputDecoration(labelText: tr('Name'), errorText: _wrong),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _tags,
-              decoration: InputDecoration(
-                labelText: tr('Tags'),
-                hintText: tr('orders, monthly'),
-                border: OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(labelText: tr('Tags'), hintText: tr('orders, monthly')),
             ),
             if (widget.w.savedId.isNotEmpty || _here)
               CheckboxListTile(
@@ -468,15 +459,7 @@ class _QueryFormState extends State<QueryForm> {
               ),
             if (widget.offer case final o?) ...[
               const SizedBox(height: 12),
-              SelectableText(
-                o.sql,
-                maxLines: 8,
-                style: const TextStyle(
-                  fontFamily: 'Menlo',
-                  fontFamilyFallback: ['monospace', 'Consolas'],
-                  fontSize: 12,
-                ),
-              ),
+              SqlView(widget.w.conn, o.sql, size: 12, maxLines: 8),
             ],
             if (params.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -493,10 +476,7 @@ class _QueryFormState extends State<QueryForm> {
           ],
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: _save, child: Text(tr('Save'))),
-      ],
+      actions: [cancelButton(context), MainButton(tr('Save'), _save)],
     );
   }
 }
@@ -617,7 +597,6 @@ class _ParamFieldState extends State<ParamField> {
     );
     final day = p.type == 'date' || p.type == 'timestamp';
     final look = InputDecoration(
-      isDense: true,
       labelText: p.name,
       errorText: p.wrong,
       errorMaxLines: 2,
@@ -630,7 +609,6 @@ class _ParamFieldState extends State<ParamField> {
               'timestamp' => '2026-01-31 18:30',
               _ => null,
             },
-      border: const OutlineInputBorder(),
       suffixIconConstraints: const BoxConstraints(minHeight: 32),
       suffixIcon: Row(
         mainAxisSize: MainAxisSize.min,

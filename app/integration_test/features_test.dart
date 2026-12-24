@@ -34,6 +34,7 @@ import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/words.dart';
+import 'package:workbench/ui.dart' show Wrong;
 
 import 'support.dart';
 
@@ -339,7 +340,7 @@ void main() {
     await choose('This column', 'customer', (k) => k.columns.single == d.draft!.columns.last);
     await t.until('the statement', () => d.statements.length == 1 && d.problem == null);
     expect(d.statements.single, contains('FOREIGN KEY (customer) REFERENCES customers (id)'));
-    await t.tap(find.text('Create table'));
+    await t.tap(find.text('Create'));
     await t.until('it is made', () => w.tables.length == 2 && w.foreignKeys.length == 1);
     await t.pumpAndSettle();
 
@@ -348,7 +349,7 @@ void main() {
     await t.enterText(field('Name').last, 'who');
     await t.until('the change', () => d.statements.length == 1);
     expect(d.statements.single, 'ALTER TABLE orders RENAME COLUMN customer TO who');
-    await t.tap(find.text('Change table'));
+    await t.tap(find.text('Apply'));
     await t.until('it is changed', () => w.foreignKeys.single.columns.single == 'who');
     await t.pumpAndSettle();
     expect(app.log.first.sql, contains('RENAME COLUMN'));
@@ -457,7 +458,7 @@ void main() {
       findsNothing,
       reason: 'the password is not shown',
     );
-    await sure('Run', 'CREATE ROLE "anna"');
+    await sure('Apply', 'CREATE ROLE "anna"');
     await t.until('her', () => find.text('anna').evaluate().isNotEmpty && find.byType(RolePage).evaluate().isEmpty);
     expect(app.log.any((e) => e.sql.contains('secret')), isFalse);
     await t.tap(find.text('anna'));
@@ -466,7 +467,7 @@ void main() {
     await t.tap(find.text('Add'));
     await t.pumpUntilSettled();
     await t.tap(find.text('readers').last);
-    await sure('Run', 'GRANT "readers" TO "anna"');
+    await sure('Apply', 'GRANT "readers" TO "anna"');
     await t.until('the member', () => find.widgetWithText(InputChip, 'readers').evaluate().isNotEmpty);
     await reach(find.text('Change…'));
     await t.tap(find.text('Change…'));
@@ -479,9 +480,9 @@ void main() {
     await t.pump();
     await t.tap(find.text('Give…'));
     await t.pumpUntilSettled();
-    await sure('Run', 'GRANT SELECT ON');
+    await sure('Apply', 'GRANT SELECT ON');
     await t.until('the right', () => find.text('SELECT').evaluate().isNotEmpty);
-    await t.tap(find.byTooltip('Drop it'));
+    await t.tap(find.byTooltip('Drop'));
     await t.until('what is asked', () => find.byType(AlertDialog).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     await t.tap(find.widgetWithText(FilledButton, 'Drop'));
@@ -502,7 +503,7 @@ void main() {
     ScaffoldMessenger.of(t.element(find.byType(ServerPage))).clearSnackBars();
     await t.pumpUntilSettled();
     await t.tap(find.byTooltip('End the session'));
-    await sure('End it', 'its transaction undone');
+    await sure('End the session', 'its transaction undone');
     Navigator.of(t.element(find.byType(Home, skipOffstage: false))).popUntil((r) => r.isFirst);
     await t.pumpUntilSettled();
     w.sql.text = 'SELECT 1';
@@ -678,7 +679,7 @@ void main() {
     await t.pumpUntilSettled();
     expect(find.textContaining('2 tables'), findsOneWidget);
     expect(find.byType(JobDialog), findsNothing);
-    await t.tap(find.text('OK'));
+    await t.tap(find.text('Close'));
     await t.pumpUntilSettled();
     await made;
     expect(app.copies, isEmpty);
@@ -703,7 +704,7 @@ void main() {
     await t.until('the report', () => find.textContaining('Failed at line').evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     expect(find.textContaining('Nothing of the file stayed.'), findsOneWidget);
-    await t.tap(find.text('OK'));
+    await t.tap(find.text('Close'));
     await t.pumpUntilSettled();
     await again;
 
@@ -758,7 +759,7 @@ void main() {
     await t.until('the report', () => find.text('Backed up').evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     expect(find.textContaining('without rows'), findsOneWidget);
-    await t.tap(find.text('OK'));
+    await t.tap(find.text('Close'));
     await packed;
     await t.pumpUntilSettled();
     expect(File(at('backup.sql.gz')).readAsBytesSync().take(2), [0x1f, 0x8b]);
@@ -773,7 +774,7 @@ void main() {
     await t.tap(find.text('Run').last);
     await t.until('the report', () => find.text('1 statements failed').evaluate().isNotEmpty);
     await t.pumpUntilSettled();
-    await t.tap(find.text('OK'));
+    await t.tap(find.text('Close'));
     await over;
     await t.until('the table', () => two.linkState == 'ready' && two.tables.any((x) => x.name == 'other_one'));
     await t.pumpUntilSettled();
@@ -1167,12 +1168,9 @@ void main() {
     await compare.choose('unknown', true);
     expect(compare.warnings.join(), contains('dropped with all its rows'));
     await t.pump();
-    final change = find.textContaining('Change Two');
-    await t.ensureVisible(change);
-    await t.pump();
-    await t.tap(change);
+    await t.tap(find.text('Apply…'));
     await t.pumpUntilSettled();
-    await t.tap(find.text('Change it'));
+    await t.tap(find.text('Apply'));
     await t.until(
       'them alike',
       () => find.text('They are alike: 2 tables.').evaluate().isNotEmpty,
@@ -1800,8 +1798,9 @@ void main() {
       await t.until('the look', () => !look.busy && look.found != null, told: () => '${look.error}');
       final sql = look.sql;
       await t.pumpUntilSettled();
-      await t.reach(find.textContaining('Change Drawn'));
-      await t.tap(find.text('Change it'));
+      await t.tap(find.text('Apply…'));
+      await t.pumpUntilSettled();
+      await t.tap(find.text('Apply'));
       await t.until('it is made', () => find.byType(ComparePage).evaluate().isEmpty);
       await t.pumpUntilSettled();
       return sql;
@@ -1929,8 +1928,9 @@ void main() {
       await t.until('the look', () => !look.busy && look.found != null, told: () => '${look.error}');
       final sql = look.sql;
       await t.pumpUntilSettled();
-      await t.reach(find.textContaining('Change Related'));
-      await t.tap(find.text('Change it'));
+      await t.tap(find.text('Apply…'));
+      await t.pumpUntilSettled();
+      await t.tap(find.text('Apply'));
       await t.until('it is made', () => find.byType(ComparePage).evaluate().isEmpty);
       await t.until('it is known', () => page.plan.tables.every((x) => x.design['was'] == x.name));
       await t.pumpUntilSettled();

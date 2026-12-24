@@ -10,11 +10,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
-import 'design.dart' show Json, SqlView;
+import 'design.dart' show Json;
 import 'model.dart';
 import 'server.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// Shows the statements of a change, and runs them if told so. Whether it
 /// is done.
@@ -31,11 +31,10 @@ Future<bool> doChange(
   try {
     shown = await server.script(change);
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
     return false;
   }
   if (!context.mounted) return false;
-  final c = Theme.of(context).colorScheme;
   final sure = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -53,12 +52,8 @@ Future<bool> doChange(
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
-        FilledButton(
-          style: warning == null ? null : FilledButton.styleFrom(backgroundColor: c.error, foregroundColor: c.onError),
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(act ?? tr('Run')),
-        ),
+        cancelButton(context),
+        MainButton(act ?? tr('Apply'), () => Navigator.pop(context, true), loses: warning != null),
       ],
     ),
   );
@@ -75,7 +70,7 @@ Future<bool> doChange(
       scrollable: true,
       title: Text(tr('It could not be done')),
       content: SelectableText(why),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
+      actions: [closeButton(context)],
     ),
   );
   return false;
@@ -143,15 +138,10 @@ class _RolesViewState extends State<RolesView> {
                 width: 200,
                 child: TextField(
                   onChanged: (s) => setState(() => _search = s.trim().toLowerCase()),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: tr('Find'),
-                    prefixIcon: Icon(Icons.search, size: 18),
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: InputDecoration(hintText: tr('Find'), prefixIcon: Icon(Icons.search, size: 18)),
                 ),
               ),
-              FilledButton(onPressed: roles == null ? null : () => _open(null), child: Text(tr('New user'))),
+              MainButton(tr('New user'), roles == null ? null : () => _open(null)),
               OutlinedButton(
                 onPressed: roles == null ? null : () => _open(null, account: false),
                 child: Text(tr('New role')),
@@ -168,19 +158,12 @@ class _RolesViewState extends State<RolesView> {
         if (_error != null) Padding(padding: const EdgeInsets.all(16), child: Wrong(_error!)),
         Expanded(
           child: roles == null && _error == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const Nothing.yet()
               : shown.isEmpty && _error == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      roles!.isEmpty
-                          ? tr('No users were made yet: only the server’s own administrator can log in.')
-                          : tr('There are none.'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: c.onSurfaceVariant),
-                    ),
-                  ),
+              ? Nothing(
+                  roles!.isEmpty
+                      ? tr('No users were made yet: only the server’s own administrator can log in.')
+                      : tr('There are none.'),
                 )
               : ListView.builder(
                   itemCount: shown.length,
@@ -271,15 +254,19 @@ class RolePageState extends State<RolePage> {
     }
   }
 
+  String? _noName, _noLimit;
+
   Future<void> _save() async {
     final isNew = _role == null;
     var name = _role?['name'] ?? _name.text.trim();
-    if (name.isEmpty) return say(context, tr('It needs a name.'));
     if (isNew && _rules['host'] == true && _account && !name.contains('@')) name = '$name@%';
     final limit = _limit.text.trim();
-    if (limit.isNotEmpty && int.tryParse(limit) == null) {
-      return say(context, tr('The most connections: a number, or nothing for no limit.'));
-    }
+    // Said under the field it is about.
+    setState(() {
+      _noName = name.isEmpty ? tr('It needs a name.') : null;
+      _noLimit = limit.isNotEmpty && int.tryParse(limit) == null ? tr('A number, or nothing for no limit.') : null;
+    });
+    if (_noName != null || _noLimit != null) return;
     final until = _until.text.trim();
     final change = {
       'what': isNew ? 'create' : 'alter',
@@ -359,9 +346,12 @@ class RolePageState extends State<RolePage> {
         title: Text(name ?? (_account ? tr('New user') : tr('New role')), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (role != null && !yes(role['built_in']))
-            IconButton(tooltip: tr('Drop it'), icon: const Icon(Icons.delete_outline), onPressed: _drop),
+            IconButton(tooltip: tr('Drop'), icon: const Icon(Icons.delete_outline), onPressed: _drop),
         ],
       ),
+      bottomNavigationBar: editable
+          ? PageBar(children: [MainButton(role == null ? tr('Create…') : tr('Save…'), _save)])
+          : null,
       body: SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
@@ -378,11 +368,11 @@ class RolePageState extends State<RolePage> {
                     autocorrect: false,
                     decoration: InputDecoration(
                       labelText: tr('Name'),
+                      errorText: _noName,
                       helperText: _rules['host'] == true && _account
                           ? tr('As name@host to allow one host only; else it may come from anywhere.')
                           : null,
                       helperMaxLines: 2,
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                   gap,
@@ -396,7 +386,6 @@ class RolePageState extends State<RolePage> {
                     decoration: InputDecoration(
                       labelText: role == null ? tr('Password') : tr('New password'),
                       helperText: role == null ? null : tr('Left empty it stays as it is.'),
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                   gap,
@@ -413,7 +402,7 @@ class RolePageState extends State<RolePage> {
                     decoration: InputDecoration(
                       labelText: tr('Most connections at once'),
                       hintText: tr('No limit'),
-                      border: OutlineInputBorder(),
+                      errorText: _noLimit,
                     ),
                   ),
                 ],
@@ -424,15 +413,7 @@ class RolePageState extends State<RolePage> {
                     decoration: InputDecoration(
                       labelText: tr('Password valid until'),
                       hintText: tr('For ever; or 2027-12-31'),
-                      border: OutlineInputBorder(),
                     ),
-                  ),
-                ],
-                if (editable) ...[
-                  gap,
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton(onPressed: _save, child: Text(role == null ? tr('Create…') : tr('Save…'))),
                   ),
                 ],
                 if (role != null) ...[
@@ -570,7 +551,7 @@ class _RightsFormState extends State<RightsForm> {
             DropdownButtonFormField<(String, String)>(
               isExpanded: true,
               initialValue: _on,
-              decoration: InputDecoration(labelText: tr('On'), border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('On')),
               items: [
                 if (widget.whole)
                   for (final s in schemas)
@@ -613,9 +594,9 @@ class _RightsFormState extends State<RightsForm> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-        OutlinedButton(onPressed: ready ? () => _go('revoke') : null, child: Text(tr('Take back…'))),
-        FilledButton(onPressed: ready ? () => _go('grant') : null, child: Text(tr('Give…'))),
+        cancelButton(context),
+        OtherButton(tr('Take back…'), ready ? () => _go('revoke') : null),
+        MainButton(tr('Give…'), ready ? () => _go('grant') : null),
       ],
     );
   }

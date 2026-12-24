@@ -32,16 +32,12 @@ import 'status_bar.dart';
 import 'tables.dart';
 import 'tour.dart';
 import 'words.dart';
+import 'ui.dart';
 
 void main() => runApp(const WorkbenchApp());
 
 class WorkbenchApp extends StatelessWidget {
   const WorkbenchApp({super.key});
-
-  static ThemeData theme(Brightness b) => ThemeData(
-    colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0891B2), brightness: b),
-    visualDensity: VisualDensity.compact,
-  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -49,8 +45,8 @@ class WorkbenchApp extends StatelessWidget {
     builder: (_, _) => MaterialApp(
       title: 'nucleus workbench',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: workbenchTheme(Brightness.light),
+      darkTheme: workbenchTheme(Brightness.dark),
       themeMode: themeMode.value,
       locale: Locale(language.value),
       supportedLocales: [for (final l in languages.keys) Locale(l)],
@@ -88,19 +84,19 @@ class HomeState extends State<Home> {
     super.initState();
     _life = AppLifecycleListener(onExitRequested: leave);
     app.tell = (text) => mounted ? say(context, text) : null;
+    app.fail = (why) => mounted ? fail(context, why) : null;
     app.compare = (to, like) => mounted ? ComparePage.show(context, app, to, like: like) : null;
-    app.ask = (title, text, go) async {
+    app.ask = (title, text, go, loses) async {
       if (!mounted) return false;
       final yes = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           scrollable: true,
-          constraints: const BoxConstraints(minWidth: 280, maxWidth: 560),
           title: Text(title),
           content: SelectableText(text),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(go)),
+            cancelButton(context),
+            MainButton(go, () => Navigator.pop(context, true), loses: loses),
           ],
         ),
       );
@@ -328,7 +324,7 @@ class MoreMenu extends StatelessWidget {
 
   /// Says why something could not be done, if so.
   static void tell(BuildContext context, String? why) {
-    if (why != null) say(context, why);
+    if (why != null) fail(context, why);
   }
 
   static void explain(BuildContext context, Workspace w, {required bool measure}) =>
@@ -757,7 +753,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
       await Core.slow({'op': 'ssh_trust', 'host': ssh['host'], 'port': ssh['port'], 'fingerprint': fingerprint});
       w.reconnect();
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -785,7 +781,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
             ),
             Align(
               alignment: Alignment.centerLeft,
-              child: FilledButton(onPressed: () => _trust('${e['hint']}'), child: Text(tr('Trust it and connect'))),
+              child: MainButton(tr('Trust it and connect'), () => _trust('${e['hint']}')),
             ),
           ] else if (e['hint'] != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText('${e['hint']}')),
@@ -805,9 +801,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
           : run == null
           ? tr('Results appear here')
           : StatusBar.describe(w);
-      return Center(
-        child: Text(text, style: TextStyle(color: c.outline)),
-      );
+      return Nothing(text);
     }
     if (columns.length == 1 && columns[0].name.toUpperCase() == 'QUERY PLAN') return _plan(run);
     if (columns.map((c) => c.name).join(' ') == 'rule place finding fix' && !running) {
@@ -851,7 +845,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
         if (w.run != run) return say(context, tr('The other result is still at work.'));
         final why = await w.sort(c);
         if (why != null && mounted) {
-          say(context, why);
+          fail(context, why);
         }
       },
       touch: touch,

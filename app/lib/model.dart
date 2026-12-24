@@ -312,10 +312,11 @@ class AppState extends ChangeNotifier {
   List<LogEntry> log = [];
   bool _disposed = false;
 
-  /// Asks the user something, with the button that goes on; tells them
-  /// something. By the window that shows this.
-  Future<bool> Function(String title, String text, String go)? ask;
-  void Function(String)? tell;
+  /// Asks the user something, with the button that goes on, and whether that
+  /// loses anything; tells them something, or what went wrong. By the window
+  /// that shows this.
+  Future<bool> Function(String title, String text, String go, bool loses)? ask;
+  void Function(String)? tell, fail;
 
   /// Shows how the tables of `to` differ from those of `like`.
   void Function(Workspace to, Workspace like)? compare;
@@ -1357,7 +1358,7 @@ class Workspace extends ChangeNotifier {
     final a = planned ? const {'writes': false, 'dangers': <Object?>[]} : Core.check(conn, sql);
     final writes = a['writes'] == true;
     if (writes && readOnly) {
-      return _app.tell?.call(tr('This connection only reads: that is set where it is saved.'));
+      return _app.fail?.call(tr('This connection only reads: that is set where it is saved.'));
     }
     // The tour's database is its own, and gone after.
     final dangers = mark == 'production' || _app.asks && tour == null ? (a['dangers']! as List) : const [];
@@ -1382,6 +1383,7 @@ class Workspace extends ChangeNotifier {
             mark == 'production' && writes ? tr('Run this in production?') : tr('Run this?'),
             text.join('\n\n'),
             tr('Run it'),
+            n > 0 || dangers.isNotEmpty,
           )
           .then((yes) {
             if (yes && !_disposed && !running) go();
@@ -1420,7 +1422,7 @@ class Workspace extends ChangeNotifier {
       status = null;
       _logged = true;
       _queue = [];
-      _app.tell?.call(e.message);
+      _app.fail?.call(e.message);
       poll();
       return false;
     }

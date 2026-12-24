@@ -24,6 +24,7 @@
 | `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
 | `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
+| `tools/ui.py` | the rules of the interface (`CONTRIBUTING.md`): the same buttons, messages and fields everywhere |
 | `tools/words.py` | the app's texts, and whether each language in `app/assets/words` has them all |
 | `scripts/cla.py` | the check of the licence agreement |
 | `docs` | the guide, the databases, pictures (made by `looks_test.dart`) |
@@ -94,7 +95,9 @@ back as an error, not as the app's end.
 `model.dart` holds the state: `AppState` (connections, pages, queries,
 settings) and `Workspace` (one page: its session, text, results).
 A page works with one result (`run`) and may show another (`beside`); those
-`pinned` outlive the next run.  `main.dart` lays it out, wide or as a phone's parts; the other files are a
+`pinned` outlive the next run.  `main.dart` lays it out, wide or as a phone's parts; `ui.dart` has
+the buttons, messages and empty states all pages share (the rules are in
+`CONTRIBUTING.md`); the other files are a
 panel or a dialog each.  `core.dart` is the only one that talks to the core.
 
 ## 6. Building and testing

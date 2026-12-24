@@ -13,10 +13,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
-import 'editor.dart';
 import 'model.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -182,45 +181,10 @@ Future<bool> applyDesign(
       scrollable: true,
       title: Text(tr('It could not be done')),
       content: SelectableText(why!),
-      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Close')))],
+      actions: [closeButton(context)],
     ),
   );
   return false;
-}
-
-/// Statements in their colours, to be read and copied.
-class SqlView extends StatefulWidget {
-  const SqlView(this.conn, this.sql, {super.key});
-  final int conn;
-  final String sql;
-
-  @override
-  State<SqlView> createState() => _SqlViewState();
-}
-
-class _SqlViewState extends State<SqlView> {
-  late final _text = SqlController(widget.conn, text: widget.sql);
-
-  @override
-  void didUpdateWidget(SqlView old) {
-    super.didUpdateWidget(old);
-    if (_text.text != widget.sql) _text.text = widget.sql;
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    controller: _text,
-    readOnly: true,
-    maxLines: null,
-    style: const TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas'], fontSize: 13),
-    decoration: const InputDecoration(border: InputBorder.none, isDense: true),
-  );
 }
 
 /// Asks, showing what would be run, then drops the table.
@@ -250,17 +214,7 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
             ],
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep it'))),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-              foregroundColor: Theme.of(context).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('Drop')),
-          ),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Drop'), () => Navigator.pop(context, true), loses: true)],
       ),
     );
     if (yes != true || !context.mounted) return;
@@ -273,7 +227,7 @@ Future<void> dropTable(BuildContext context, AppState app, Workspace w, String n
       done: tr('{0} is dropped.', [name]),
     );
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
 }
 
@@ -292,10 +246,7 @@ Future<void> createPlace(BuildContext context, AppState app, Workspace w, String
         decoration: InputDecoration(labelText: tr('Name')),
         onSubmitted: (s) => Navigator.pop(context, s),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: () => Navigator.pop(context, field.text), child: Text(tr('Create'))),
-      ],
+      actions: [cancelButton(context), MainButton(tr('Create'), () => Navigator.pop(context, field.text))],
     ),
   );
   if (name == null || name.trim().isEmpty || !context.mounted) return;
@@ -444,10 +395,7 @@ class DesignPageState extends State<DesignPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(tr('Leave without the changes?')),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Stay'))),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Leave'))),
-          ],
+          actions: [cancelButton(context), MainButton(tr('Discard'), () => Navigator.pop(context, true), loses: true)],
         ),
       );
       if (yes != true) return;
@@ -474,7 +422,7 @@ class DesignPageState extends State<DesignPage> {
       autocorrect: false,
       enableSuggestions: false,
       style: const TextStyle(fontSize: 14),
-      decoration: InputDecoration(labelText: label, hintText: hint, isDense: true, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: label, hintText: hint),
       onChanged: (s) => _changed(() => set(s)),
     ),
   );
@@ -485,8 +433,7 @@ class DesignPageState extends State<DesignPage> {
       key: ValueKey((label, value, all.length)),
       initialValue: all.containsKey(value) ? value : null,
       isExpanded: true,
-      isDense: true,
-      decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: label),
       style: TextStyle(fontSize: 14, color: Theme.of(context).colorScheme.onSurface),
       items: [
         for (final e in all.entries)
@@ -526,7 +473,7 @@ class DesignPageState extends State<DesignPage> {
         autocorrect: false,
         enableSuggestions: false,
         style: const TextStyle(fontSize: 14),
-        decoration: InputDecoration(labelText: tr('Type'), isDense: true, border: OutlineInputBorder()),
+        decoration: InputDecoration(labelText: tr('Type')),
         onChanged: (s) => _changed(() => c.json['type_name'] = s),
       ),
     ),
@@ -879,11 +826,9 @@ class DesignPageState extends State<DesignPage> {
     final d = draft;
     final wide = MediaQuery.sizeOf(context).width >= 1000;
     final body = d == null
-        ? Center(
-            child: _trouble == null
-                ? const CircularProgressIndicator()
-                : Padding(padding: const EdgeInsets.all(24), child: Text(_trouble!)),
-          )
+        ? _trouble == null
+              ? const Nothing.yet()
+              : Padding(padding: const EdgeInsets.all(16), child: Wrong(_trouble!))
         : DefaultTabController(
             length: wide ? 4 : 5,
             child: Column(
@@ -933,39 +878,6 @@ class DesignPageState extends State<DesignPage> {
                     ],
                   ),
                 ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          problem ?? '',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: c.error, fontSize: 13),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _busy || statements.isEmpty || problem != null
-                            ? null
-                            : _planned
-                            ? () => Navigator.pop(context, true)
-                            : _apply,
-                        child: Text(
-                          _busy
-                              ? tr('Working…')
-                              : _planned
-                              ? tr('Done')
-                              : d.before == null
-                              ? tr('Create table')
-                              : tr('Change table'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ],
             ),
           );
@@ -974,14 +886,32 @@ class DesignPageState extends State<DesignPage> {
       onPopInvokedWithResult: (gone, _) => gone || _busy ? null : _leave(),
       child: Scaffold(
         appBar: AppBar(
-          leading: IconButton(
-            tooltip: tr('Back'),
-            icon: const Icon(Icons.arrow_back),
-            onPressed: _busy ? null : _leave,
-          ),
+          leading: IconButton(tooltip: tr('Back'), icon: const BackButtonIcon(), onPressed: _busy ? null : _leave),
           title: Text(widget.table ?? widget.draft?.before?['name'] as String? ?? tr('New table')),
         ),
         body: body,
+        bottomNavigationBar: d == null
+            ? null
+            : PageBar(
+                wrong: problem,
+                children: [
+                  MainButton(
+                    _busy
+                        ? tr('Working…')
+                        : _planned
+                        ? tr('Done')
+                        : d.before == null
+                        ? tr('Create')
+                        : tr('Apply'),
+                    _busy || statements.isEmpty || problem != null
+                        ? null
+                        : _planned
+                        ? () => Navigator.pop(context, true)
+                        : _apply,
+                    loses: !_planned && losesRows(statements),
+                  ),
+                ],
+              ),
       ),
     );
   }

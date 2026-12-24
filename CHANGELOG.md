@@ -27,6 +27,9 @@ The first preview is being made.  In it so far:
   saved; cells pasted from a spreadsheet, drawn on by the corner, and taken
   back; export as CSV, Excel,
   JSON and `INSERT`s, with the columns chosen and ordered;
+- buttons, messages and errors that are alike on every page: the main button
+  at the bottom right, red only where something is lost, what is wrong said
+  where it is wrong;
 - tables designed; the schema as a diagram, saved as SVG or PNG; a schema
   drawn on paper, kept as a file, and applied to a database, with each
   relation's name, kind, direction and rules beside it;

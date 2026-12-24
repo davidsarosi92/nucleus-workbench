@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// What a script's words are, as the core numbers them.
 enum _Class {
@@ -60,8 +61,8 @@ const _colourLimit = 60000;
 class SqlController extends TextEditingController {
   SqlController(this.conn, {super.text});
 
-  /// Whose SQL it is.
-  final int conn;
+  /// Whose SQL it is; null: of none that is open.
+  final int? conn;
 
   String? _of;
   List<int> _tokens = const [];
@@ -148,14 +149,14 @@ class SqlController extends TextEditingController {
   void layOut() {
     final s = selection;
     if (s.isValid && !s.isCollapsed) {
-      final now = Core.format(conn, s.textInside(text));
+      final now = Core.format(conn!, s.textInside(text));
       value = TextEditingValue(
         text: s.textBefore(text) + now + s.textAfter(text),
         selection: TextSelection(baseOffset: s.start, extentOffset: s.start + now.length),
       );
       return;
     }
-    final now = Core.format(conn, text);
+    final now = Core.format(conn!, text);
     if (now == text) return;
     value = TextEditingValue(
       text: now,
@@ -463,8 +464,8 @@ class _SqlEditorState extends State<SqlEditor> {
               keyboardType: TextInputType.multiline,
               textAlignVertical: TextAlignVertical.top,
               style: TextStyle(
-                fontFamily: 'Menlo',
-                fontFamilyFallback: const ['monospace', 'Consolas'],
+                fontFamily: codeFont,
+                fontFamilyFallback: codeFonts,
                 fontSize: widget.touch ? 16 : 13,
                 height: 1.45,
               ),
@@ -543,12 +544,7 @@ class _FindBarState extends State<FindBar> {
     enableSuggestions: false,
     textInputAction: TextInputAction.search,
     style: TextStyle(fontSize: widget.touch ? 16 : 13),
-    decoration: InputDecoration(
-      isDense: true,
-      hintText: hint,
-      border: const OutlineInputBorder(),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-    ),
+    decoration: InputDecoration(hintText: hint, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8)),
     onChanged: typed,
     // Submitting must not take the caret away.
     onEditingComplete: () {},

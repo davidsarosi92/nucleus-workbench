@@ -12,6 +12,7 @@ import 'core.dart';
 import 'design.dart';
 import 'model.dart';
 import 'words.dart';
+import 'ui.dart';
 
 class ComparePage extends StatefulWidget {
   const ComparePage(this.app, this.w, {super.key, this.like, this.plan});
@@ -138,8 +139,8 @@ class ComparePageState extends State<ComparePage> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Change it'))),
+          cancelButton(context),
+          MainButton(tr('Apply'), () => Navigator.pop(context, true), loses: losesRows(statements)),
         ],
       ),
     );
@@ -166,7 +167,7 @@ class ComparePageState extends State<ComparePage> {
       key: ValueKey((label, value)),
       initialValue: value,
       isExpanded: true,
-      decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
+      decoration: InputDecoration(labelText: label),
       items: [
         for (final p in places)
           DropdownMenuItem(
@@ -234,17 +235,21 @@ class ComparePageState extends State<ComparePage> {
     ];
     return Scaffold(
       appBar: AppBar(title: Text(widget.plan == null ? tr('Compare schemas') : tr('Apply the diagram'))),
+      bottomNavigationBar: sql.isEmpty
+          ? null
+          : PageBar(
+              children: [
+                if (widget.plan == null)
+                  OtherButton(tr('Open as SQL'), () {
+                    widget.app.page(to.w, sql, schema: to.schema);
+                    Navigator.pop(context);
+                  }),
+                MainButton(tr('Apply…'), busy || to.w.readOnly ? null : apply),
+              ],
+            ),
       body: SafeArea(
         child: places.length < 2 && widget.plan == null
-            ? Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    tr('Open the other database too: one of the same kind can be compared with this.'),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              )
+            ? Nothing(tr('Open the other database too: one of the same kind can be compared with this.'))
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -255,7 +260,7 @@ class ComparePageState extends State<ComparePage> {
                     children: [
                       _pick(widget.plan == null ? tr('Make this') : tr('Make it in'), to, (p) => to = p),
                       if (widget.plan == null) _pick(tr('like this'), from, (p) => from = p),
-                      FilledButton(
+                      FilledButton.tonal(
                         onPressed: busy || widget.plan == null && (from == null || from == to) ? null : compare,
                         child: Text(tr('Compare')),
                       ),
@@ -264,7 +269,7 @@ class ComparePageState extends State<ComparePage> {
                   ),
                   const SizedBox(height: 12),
                   if (busy) const LinearProgressIndicator(),
-                  if (error case final e?) SelectableText(e, style: TextStyle(color: c.error)),
+                  if (error case final e?) Wrong(e),
                   if (found != null) ...[
                     Text(
                       other.isEmpty
@@ -274,29 +279,7 @@ class ComparePageState extends State<ComparePage> {
                     ),
                     for (final t in other) _table(t, c),
                     for (final s in warnings) Padding(padding: const EdgeInsets.only(top: 6), child: Text('• $s')),
-                    if (sql.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton(
-                            onPressed: busy || to.w.readOnly ? null : apply,
-                            child: Text(tr('Change {0}…', [_name(to)])),
-                          ),
-                          if (widget.plan == null)
-                            OutlinedButton(
-                              onPressed: () {
-                                widget.app.page(to.w, sql, schema: to.schema);
-                                Navigator.pop(context);
-                              },
-                              child: Text(tr('Open as SQL')),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      SqlView(to.w.conn, sql),
-                    ],
+                    if (sql.isNotEmpty) ...[const SizedBox(height: 12), SqlView(to.w.conn, sql)],
                   ],
                 ],
               ),

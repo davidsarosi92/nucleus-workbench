@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'model.dart';
 import 'words.dart';
+import 'ui.dart';
 
 typedef TourStep = ({String title, String text, String sql});
 
@@ -91,7 +92,7 @@ class TourCard extends StatelessWidget {
               Wrap(
                 spacing: 8,
                 children: [
-                  FilledButton(onPressed: w.running ? null : w.executeAll, child: Text(tr('Run this step'))),
+                  MainButton(tr('Run this step'), w.running ? null : w.executeAll),
                   TextButton(
                     onPressed: tour.at == 0 || w.running ? null : () => _go(tour.at - 1),
                     child: Text(tr('Back')),

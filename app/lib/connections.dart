@@ -20,6 +20,7 @@ import 'sessions.dart';
 import 'settings.dart';
 import 'tour.dart';
 import 'words.dart';
+import 'ui.dart';
 
 class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage(this.app, {super.key});
@@ -33,10 +34,7 @@ class ConnectionsPage extends StatelessWidget {
       builder: (context) => AlertDialog(
         title: Text(tr('Remove “{0}”?', [c.name])),
         content: Text(tr('Its password is removed from the keychain too. The database is not touched.')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Keep'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Remove'))),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Remove'), () => Navigator.pop(context, true), loses: true)],
       ),
     );
     if (yes == true) await app.forget(c);
@@ -136,10 +134,7 @@ class ConnectionsPage extends StatelessWidget {
             if (app.trouble case final why?)
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: Text(
-                  tr('Saved connections and the log are not available: {0}', [why]),
-                  style: TextStyle(color: t.colorScheme.error),
-                ),
+                child: Wrong(tr('Saved connections and the log are not available: {0}', [why])),
               ),
             if (app.open.isNotEmpty || app.copies.isNotEmpty) head(tr('Live sessions')),
             for (final j in app.copies) CopyTile(j, key: ObjectKey(j)),
@@ -166,7 +161,7 @@ class ConnectionsPage extends StatelessWidget {
 Future<void> openFolder(BuildContext context, AppState app) async {
   final path = await getDirectoryPath(confirmButtonText: tr('Open'));
   if (path == null || !context.mounted) return;
-  if (localTrouble(path) case final why?) return say(context, why);
+  if (localTrouble(path) case final why?) return fail(context, why);
   final target = {'driver': 'local', 'path': path};
   try {
     if (app.nameOf(target) == path) {
@@ -174,7 +169,7 @@ Future<void> openFolder(BuildContext context, AppState app) async {
       await app.save(name: name, favourite: false, target: target);
     }
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
   app.connect(app.nameOf(target), target: target);
 }
@@ -206,10 +201,7 @@ Future<String?> addDriver(BuildContext context) async {
           [files.map((f) => f.name).join('\n')],
         ),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Add'))),
-      ],
+      actions: [cancelButton(context), MainButton(tr('Add'), () => Navigator.pop(context, true))],
     ),
   );
   if (yes != true) return null;
@@ -417,12 +409,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
         password: password,
       );
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+      final home = Navigator.of(context).context;
       Navigator.pop(context);
       if (warning != null) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(tr('Saved, but the password could not be kept: {0}', [warning]))),
-        );
+        fail(home, tr('Saved, but the password could not be kept: {0}', [warning]));
       }
       if (!connect) return;
       if (warning == null) {
@@ -467,7 +457,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
             key: ValueKey(files),
             initialValue: files ? true : _tls,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'TLS', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'TLS'),
             items: [
               DropdownMenuItem(child: Text(tr('Unless the server is this computer'))),
               DropdownMenuItem(value: true, child: Text(tr('Always'))),
@@ -563,12 +553,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
         obscureText: secret,
         autocorrect: false,
         enableSuggestions: false,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          isDense: true,
-          border: const OutlineInputBorder(),
-        ),
+        decoration: InputDecoration(labelText: label, hintText: hint),
       ),
     );
     final chosen = _drivers.where((d) => d['id'] == _driver).firstOrNull;
@@ -629,11 +614,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
                           key: ValueKey(_driver),
                           initialValue: _driver,
                           isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: tr('Driver'),
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
+                          decoration: InputDecoration(labelText: tr('Driver')),
                           items: [
                             for (final d in _drivers)
                               DropdownMenuItem(
@@ -682,7 +663,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
           DropdownButtonFormField<String?>(
             initialValue: _mark,
             isExpanded: true,
-            decoration: InputDecoration(labelText: tr('Marked as'), isDense: true, border: OutlineInputBorder()),
+            decoration: InputDecoration(labelText: tr('Marked as')),
             items: [
               DropdownMenuItem(child: Text(tr('Nothing'))),
               for (final (m, name) in [
@@ -731,11 +712,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_error case final e?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(e, style: TextStyle(color: c.error)),
-                ),
+              if (_error case final e?) Wrong(e),
               if (_busy) const LinearProgressIndicator(),
               const SizedBox(height: 8),
               Wrap(
@@ -743,15 +720,12 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+                  cancelButton(context),
                   if (widget.edit == null)
-                    OutlinedButton(onPressed: _busy ? null : _connect, child: Text(tr('Connect once')))
+                    OtherButton(tr('Connect once'), _busy ? null : _connect)
                   else
-                    OutlinedButton(onPressed: _busy ? null : () => _save(connect: false), child: Text(tr('Save'))),
-                  FilledButton(
-                    onPressed: _busy ? null : () => _save(connect: true),
-                    child: Text(tr('Save and connect')),
-                  ),
+                    OtherButton(tr('Save'), _busy ? null : () => _save(connect: false)),
+                  MainButton(tr('Save and connect'), _busy ? null : () => _save(connect: true)),
                 ],
               ),
             ],

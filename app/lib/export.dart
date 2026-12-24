@@ -15,6 +15,7 @@ import 'core.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// Phones have no folders to choose: they copy, for now.
 final bool hasFiles = !(Platform.isAndroid || Platform.isIOS);
@@ -40,7 +41,7 @@ Future<void> _write(BuildContext context, Workspace w, String path, ExportOption
   Map<String, dynamic>? r;
   final why = await w.exportTo(path, o, (x) => r = x, only: only);
   if (!context.mounted) return;
-  if (why != null) return say(context, tr('Not exported: {0}', [why]));
+  if (why != null) return fail(context, tr('Not exported: {0}', [why]));
   if (r case final r?) {
     final replaced = r['replaced'] as int, sheets = r['sheets'] as int;
     say(
@@ -81,7 +82,7 @@ Future<void> copyResult(BuildContext context, Workspace w, {required bool header
       say(context, tr('{0} rows copied{1}.', [count(w.rows), header ? tr(', with their header') : '']));
     }
   } on CoreError catch (e) {
-    if (context.mounted) say(context, e.message);
+    if (context.mounted) fail(context, e.message);
   }
 }
 
@@ -118,11 +119,8 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
-          FilledButton(
-            onPressed: columns.on.isEmpty ? null : () => Navigator.pop(context, true),
-            child: Text(tr('Choose the file…')),
-          ),
+          cancelButton(context),
+          MainButton(tr('Choose the file…'), columns.on.isEmpty ? null : () => Navigator.pop(context, true)),
         ],
       ),
     ),
@@ -138,7 +136,7 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
     ],
   );
   if (place == null || !context.mounted) return;
-  if (w.run != run) return say(context, tr('Not exported: the page shows another result now.'));
+  if (w.run != run) return fail(context, tr('Not exported: the page shows another result now.'));
   await _write(context, w, place.path, o, only: columns.only);
 }
 
@@ -158,7 +156,7 @@ class ExportForm extends StatelessWidget {
           key: ValueKey('$name $value'),
           initialValue: value,
           isExpanded: true,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+          decoration: InputDecoration(labelText: label),
           items: [
             for (final e in {if (!all.containsKey(value)) value: '$value', ...all}.entries)
               DropdownMenuItem(
@@ -190,11 +188,7 @@ class ExportForm extends StatelessWidget {
             padding: const EdgeInsets.only(top: 12),
             child: TextFormField(
               initialValue: o.get<String>('table'),
-              decoration: InputDecoration(
-                labelText: tr('Table'),
-                hintText: tr('The one the result is from'),
-                border: OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(labelText: tr('Table'), hintText: tr('The one the result is from')),
               onChanged: (v) => onChanged(o.having('table', v)),
             ),
           ),

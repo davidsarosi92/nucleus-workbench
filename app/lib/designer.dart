@@ -540,7 +540,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         _fit = true;
       });
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -613,7 +613,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           change(() => why = plan.relate(from, own, to, column ?? to.key.single));
         }
     }
-    if (why != null) say(context, why!);
+    if (why != null) fail(context, why!);
   }
 
   void join(PlanTable a, PlanTable b) {
@@ -670,7 +670,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (there == null) return say(context, tr('Drop it on a field of {0}.', [to.name]));
     String? why;
     change(() => why = plan.relate(from.table, from.column, to, there));
-    if (why != null) say(context, why!);
+    if (why != null) fail(context, why!);
   }
 
   // ----------------------------------------------------------------- typing
@@ -798,8 +798,6 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
             enableSuggestions: false,
             style: const TextStyle(fontSize: 14),
             decoration: InputDecoration(
-              isDense: true,
-              border: const OutlineInputBorder(),
               hintText: s.head
                   ? tr('The table’s name')
                   : tr('name type, such as price {0}', [(_rules['types'] as List).first]),
@@ -871,7 +869,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       change(() => plan.tables.addAll(came));
       await _place(of: came);
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -897,7 +895,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         }
       });
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
     }
   }
 
@@ -930,10 +928,10 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         _path = name;
       }
     } on FileSystemException catch (e) {
-      if (mounted) say(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
+      if (mounted) fail(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
       return false;
     } on CoreError catch (e) {
-      if (mounted) say(context, e.message);
+      if (mounted) fail(context, e.message);
       return false;
     }
     if (mounted) setState(() => _saved = text);
@@ -953,11 +951,8 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           decoration: InputDecoration(labelText: tr('Name')),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(
-            onPressed: () => name.text.trim().isEmpty ? null : Navigator.pop(context, name.text.trim()),
-            child: Text(tr('Keep')),
-          ),
+          cancelButton(context),
+          MainButton(tr('Keep'), () => name.text.trim().isEmpty ? null : Navigator.pop(context, name.text.trim())),
         ],
       ),
     );
@@ -1012,7 +1007,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         _fit = true;
       });
     } on FormatException catch (e) {
-      say(context, e.message);
+      fail(context, e.message);
     }
   }
 
@@ -1027,9 +1022,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         title: Text(tr('Save the diagram?')),
         content: Text(tr('It was changed and not saved yet.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Don’t save'))),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(tr('Save'))),
+          cancelButton(context),
+          OtherButton(tr('Don’t save'), () => Navigator.pop(context, false), loses: true),
+          MainButton(tr('Save'), () => Navigator.pop(context, true)),
         ],
       ),
     );
@@ -1080,9 +1075,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           tr('It is not needed any more, but rows may hold values in it. They are lost once you apply the diagram.'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          TextButton(onPressed: () => Navigator.pop(context, spare), child: Text(tr('Drop'))),
-          FilledButton(onPressed: () => Navigator.pop(context, <String>[]), child: Text(tr('Keep'))),
+          cancelButton(context),
+          OtherButton(tr('Drop'), () => Navigator.pop(context, spare), loses: true),
+          MainButton(tr('Keep'), () => Navigator.pop(context, <String>[])),
         ],
       ),
     );
@@ -1131,7 +1126,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           key: ValueKey((label, value, line)),
           initialValue: value,
           isExpanded: true,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
+          decoration: InputDecoration(labelText: label),
           items: [
             for (final e in all.entries)
               DropdownMenuItem(
@@ -1352,7 +1347,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                   )
                 : Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: FilledButton(onPressed: empty ? null : apply, child: Text(tr('Apply…'))),
+                    child: MainButton(tr('Apply…'), empty ? null : apply),
                   ),
             PopupMenuButton<VoidCallback>(
               tooltip: tr('More'),
@@ -1446,7 +1441,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                                 runSpacing: 8,
                                 alignment: WrapAlignment.center,
                                 children: [
-                                  FilledButton(onPressed: addTable, child: Text(tr('Add a table'))),
+                                  MainButton(tr('Add a table'), addTable),
                                   OutlinedButton(onPressed: take, child: Text(tr('Tables from the database…'))),
                                   OutlinedButton(onPressed: _open, child: Text(tr('Open…'))),
                                 ],
@@ -1532,12 +1527,7 @@ class _RelationNameState extends State<_RelationName> {
     child: TextField(
       controller: _text,
       onSubmitted: (_) => _take(),
-      decoration: InputDecoration(
-        labelText: tr('Name'),
-        hintText: tr('Made up if empty'),
-        border: const OutlineInputBorder(),
-        isDense: true,
-      ),
+      decoration: InputDecoration(labelText: tr('Name'), hintText: tr('Made up if empty')),
     ),
   );
 }
@@ -1586,9 +1576,6 @@ class _ChooseState extends State<_Choose> {
         ],
       ),
     ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-      FilledButton(onPressed: _on.isEmpty ? null : () => Navigator.pop(context, _on), child: Text(tr('Add'))),
-    ],
+    actions: [cancelButton(context), MainButton(tr('Add'), _on.isEmpty ? null : () => Navigator.pop(context, _on))],
   );
 }

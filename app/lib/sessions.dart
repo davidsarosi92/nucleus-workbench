@@ -15,6 +15,7 @@ import 'marks.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// One session: tapped, it lists its statements, each with a way to stop it.
 class SessionTile extends StatefulWidget {
@@ -122,11 +123,7 @@ class _Line extends StatelessWidget {
                 text.trim().replaceAll(RegExp(r'\s+'), ' '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontFamily: 'Menlo',
-                  fontFamilyFallback: ['Consolas', 'monospace'],
-                  fontSize: 12,
-                ),
+                style: const TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 12),
               ),
               Text(
                 note,

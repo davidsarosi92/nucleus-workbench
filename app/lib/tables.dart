@@ -12,8 +12,8 @@ import 'model.dart';
 import 'objects.dart';
 import 'server.dart';
 import 'past.dart';
-import 'status_bar.dart';
 import 'words.dart';
+import 'ui.dart';
 
 /// The schema to work in, its tables, and their columns.
 class TablesPanel extends StatefulWidget {
@@ -60,10 +60,7 @@ class _TablesPanelState extends State<TablesPanel> {
           ),
           onSubmitted: (s) => Navigator.pop(context, s),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(context, field.text), child: Text(tr('Create'))),
-        ],
+        actions: [cancelButton(context), MainButton(tr('Create'), () => Navigator.pop(context, field.text))],
       ),
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
@@ -102,8 +99,7 @@ class _TablesPanelState extends State<TablesPanel> {
                     key: ValueKey('${w.branch} ${w.branches.length}'),
                     initialValue: w.branches.contains(w.branch) ? w.branch : null,
                     isExpanded: true,
-                    isDense: true,
-                    decoration: InputDecoration(labelText: tr('Branch'), isDense: true, border: OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: tr('Branch')),
                     style: TextStyle(fontSize: size, color: c.onSurface),
                     items: [
                       for (final b in w.branches)
@@ -130,8 +126,7 @@ class _TablesPanelState extends State<TablesPanel> {
               key: ValueKey(w.schema),
               initialValue: w.schemas.contains(w.schema) ? w.schema : null,
               isExpanded: true,
-              isDense: true,
-              decoration: InputDecoration(labelText: tr('Schema'), isDense: true, border: OutlineInputBorder()),
+              decoration: InputDecoration(labelText: tr('Schema')),
               style: TextStyle(fontSize: size, color: c.onSurface),
               items: [
                 for (final s in w.schemas)
@@ -153,7 +148,6 @@ class _TablesPanelState extends State<TablesPanel> {
                   onChanged: (_) => setState(() {}),
                   style: TextStyle(fontSize: size),
                   decoration: InputDecoration(
-                    isDense: true,
                     hintText: tr('Filter tables'),
                     prefixIcon: const Icon(Icons.search, size: 16),
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
@@ -162,7 +156,6 @@ class _TablesPanelState extends State<TablesPanel> {
                       icon: const Icon(Icons.refresh, size: 16),
                       onPressed: w.running ? null : w.reconnect,
                     ),
-                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -303,7 +296,7 @@ class _TablesPanelState extends State<TablesPanel> {
                                     PopupMenuItem(
                                       enabled: !w.running,
                                       value: () {
-                                        if (w.follow('SELECT * FROM ${t.sql}') case final why?) say(context, why);
+                                        if (w.follow('SELECT * FROM ${t.sql}') case final why?) fail(context, why);
                                       },
                                       child: Text(tr('Follow its changes')),
                                     ),
