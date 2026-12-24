@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -319,10 +321,10 @@ class _SqlEditorState extends State<SqlEditor> {
     _ => Icons.code,
   };
 
-  Widget _suggestions(ColorScheme c) => Material(
+  Widget _suggestions(ColorScheme c, double most) => Material(
     color: c.surfaceContainerHigh,
     child: SizedBox(
-      height: (_items.length * 28.0).clamp(28.0, 168.0),
+      height: math.min(most, (_items.length * 28.0).clamp(28.0, 168.0)),
       child: ListView.builder(
         controller: _list,
         itemExtent: 28,
@@ -373,37 +375,46 @@ class _SqlEditorState extends State<SqlEditor> {
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
-    return Column(
-      children: [
-        if (_needle != null) FindBar(widget.controller, onStep: _show, touch: widget.touch),
-        Expanded(
-          child: TextField(
-            key: _text,
-            controller: widget.controller,
-            focusNode: _focus,
-            expands: true,
-            maxLines: null,
-            autocorrect: false,
-            enableSuggestions: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            keyboardType: TextInputType.multiline,
-            textAlignVertical: TextAlignVertical.top,
-            style: TextStyle(
-              fontFamily: 'Menlo',
-              fontFamilyFallback: const ['monospace', 'Consolas'],
-              fontSize: widget.touch ? 16 : 13,
-              height: 1.45,
+    // What stands around the text never takes its last place.
+    return LayoutBuilder(
+      builder: (_, box) => Column(
+        children: [
+          if (_needle != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: math.max(0, box.maxHeight - (widget.touch ? 48 : 0)) * 0.65),
+              child: SingleChildScrollView(
+                child: FindBar(widget.controller, onStep: _show, touch: widget.touch),
+              ),
             ),
-            decoration: const InputDecoration(
-              hintText: 'SELECT …',
-              border: InputBorder.none,
-              contentPadding: EdgeInsets.all(12),
+          Expanded(
+            child: TextField(
+              key: _text,
+              controller: widget.controller,
+              focusNode: _focus,
+              expands: true,
+              maxLines: null,
+              autocorrect: false,
+              enableSuggestions: false,
+              smartDashesType: SmartDashesType.disabled,
+              smartQuotesType: SmartQuotesType.disabled,
+              keyboardType: TextInputType.multiline,
+              textAlignVertical: TextAlignVertical.top,
+              style: TextStyle(
+                fontFamily: 'Menlo',
+                fontFamilyFallback: const ['monospace', 'Consolas'],
+                fontSize: widget.touch ? 16 : 13,
+                height: 1.45,
+              ),
+              decoration: const InputDecoration(
+                hintText: 'SELECT …',
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.all(12),
+              ),
             ),
           ),
-        ),
-        if (widget.touch) _chips(c) else if (_items.isNotEmpty) _suggestions(c),
-      ],
+          if (widget.touch) _chips(c) else if (_items.isNotEmpty) _suggestions(c, box.maxHeight * 0.3),
+        ],
+      ),
     );
   }
 }

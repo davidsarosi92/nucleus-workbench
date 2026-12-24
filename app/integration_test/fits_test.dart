@@ -36,7 +36,7 @@ const sizes = [
   Size(390, 780),
   Size(780, 390), // a phone on its side
   Size(480, 420), // the smallest window
-  Size(700, 500),
+  Size(700, 480), // letters are a little higher on other systems
   Size(800, 600),
   Size(1240, 820),
 ];
