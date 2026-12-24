@@ -13,6 +13,7 @@ use wb_core::driver::*;
 use wb_core::format;
 use wb_core::library::Library;
 use wb_core::nucleus::Nucleus;
+use wb_core::params::{Param, Type, fill, find};
 use wb_core::script::{backup, run, whose};
 use wb_core::store::ColumnInfo;
 
@@ -164,6 +165,29 @@ fn drop_all(s: &mut dyn Session, kind: Kind) {
     }
 }
 
+/// Values given for a query's parameters are what the row has.
+fn asked(s: &mut dyn Session, kind: Kind) {
+    let given: Vec<Param> = [
+        ("t", Type::Text, "it's; -- not /* a */ comment\\\n Ő €", false),
+        ("n", Type::Number, "-12.34", false),
+        ("b", Type::Boolean, "true", false),
+        ("d", Type::Date, "2024-02-29", false),
+        ("from", Type::Timestamp, "2024-02-29 23:59", false),
+        ("to", Type::Timestamp, "2024-03-01T00:00", false),
+        ("ids", Type::Number, "5, 0, 6", true),
+    ]
+    .map(|(name, kind, v, many)| Param { name: name.into(), kind, many, null: false, value: Some(v.into()) })
+    .into();
+    let sql = "SELECT id FROM bk_a WHERE t = :t AND n = :n AND n - :n = 0 AND b = :b AND d >= :d \
+               AND ts BETWEEN :from AND :to AND id IN (:ids)";
+    let syntax = s.caps().syntax;
+    let found = find(sql, &syntax, &s.catalog().unwrap());
+    let is = |n: &str| found.iter().find(|p| p.name == n).unwrap().kind;
+    assert_eq!((is("n"), is("from"), is("ids")), (Type::Number, Type::Timestamp, Type::Number), "{kind:?}");
+    let ready = fill(sql, &syntax, kind, &given).unwrap();
+    assert_eq!(ask(s, &ready), ["0|"], "{kind:?}: {ready}");
+}
+
 fn there_and_back<'a>(s: &'a mut dyn Session, again: Option<&'a mut dyn Session>, path: &PathBuf) {
     let kind = s.caps().design.expect("rules").kind;
     drop_all(s, kind);
@@ -183,6 +207,7 @@ fn there_and_back<'a>(s: &'a mut dyn Session, again: Option<&'a mut dyn Session>
     };
     let before = look(s);
     assert_eq!(before.1.len(), 2, "{kind:?}");
+    asked(s, kind);
     let b = backup(s, kind, "a test", path, true, &Default::default())
         .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
     assert!(b.tables >= 2 && b.rows >= 3, "{kind:?}: {b:?}");

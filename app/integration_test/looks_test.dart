@@ -21,6 +21,7 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/queries.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
@@ -372,6 +373,48 @@ void main() {
         Navigator.pop(t.element(find.text('With the rows')));
         await t.pump(const Duration(milliseconds: 500));
       }
+      for (final (name, tags, sql) in [
+        (
+          'Egy vevő rendelései',
+          ['webshop', 'support'],
+          'SELECT * FROM orders WHERE customer_id = :customer AND total > :least',
+        ),
+        ('Új vevők egy naptól', ['webshop', 'havi'], 'SELECT * FROM customers WHERE joined >= :from ORDER BY joined'),
+      ]) {
+        if (!app.queries.any((q) => q.name == name)) await app.saveQuery(SavedQuery(name: name, tags: tags, sql: sql));
+      }
+      await t.run(
+        "INSERT INTO customers SELECT i, 'Customer ' || i, DATE '2024-01-01' + i FROM generate_series(1, 90) AS g(i)",
+      );
+      await t.run('INSERT INTO orders SELECT i, 42 - i % 2, i * 12.5 FROM generate_series(1, 60) AS g(i)');
+      w.sql.clear();
+      openQuery(app, w, app.queries.first);
+      for (final (p, v) in [(w.params[0], '42'), (w.params[1], '100')]) {
+        w.gave(p..value = v);
+      }
+      w.executeEditor();
+      await t.until('its rows', () => !w.running && w.rows > 0);
+      t.part.show(0);
+      await t.pump();
+      t.state<SidePanelState>(find.byType(SidePanel)).show(1);
+      t.part.show(1);
+      await t.pump();
+      await shot('query');
+      if (name == 'phone') {
+        t.part.show(0);
+        await shot('queries');
+      }
+      t.part.show(0);
+      await t.pump();
+      t.state<SidePanelState>(find.byType(SidePanel)).show(0);
+      t.part.show(2);
+      w.setQuery(null);
+      w.sql.text = 'SELECT count(*) FROM customers;\nSELECT i, i * i AS square FROM generate_series(1, 12) AS g(i);\nSELECT 1 AS one';
+      w.executeAll();
+      await t.until('the three', () => !w.running && w.ended.length == 3);
+      w.choose(w.results[1].run);
+      await t.pump();
+      await shot('results');
       t.part.show(1); // set, not tapped: the window may be smaller than the picture
       await t.pump();
       await t.enterText(

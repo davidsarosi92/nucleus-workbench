@@ -29,6 +29,7 @@ final settings = [
     Icons.grid_on,
     under: [Category('Quick export', Icons.file_download_outlined, page: _QuickExport.new)],
   ),
+  Category('Queries', Icons.bookmark_outline, page: _Queries.new),
   if (hasDrivers)
     Category(
       'Databases',
@@ -181,6 +182,41 @@ class _QuickExport extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+class _Queries extends StatelessWidget {
+  const _Queries(this.app);
+  final AppState app;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Run runs all statements'),
+        subtitle: const Text(
+          'When nothing is selected; else only the one at the cursor. '
+          'What is selected is always run alone. Each statement has a result of its own.',
+        ),
+        value: app.runsAll,
+        onChanged: app.setRunsAll,
+      ),
+      const SizedBox(height: 8),
+      _offers(),
+    ],
+  );
+
+  Widget _offers() => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    title: const Text('Offer to keep queries that come back'),
+    subtitle: const Text(
+      'When a statement was run three times with only its values changed. '
+      'It is found in the log on this computer; nothing leaves it.',
+    ),
+    value: app.offers,
+    onChanged: app.setOffers,
   );
 }
 

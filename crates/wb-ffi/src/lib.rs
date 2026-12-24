@@ -21,7 +21,7 @@ use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
-use wb_core::{complete, design, diagram, script, sql};
+use wb_core::{complete, design, diagram, params, script, sql};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -410,6 +410,41 @@ fn answer(q: &Value) -> Result<Value, String> {
             Value::Null
         }
         "entries" => json(&home()?.entries(text("search")?, number("most")? as i64)?),
+        "queries" => json(&home()?.queries()?),
+        "save_query" => {
+            let query = serde_json::from_value(q["query"].clone()).map_err(|e| e.to_string())?;
+            json!(home()?.save_query(query)?)
+        }
+        "unsave_query" => {
+            home()?.remove_query(text("id")?)?;
+            Value::Null
+        }
+        "write_queries" => {
+            let all: Vec<params::Query> =
+                serde_json::from_value(q["queries"].clone()).map_err(|e| e.to_string())?;
+            json!(params::write_files(&all, &PathBuf::from(text("path")?))?)
+        }
+        "read_queries" => {
+            let files: Vec<PathBuf> =
+                serde_json::from_value(q["files"].clone()).map_err(|e| e.to_string())?;
+            json(&params::read_files(&files)?)
+        }
+        // Reads the log: off the UI's thread.
+        "offer" => {
+            let c = conn()?;
+            json(&params::offer(text("sql")?, &syntax()?, &c.catalog(), home()?.ran()?))
+        }
+        "params" => json(&params::find(text("sql")?, &syntax()?, &conn()?.catalog())),
+        "fill" => {
+            let caps = conn()?.status().caps;
+            let given: Vec<params::Param> =
+                serde_json::from_value(q["given"].clone()).map_err(|e| e.to_string())?;
+            let kind = caps.design.map_or(design::Kind::Postgres, |d| d.kind);
+            match params::fill(text("sql")?, &caps.syntax, kind, &given) {
+                Ok(s) => json!({ "sql": s }),
+                Err(wrong) => json!({ "wrong": wrong.into_iter().collect::<HashMap<_, _>>() }),
+            }
+        }
         "clear_log" => {
             home()?.clear_log()?;
             Value::Null

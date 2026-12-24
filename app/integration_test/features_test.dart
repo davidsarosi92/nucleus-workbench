@@ -20,6 +20,7 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/plan.dart';
+import 'package:workbench/queries.dart';
 
 import 'support.dart';
 
@@ -498,7 +499,7 @@ void main() {
     await t.tap(find.text('Cancel'));
     await t.pumpUntilSettled();
     expect((await closed, app.open.contains(w)), (false, true));
-    final left = closeSql(context, w);
+    final left = closeSql(context, app, w);
     await t.pumpUntilSettled();
     await t.tap(find.text('Don’t save'));
     await t.pumpUntilSettled();
@@ -565,6 +566,201 @@ void main() {
     expect(find.text('CREATE TABLE first, if it is not there'), findsOneWidget);
     await t.tap(find.text('Cancel'));
     await t.pumpUntilSettled();
+    for (final w in [...app.open]) {
+      app.close(w);
+    }
+    await t.pump();
+  });
+
+  testWidgets('what is selected runs, each statement with a result of its own', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('One');
+    await t.until('it', () => w.linkState == 'ready');
+    const text = 'SELECT 1 AS a;\nSELECT 2 AS b;\nSELECT 3 AS c FROM generate_series(1, 5);';
+    void put(int from, int to) => w.sql.value = TextEditingValue(
+      text: text,
+      selection: TextSelection(baseOffset: from, extentOffset: to),
+    );
+    Future<void> go(int n) async {
+      w.executeEditor();
+      await t.until('$n results', () => !w.running && w.results.length == n && w.ended.length == n);
+      await t.pump();
+    }
+
+    // Nothing selected: the one at the caret.
+    put(20, 20);
+    await go(1);
+    expect(w.columns.single.name, 'b');
+    // Two of the three, selected.
+    put(15, text.length);
+    await t.pump();
+    expect(find.text('Run selected'), findsOneWidget);
+    await go(2);
+    expect([for (final r in w.results) w.ended[r.run]!.rows], [1, 5]);
+    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(w.columns.single.name, 'c');
+    await t.tap(find.byType(ChoiceChip).first);
+    await t.pump();
+    expect((w.columns.single.name, cell(w, 0, 0)), ('b', '2'));
+    // As the settings say: all.
+    await app.setRunsAll(true);
+    put(20, 20);
+    await go(3);
+    await app.setRunsAll(false);
+    // To the first that fails.
+    w.sql.text = 'SELECT 1; SELECT nothing; SELECT 3';
+    w.executeAll();
+    await t.until('the failure', () => !w.running && w.ended.length == 2);
+    expect((w.results.length, w.phase), (2, 'failed'));
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('queries kept, their values asked for, offered when they come back', (t) async {
+    await start(t);
+    final app = t.app;
+    final context = t.element(find.byType(Home));
+    final dir = Directory.systemTemp.createTempSync('wb-queries').path;
+    final w = app.scratch('One');
+    await t.run('CREATE TABLE orders (id int PRIMARY KEY, day date, who text)');
+    await t.run(
+      "INSERT INTO orders SELECT i, DATE '2024-01-01' + i, 'it''s ' || i FROM generate_series(1, 90) AS g(i)",
+    );
+    await t.until('the table', () => w.tables.isNotEmpty);
+
+    // Asked for by its column's type; not run without a value.
+    w.sql.text = 'SELECT id, who FROM orders WHERE id = :id OR who = :who';
+    await t.pump();
+    expect([for (final p in w.params) (p.name, p.type)], [('id', 'number'), ('who', 'text')]);
+    expect(find.byType(ParamField), findsNWidgets(2));
+    final before = w.run;
+    w.executeEditor();
+    await t.pump();
+    expect((w.run, w.refused), (before, 1));
+    expect(find.text('a value is needed'), findsNWidgets(2));
+    await t.enterText(find.widgetWithText(TextField, 'id'), 'x');
+    await t.enterText(find.widgetWithText(TextField, 'who'), "it's 5");
+    w.executeEditor();
+    await t.pump();
+    expect(find.text('“x” is not a number'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'id'), '3');
+    w.executeEditor();
+    await t.until('the rows', () => !w.running && w.rows == 2);
+    expect((cell(w, 0, 0), cell(w, 1, 1)), ('3', "it's 5"));
+
+    // Kept, changed, saved.
+    final kept = showQueryForm(context, app, w);
+    await t.pumpUntilSettled();
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'An order');
+    await t.enterText(find.widgetWithText(TextField, 'Tags'), 'shop, daily');
+    await t.tap(find.text('Save'));
+    await t.until('it is kept', () => app.queries.isNotEmpty);
+    await t.pumpUntilSettled();
+    await kept;
+    expect((w.query!.name, w.edited), ('An order', false));
+    expect(app.queries.single.tags, ['shop', 'daily']);
+    expect(find.text('One · An order'), findsOneWidget);
+    w.sql.text = '${w.sql.text} ORDER BY id DESC';
+    await t.pump();
+    expect(w.edited, isTrue);
+    expect(await saveSql(context, app, w), isTrue);
+    expect((w.edited, app.queries.single.sql.endsWith('DESC')), (false, true));
+
+    // On another page: with the values it starts with, run at once.
+    await t.tap(find.text('Queries').last);
+    await t.pump();
+    // This one has a text of its own: another page is opened, and run once it is connected.
+    w.setQuery(null);
+    openQuery(app, w, app.queries.single, run: true);
+    final two = t.workspace;
+    expect(two, isNot(w));
+    await t.until('its rows', () => !two.running && two.rows == 2);
+    expect(cell(two, 0, 0), '5');
+    app.close(two);
+    await t.pump();
+
+    // Written into files and read again.
+    final q = app.queries.single;
+    expect(
+      await Core.slow({
+        'op': 'write_queries',
+        'path': dir,
+        'queries': [q.json],
+      }),
+      1,
+    );
+    final file = '$dir${Platform.pathSeparator}An order.sql';
+    expect(await importQueries(app, [file]), 0);
+    await app.forgetQuery(q);
+    expect((app.queries.length, w.query), (0, null));
+    expect(await importQueries(app, [file]), 1);
+    expect((app.queries.single.sql, app.queries.single.params.first['value']), (q.sql, '3'));
+
+    // Offered after three values, kept with its last one, then not again.
+    for (final i in [1, 2]) {
+      await t.run("SELECT * FROM orders WHERE day = DATE '2024-02-0$i'");
+      await t.pump(const Duration(milliseconds: 300));
+      expect(w.offer, isNull);
+    }
+    await t.run("SELECT * FROM orders WHERE day = DATE '2024-02-03'");
+    await t.until('the offer', () => w.offer != null);
+    await t.pump();
+    expect(w.offer!.sql, 'SELECT * FROM orders WHERE day = :day');
+    await t.tap(find.text('Keep…'));
+    await t.pumpUntilSettled();
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'By day');
+    await t.tap(find.text('Save'));
+    await t.until('it is kept', () => app.queries.length == 2);
+    await t.pumpUntilSettled();
+    expect((w.query!.name, w.sql.text, w.offer), ('By day', 'SELECT * FROM orders WHERE day = :day', null));
+    w.executeEditor();
+    await t.until('its row', () => !w.running && w.rows == 1);
+    expect(cell(w, 0, 0), '33');
+    w.setQuery(null);
+    for (final i in [1, 2, 3]) {
+      await t.run('SELECT who FROM orders WHERE id > $i');
+    }
+    await t.until('the offer', () => w.offer != null);
+    w.decline();
+    await t.run('SELECT who FROM orders WHERE id > 4');
+    await t.pump(const Duration(milliseconds: 500));
+    expect(w.offer, isNull);
+
+    // Some of a result's columns, in another order.
+    await t.run('SELECT id, day, who FROM orders ORDER BY id');
+    unawaited(showExport(context, app, w));
+    await t.pumpUntilSettled();
+    final list = find.byType(ColumnsPicker);
+    await t.scrollUntilVisible(
+      find.descendant(of: list, matching: find.text('who')),
+      100,
+      scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first,
+    );
+    await t.drag(find.text('Columns: all 3'), const Offset(0, -300));
+    await t.pump();
+    await t.tap(find.descendant(of: list, matching: find.text('day')));
+    await t.pump();
+    expect(find.text('Columns: 2 of 3'), findsOneWidget);
+    // By its handle, over the two before it.
+    final handle = find.descendant(of: list, matching: find.byIcon(Icons.drag_indicator)).last;
+    final drag = await t.startGesture(t.getCenter(handle));
+    await t.pump(const Duration(milliseconds: 50));
+    for (var i = 0; i < 10; i++) {
+      await drag.moveBy(const Offset(0, -9));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    await drag.up();
+    await t.pumpUntilSettled();
+    final chosen = t.widget<ColumnsPicker>(list).chosen;
+    expect(chosen.order, [2, 0, 1]);
+    expect(chosen.only, [2, 0]);
+    await t.tap(find.text('Cancel'));
+    await t.pumpUntilSettled();
+    final csv = '$dir${Platform.pathSeparator}c.csv';
+    expect(await w.exportTo(csv, const ExportOptions({}), (_) {}, only: chosen.only), isNull);
+    expect(File(csv).readAsStringSync(), startsWith("who,id\nit's 1,1\n"));
+
     for (final w in [...app.open]) {
       app.close(w);
     }

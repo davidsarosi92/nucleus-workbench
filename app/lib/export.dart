@@ -35,9 +35,9 @@ String freeName(String folder, Workspace w, String kind) {
   return path;
 }
 
-Future<void> _write(BuildContext context, Workspace w, String path, ExportOptions o) async {
+Future<void> _write(BuildContext context, Workspace w, String path, ExportOptions o, {List<int>? only}) async {
   Map<String, dynamic>? r;
-  final why = await w.exportTo(path, o, (x) => r = x);
+  final why = await w.exportTo(path, o, (x) => r = x, only: only);
   if (!context.mounted) return;
   if (why != null) return say(context, 'Not exported: $why');
   if (r case final r?) {
@@ -82,15 +82,40 @@ Future<void> copyResult(BuildContext context, Workspace w, {required bool header
 Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
   if (!w.hasResult) return say(context, 'There is no result to export.');
   var o = app.export;
+  final columns = ChosenColumns(w.columns.length);
+  final run = w.run;
   final yes = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, set) => AlertDialog(
         title: const Text('Export'),
-        content: SizedBox(width: 420, child: SingleChildScrollView(child: ExportForm(o, (n) => set(() => o = n)))),
+        content: SizedBox(
+          width: MediaQuery.sizeOf(context).width < 900 ? 420 : 780,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final form = ExportForm(o, (n) => set(() => o = n));
+              // Beside the form where there is room: under it they are not in sight.
+              if (box.maxWidth > 700) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Expanded(child: SingleChildScrollView(child: form)),
+                    const SizedBox(width: 24),
+                    Expanded(child: ColumnsPicker(w.columns, columns, () => set(() {}))),
+                  ],
+                );
+              }
+              return ColumnsPicker(w.columns, columns, () => set(() {}), above: form);
+            },
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Choose the file…')),
+          FilledButton(
+            onPressed: columns.on.isEmpty ? null : () => Navigator.pop(context, true),
+            child: const Text('Choose the file…'),
+          ),
         ],
       ),
     ),
@@ -106,7 +131,8 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
     ],
   );
   if (place == null || !context.mounted) return;
-  await _write(context, w, place.path, o);
+  if (w.run != run) return say(context, 'Not exported: the page shows another result now.');
+  await _write(context, w, place.path, o, only: columns.only);
 }
 
 /// The options that matter for the kind chosen.
@@ -212,6 +238,112 @@ class ExportForm extends StatelessWidget {
           yes('json_lines', 'A row a line, not one array'),
         ],
       ],
+    );
+  }
+}
+
+/// Which columns are exported, and in what order.
+class ChosenColumns {
+  ChosenColumns(int n) : order = [for (var i = 0; i < n; i++) i], on = {for (var i = 0; i < n; i++) i};
+  final List<int> order;
+  final Set<int> on;
+
+  /// Null: all as they are.
+  List<int>? get only {
+    final all = [
+      for (final i in order)
+        if (on.contains(i)) i,
+    ];
+    return all.length == order.length && all.indexed.every((e) => e.$1 == e.$2) ? null : all;
+  }
+}
+
+/// The columns, to be ticked and dragged into another order.
+class ColumnsPicker extends StatelessWidget {
+  const ColumnsPicker(this.columns, this.chosen, this.onChanged, {super.key, this.above});
+
+  /// Scrolled with them: a list that scrolls inside another that does would
+  /// slip from under what is dragged.
+  final Widget? above;
+  final List<ResultColumn> columns;
+  final ChosenColumns chosen;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final all = chosen.on.length == columns.length;
+    return Material(
+      type: MaterialType.transparency,
+      clipBehavior: Clip.hardEdge,
+      child: ReorderableListView.builder(
+        shrinkWrap: true,
+        buildDefaultDragHandles: false,
+        itemExtent: 40,
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (above != null) ...[above!, const SizedBox(height: 12)],
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    all ? 'Columns: all ${columns.length}' : 'Columns: ${chosen.on.length} of ${columns.length}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    all ? chosen.on.clear() : chosen.on.addAll(chosen.order);
+                    onChanged();
+                  },
+                  child: Text(all ? 'None' : 'All'),
+                ),
+              ],
+            ),
+            const Divider(height: 1),
+          ],
+        ),
+        itemCount: columns.length,
+        onReorderItem: (from, to) {
+          chosen.order.insert(to, chosen.order.removeAt(from));
+          onChanged();
+        },
+        itemBuilder: (context, at) {
+          final i = chosen.order[at];
+          void tick() {
+            if (!chosen.on.remove(i)) chosen.on.add(i);
+            onChanged();
+          }
+
+          return InkWell(
+            key: ValueKey(i),
+            onTap: tick,
+            child: Row(
+              children: [
+                Checkbox(value: chosen.on.contains(i), onChanged: (_) => tick()),
+                Expanded(child: Text(columns[i].name, overflow: TextOverflow.ellipsis)),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 110),
+                  child: Text(
+                    columns[i].type,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: c.outline),
+                  ),
+                ),
+                ReorderableDragStartListener(
+                  index: at,
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Padding(padding: EdgeInsets.all(10), child: Icon(Icons.drag_indicator, size: 18)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

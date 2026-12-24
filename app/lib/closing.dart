@@ -77,7 +77,7 @@ Future<T?> _ask<T>(BuildContext context, String title, String text, List<Widget>
 /// Closes a page and its session; asks first where something would be
 /// lost. False: it stays.
 Future<bool> closePage(BuildContext context, AppState app, Workspace w) async {
-  if (!await keepEdits(context, w) || !context.mounted) return false;
+  if (!await keepEdits(context, app, w) || !context.mounted) return false;
   if (_atStake(w) case final s?) {
     final way = await _ask<_Way>(
       context,

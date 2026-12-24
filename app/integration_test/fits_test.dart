@@ -20,6 +20,7 @@ import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/past.dart';
+import 'package:workbench/queries.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
 
@@ -116,137 +117,168 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
     }
 
-    for (final part in [0, 1, 2, 3]) {
-      t.part.show(part);
-      await look('page, part $part');
-    }
-    w.sql.text = 'SELECT c, count(*) FROM ${table.sql} WHERE id > 5 GROUP BY c';
-    w.explain(measure: true);
-    await t.until('the plan', () => !w.running && w.rows > 0);
-    t.part.show(2);
-    await look('plan');
-    w.sql.text = 'SELECT * FROM ${table.sql} WHERE c = 5';
-    w.examine();
-    await t.until('the findings', () => !w.running && w.rows > 0);
-    await look('findings');
-    w.follow('SELECT * FROM ${table.sql} WHERE id < 50');
-    await t.until('it is live', () => w.live);
-    await look('live');
-    // As a new connection is made while another is at work.
-    await dialog('new connection, one at work', (c) => showConnectionForm(c, app));
-    w.stop();
-    await t.until('its end', () => !w.running);
-    await t.run('SELECT nothing_by_this_name FROM ${table.sql}', phase: 'failed');
-    await look('error');
-    await t.run('SELECT * FROM ${table.sql}');
+    // Given back whatever happens: else the test's own failure is not told.
+    try {
+      for (final part in [0, 1, 2, 3]) {
+        t.part.show(part);
+        await look('page, part $part');
+      }
+      w.sql.text = 'SELECT c, count(*) FROM ${table.sql} WHERE id > 5 GROUP BY c';
+      w.explain(measure: true);
+      await t.until('the plan', () => !w.running && w.rows > 0);
+      t.part.show(2);
+      await look('plan');
+      w.sql.text = 'SELECT * FROM ${table.sql} WHERE c = 5';
+      w.examine();
+      await t.until('the findings', () => !w.running && w.rows > 0);
+      await look('findings');
+      w.follow('SELECT * FROM ${table.sql} WHERE id < 50');
+      await t.until('it is live', () => w.live);
+      await look('live');
+      // As a new connection is made while another is at work.
+      await dialog('new connection, one at work', (c) => showConnectionForm(c, app));
+      w.stop();
+      await t.until('its end', () => !w.running);
+      await t.run('SELECT nothing_by_this_name FROM ${table.sql}', phase: 'failed');
+      await look('error');
+      await t.run('SELECT * FROM ${table.sql}');
 
-    await dialog(
-      'new connection, all open and an error',
-      (c) => showConnectionForm(c, app),
-      then: () async {
-        await t.tap(find.text('Encryption and certificates'));
-        await t.enterText(find.widgetWithText(TextField, 'Port'), 'x');
-        await t.pump(const Duration(milliseconds: 400));
-        await t.tap(find.text('Save and connect'));
-      },
-    );
-    await dialog(
-      'new connection, other database',
-      (c) => showConnectionForm(c, app),
-      then: () => t.tap(find.text('Other database')),
-    );
-    await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
-    await dialog('export', (c) => showExport(c, app, w));
-    await dialog(
-      'export as SQL',
-      (c) => showExport(c, app, w),
-      then: () async {
-        await t.tap(find.descendant(of: find.byType(ExportForm), matching: find.text('CSV')));
-        await t.pump(const Duration(milliseconds: 400));
-        await t.tap(find.text('SQL (INSERT)').last);
-        await t.pump(const Duration(milliseconds: 400));
-      },
-    );
-    await dialog('backup', (c) => showBackup(c, app, w));
-    final never = Completer<void>();
-    await dialog(
-      'a backup under way',
-      (c) => showDialog<void>(context: c, builder: (_) => JobDialog(Job('Backing up $long'), never.future)),
-    );
-    w.setFile(SqlFile('/a/folder/a-file-with-quite-a-long-name-as-people-give-them.sql', 'x'));
-    w.sql.text = 'y';
-    await look('page of a file');
-    await dialog('closing a file', (c) => closeSql(c, w));
-    w.setFile(null);
-    await dialog('as it was', (c) => showPast(c, w, table));
-    await dialog('copy tables', (c) => showMigrate(c, app, w));
-    await dialog(
-      'copied',
-      (c) => showMigrate(c, app, w),
-      then: () async {
-        await t.tap(find.text('Copy'));
-        await t.until('the report', () => t.state<MigrateFormState>(find.byType(MigrateForm)).report != null);
-      },
-    );
-    for (final name in ['Columns', 'Indexes', 'Relations', 'Checks']) {
       await dialog(
-        'a table changed, $name',
-        (c) => DesignPage.show(c, app, w, table: table.name),
+        'new connection, all open and an error',
+        (c) => showConnectionForm(c, app),
         then: () async {
-          await t.until('the table read', () => t.state<DesignPageState>(find.byType(DesignPage)).draft != null);
-          await t.pump();
-          await t.tap(find.textContaining(name).first);
+          await t.tap(find.text('Encryption and certificates'));
+          await t.enterText(find.widgetWithText(TextField, 'Port'), 'x');
           await t.pump(const Duration(milliseconds: 400));
-          if (name != 'Columns') {
-            await t.tap(find.text('Add ${name.substring(0, name.length - (name == 'Indexes' ? 2 : 1)).toLowerCase()}'));
-          }
-          await t.pump(const Duration(milliseconds: 300));
+          await t.tap(find.text('Save and connect'));
         },
       );
+      await dialog(
+        'new connection, other database',
+        (c) => showConnectionForm(c, app),
+        then: () => t.tap(find.text('Other database')),
+      );
+      await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
+      await dialog('export', (c) => showExport(c, app, w));
+      await dialog(
+        'export as SQL',
+        (c) => showExport(c, app, w),
+        then: () async {
+          await t.tap(find.descendant(of: find.byType(ExportForm), matching: find.text('CSV')));
+          await t.pump(const Duration(milliseconds: 400));
+          await t.tap(find.text('SQL (INSERT)').last);
+          await t.pump(const Duration(milliseconds: 400));
+        },
+      );
+      await dialog('backup', (c) => showBackup(c, app, w));
+      final never = Completer<void>();
+      await dialog(
+        'a backup under way',
+        (c) => showDialog<void>(context: c, builder: (_) => JobDialog(Job('Backing up $long'), never.future)),
+      );
+      w.setFile(SqlFile('/a/folder/a-file-with-quite-a-long-name-as-people-give-them.sql', 'x'));
+      w.sql.text = 'y';
+      await look('page of a file');
+      await dialog('closing a file', (c) => closeSql(c, app, w));
+      w.setFile(null);
+      w.sql.text = 'SELECT * FROM ${table.sql} WHERE id = :id AND c IN (:some) AND :a_day_with_a_long_name > :b';
+      await t.pump();
+      w.executeEditor();
+      await look('values asked for');
+      await dialog('a query kept', (c) => showQueryForm(c, app, w));
+      await app.saveQuery(
+        SavedQuery(name: long, tags: ['one', 'another'], sql: w.sql.text, params: [for (final p in w.params) p.json]),
+      );
+      t.part.show(0);
+      await t.pump();
+      t.state<SidePanelState>(find.byType(SidePanel)).show(1);
+      await look('queries');
+      t.state<SidePanelState>(find.byType(SidePanel)).show(0);
+      t.part.show(1);
+      w.sql.clear();
+      for (final i in [1, 2, 3]) {
+        await t.run('SELECT id FROM ${table.sql} WHERE c = $i');
+      }
+      await t.until('the offer', () => w.offer != null);
+      t.part.show(1);
+      await look('an offer');
+      await dialog('an offer taken', (c) => showQueryForm(c, app, w, offer: w.offer));
+      await t.run('SELECT * FROM ${table.sql}');
+      await dialog('as it was', (c) => showPast(c, w, table));
+      await dialog('copy tables', (c) => showMigrate(c, app, w));
+      await dialog(
+        'copied',
+        (c) => showMigrate(c, app, w),
+        then: () async {
+          await t.tap(find.text('Copy'));
+          await t.until('the report', () => t.state<MigrateFormState>(find.byType(MigrateForm)).report != null);
+        },
+      );
+      for (final name in ['Columns', 'Indexes', 'Relations', 'Checks']) {
+        await dialog(
+          'a table changed, $name',
+          (c) => DesignPage.show(c, app, w, table: table.name),
+          then: () async {
+            await t.until('the table read', () => t.state<DesignPageState>(find.byType(DesignPage)).draft != null);
+            await t.pump();
+            await t.tap(find.textContaining(name).first);
+            await t.pump(const Duration(milliseconds: 400));
+            if (name != 'Columns') {
+              await t.tap(
+                find.text('Add ${name.substring(0, name.length - (name == 'Indexes' ? 2 : 1)).toLowerCase()}'),
+              );
+            }
+            await t.pump(const Duration(milliseconds: 300));
+          },
+        );
+      }
+      await dialog(
+        'diagram',
+        (c) => DiagramPage.show(c, app, w),
+        then: () async {
+          final page = t.state<DiagramPageState>(find.byType(DiagramPage));
+          await t.until('the drawing', () => page.drawing != null);
+          page.go(table.name);
+        },
+      );
+      await dialog('settings', (c) => SettingsPage.show(c, app));
+      for (final name in ['Quick export', 'Queries', 'Drivers']) {
+        await dialog('settings, $name', (c) => SettingsPage.show(c, app), then: () => t.tap(find.text(name).last));
+      }
+      // Lost, connecting: the status bar with its ways out.
+      app.connect('gone', target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'});
+      await t.until('the failure', () => t.workspace.linkState == 'lost');
+      await look('lost');
+      await Tour.start(app);
+      await t.until('the tour', () => t.workspace.linkState == 'ready');
+      t.workspace.executeAll();
+      await t.until('its step', () => !t.workspace.running);
+      for (final part in [1, 2]) {
+        t.part.show(part);
+        await look('tour, part $part');
+      }
+      app.show(null);
+      await look('connections');
+      // With a statement at work, and others that wait for it.
+      other.sql.text =
+          'SELECT count(*) FROM generate_series(1, 100000000000) AS a_long_name_for_the_rows; SELECT 1; SELECT 2';
+      other.executeAll();
+      await t.pump();
+      await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('Other')));
+      await t.pump(const Duration(milliseconds: 300));
+      await look('a session opened');
+      other.stop();
+      await t.until('its end', () => !other.running);
+      // What is asked before something is lost.
+      app.show(other);
+      await t.run('BEGIN');
+      await dialog('closing a transaction', (c) => closePage(c, app, other));
+    } catch (_) {
+      printOnFailure('It was looking at: $at');
+      rethrow;
+    } finally {
+      FlutterError.onError = before;
     }
-    await dialog(
-      'diagram',
-      (c) => DiagramPage.show(c, app, w),
-      then: () async {
-        final page = t.state<DiagramPageState>(find.byType(DiagramPage));
-        await t.until('the drawing', () => page.drawing != null);
-        page.go(table.name);
-      },
-    );
-    await dialog('settings', (c) => SettingsPage.show(c, app));
-    for (final name in ['Quick export', 'Drivers']) {
-      await dialog('settings, $name', (c) => SettingsPage.show(c, app), then: () => t.tap(find.text(name)));
-    }
-    // Lost, connecting: the status bar with its ways out.
-    app.connect('gone', target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'});
-    await t.until('the failure', () => t.workspace.linkState == 'lost');
-    await look('lost');
-    await Tour.start(app);
-    await t.until('the tour', () => t.workspace.linkState == 'ready');
-    t.workspace.executeAll();
-    await t.until('its step', () => !t.workspace.running);
-    for (final part in [1, 2]) {
-      t.part.show(part);
-      await look('tour, part $part');
-    }
-    app.show(null);
-    await look('connections');
-    // With a statement at work, and others that wait for it.
-    other.sql.text =
-        'SELECT count(*) FROM generate_series(1, 100000000000) AS a_long_name_for_the_rows; SELECT 1; SELECT 2';
-    other.executeAll();
-    await t.pump();
-    await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('Other')));
-    await t.pump(const Duration(milliseconds: 300));
-    await look('a session opened');
-    other.stop();
-    await t.until('its end', () => !other.running);
-    // What is asked before something is lost.
-    app.show(other);
-    await t.run('BEGIN');
-    await dialog('closing a transaction', (c) => closePage(c, app, other));
-
-    FlutterError.onError = before;
     for (final w in [...app.open]) {
       app.close(w);
     }

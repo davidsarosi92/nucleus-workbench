@@ -1,0 +1,18 @@
+name: An idea
+description: Something the workbench could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could the workbench help?
+  - type: input
+    id: databases
+    attributes:
+      label: For which databases?

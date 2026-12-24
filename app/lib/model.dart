@@ -109,6 +109,83 @@ class SqlFile {
   String get name => path.split(Platform.pathSeparator).last;
 }
 
+/// A value a statement asks for: `:name`.
+class QueryParam {
+  QueryParam(Map<String, dynamic> j)
+    : name = j['name'] as String,
+      type = j['type'] as String,
+      many = j['many'] as bool,
+      isNull = j['null'] as bool,
+      value = j['value'] as String?;
+  final String name;
+
+  /// text, number, date, timestamp, boolean.
+  String type;
+  bool many;
+  bool isNull;
+  String? value;
+
+  /// Its type was said, not guessed from how it is used.
+  bool said = false;
+
+  /// Why it could not be used, when it was last tried.
+  String? wrong;
+
+  Map<String, Object?> get json => {'name': name, 'type': type, 'many': many, 'null': isNull, 'value': value};
+}
+
+/// A query the user keeps.
+class SavedQuery {
+  SavedQuery({
+    this.id = '',
+    required this.name,
+    this.tags = const [],
+    this.connection = '',
+    required this.sql,
+    this.params = const [],
+  });
+  SavedQuery.of(Map<String, dynamic> j)
+    : id = j['id'] as String,
+      name = j['name'] as String,
+      tags = (j['tags'] as List).cast<String>(),
+      connection = j['connection'] as String,
+      sql = j['sql'] as String,
+      params = [for (final p in j['params'] as List) (p as Map).cast<String, Object?>()];
+  final String id;
+  final String name;
+  final List<String> tags;
+
+  /// The saved connection it is for; empty: any.
+  final String connection;
+  final String sql;
+  final List<Map<String, Object?>> params;
+
+  Map<String, Object?> get json => {
+    'id': id,
+    'name': name,
+    'tags': tags,
+    'connection': connection,
+    'sql': sql,
+    'params': params,
+  };
+
+  bool matches(String search) =>
+      search.toLowerCase().split(RegExp(r'\s+')).every('$name ${tags.join(' ')} $sql'.toLowerCase().contains);
+}
+
+/// A statement run again and again with other values, as a query.
+class Offer {
+  Offer(Map<String, dynamic> j)
+    : sql = j['sql'] as String,
+      params = [for (final p in j['params'] as List) (p as Map).cast<String, Object?>()],
+      times = j['times'] as int,
+      shape = j['shape'] as String;
+  final String sql;
+  final List<Map<String, Object?>> params;
+  final int times;
+  final String shape;
+}
+
 /// Work on a result beside its connection: sorting it, exporting it.
 class Job {
   Job(this.what);
@@ -158,6 +235,56 @@ class AppState extends ChangeNotifier {
   Workspace? active;
   List<SavedConnection> saved = [];
 
+  List<SavedQuery> queries = [];
+
+  /// Whether statements that come back with other values are offered to be
+  /// kept; and those of which the user wants to hear no more.
+  bool offers = true;
+  List<String> _declined = [];
+
+  Future<void> readQueries() async {
+    _queriesRead++;
+    final q = await Core.slow({'op': 'queries'}) as List;
+    if (_disposed) return;
+    queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
+    notifyListeners();
+  }
+
+  /// Keeps a query, new or changed; as it is kept then.
+  Future<SavedQuery> saveQuery(SavedQuery q) async {
+    final id = await Core.slow({'op': 'save_query', 'query': q.json}) as String;
+    await readQueries();
+    return queries.firstWhere((q) => q.id == id);
+  }
+
+  Future<void> forgetQuery(SavedQuery q) async {
+    await Core.slow({'op': 'unsave_query', 'id': q.id});
+    for (final w in open) {
+      if (w.query?.id == q.id) w.setQuery(null);
+    }
+    await readQueries();
+  }
+
+  /// With nothing selected Run runs all statements, not the one at the caret.
+  bool runsAll = false;
+
+  Future<void> setRunsAll(bool on) async {
+    runsAll = on;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'runs_all', 'value': on});
+  }
+
+  Future<void> setOffers(bool on) async {
+    offers = on;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'offers', 'value': on});
+  }
+
+  Future<void> decline(String shape) async {
+    _declined = [shape, ..._declined.take(199)];
+    await Core.slow({'op': 'set_setting', 'name': 'declined', 'value': _declined});
+  }
+
   /// How results are exported unless said otherwise.
   ExportOptions export = const ExportOptions({});
 
@@ -176,16 +303,31 @@ class AppState extends ChangeNotifier {
   List<LogEntry> log = [];
   bool _disposed = false;
 
+  /// Grows as the lists are read anew: what [load] began to read earlier is
+  /// then out of date.
+  int _connectionsRead = 0, _queriesRead = 0;
+
   Future<void> load() async {
+    final (connections, kept) = (_connectionsRead, _queriesRead);
     try {
       final c = await Core.slow({'op': 'saved'}) as List;
       final l = await Core.slow({'op': 'entries', 'search': '', 'most': 1000}) as List;
       final e = await Core.slow({'op': 'setting', 'name': 'export'});
       final m = await Core.slow({'op': 'setting', 'name': 'theme'});
+      final q = await Core.slow({'op': 'queries'}) as List;
+      final o = await Core.slow({'op': 'setting', 'name': 'offers'});
+      final d = await Core.slow({'op': 'setting', 'name': 'declined'});
+      final r = await Core.slow({'op': 'setting', 'name': 'runs_all'});
       if (_disposed) return;
       themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
       if (e is Map) export = ExportOptions(e.cast());
-      saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
+      if (kept == _queriesRead) queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
+      offers = o != false;
+      runsAll = r == true;
+      if (d is List) _declined = d.cast();
+      if (connections == _connectionsRead) {
+        saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
+      }
       log = [...log, for (final j in l) LogEntry.of(j as Map<String, dynamic>)];
       trouble = null;
     } on CoreError catch (e) {
@@ -195,6 +337,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _reload() async {
+    _connectionsRead++;
     final c = await Core.slow({'op': 'saved'}) as List;
     if (_disposed) return;
     saved = [for (final j in c) SavedConnection(j as Map<String, dynamic>)];
@@ -340,6 +483,7 @@ class Workspace extends ChangeNotifier {
         temp: Directory.systemTemp.path,
         memory: resultMemory,
       ) {
+    sql.addListener(_typed);
     poll();
   }
 
@@ -356,15 +500,167 @@ class Workspace extends ChangeNotifier {
 
   SqlFile? file;
 
-  /// Its file's text was changed here.
-  bool get edited => file != null && sql.text != file!.text;
+  /// The kept query it shows; never beside a [file].
+  SavedQuery? query;
+
+  /// What its file or query has, if it is of one.
+  String? get _kept => file?.text ?? query?.sql;
+
+  /// Its file's or query's text was changed here.
+  bool get edited => _kept != null && sql.text != _kept;
 
   /// What it is called on its tab.
-  String get label => file == null ? title : '$title · ${file!.name}${edited ? ' •' : ''}';
+  String get label => switch (file?.name ?? query?.name) {
+    final of? => '$title · $of${edited ? ' •' : ''}',
+    null => title,
+  };
 
   void setFile(SqlFile? f) {
     file = f;
+    query = null;
     if (f != null && sql.text != f.text) sql.text = f.text;
+    notifyListeners();
+  }
+
+  /// Shows [q], with the values it starts with; with [fresh] false it is
+  /// what the page has already, just kept.
+  void setQuery(SavedQuery? q, {bool fresh = true}) {
+    query = q;
+    if (q != null) {
+      file = null;
+      if (fresh) {
+        offer = null;
+        for (final p in q.params) {
+          final n = QueryParam({'many': false, 'null': false, 'type': 'text', 'value': null, ...p})..said = true;
+          _given[n.name] = n;
+        }
+        sql.text = q.sql;
+        _readParams();
+      }
+    }
+    notifyListeners();
+  }
+
+  /// The saved connection this is, or empty.
+  String get savedId => _saved ?? '';
+
+  /// What the editor's text asks for, in its order.
+  List<QueryParam> params = [];
+
+  /// Every value given on this page: a name typed again finds its own.
+  final _given = <String, QueryParam>{};
+  String _read = '';
+
+  void _typed() {
+    if (sql.text == _read) return;
+    final had = params.map((p) => p.name).join(' ');
+    _readParams();
+    if (had != params.map((p) => p.name).join(' ')) notifyListeners();
+  }
+
+  void _readParams() {
+    final text = _read = sql.text;
+    if (!text.contains(':') || text.length > 200000) {
+      params = [];
+      return;
+    }
+    params = [
+      for (final j in Core.params(conn, text))
+        switch (_given[j['name']]) {
+          null => _given[j['name'] as String] = QueryParam(j),
+          final p =>
+            p.said
+                ? p
+                : (p
+                    ..type = j['type'] as String
+                    ..many = j['many'] as bool),
+        },
+    ];
+  }
+
+  /// A value or a type was changed.
+  void gave(QueryParam p) {
+    p.wrong = null;
+    notifyListeners();
+  }
+
+  /// Counts the times a run was refused for want of a value: the view then
+  /// shows where.
+  int refused = 0;
+
+  /// [text] with the values in their places; null, and each [params] told
+  /// why, where one is missing.
+  String? _fill(String text) {
+    _asked = false;
+    if (!text.contains(':')) return text;
+    if (linkState == 'connecting' && params.isNotEmpty) {
+      // How values are quoted is known only once its database is.
+      for (final p in params) {
+        p.wrong = 'still connecting';
+      }
+      refused++;
+      notifyListeners();
+      return null;
+    }
+    final a = Core.fill(conn, text, [for (final p in _given.values) p.json]);
+    if (a['sql'] case final String s) {
+      _asked = s != text;
+      for (final p in _given.values) {
+        p.wrong = null;
+      }
+      return s;
+    }
+    final wrong = a['wrong'] as Map<String, dynamic>;
+    for (final p in _given.values) {
+      p.wrong = wrong[p.name] as String?;
+    }
+    refused++;
+    notifyListeners();
+    return null;
+  }
+
+  /// Runs all, once it is connected.
+  void runWhenReady() {
+    if (linkState != 'connecting') return executeAll();
+    late final VoidCallback look;
+    look = () {
+      if (linkState == 'connecting') return;
+      removeListener(look);
+      // Not in the middle of telling the others.
+      scheduleMicrotask(() {
+        if (!_disposed && linkState != 'lost') executeAll();
+      });
+    };
+    addListener(look);
+  }
+
+  /// What runs had values put into it.
+  bool _asked = false;
+
+  /// To keep what runs again and again as a query with parameters.
+  Offer? offer;
+
+  Future<void> _look(String of) async {
+    try {
+      final j = await Core.slow({'op': 'offer', 'conn': conn, 'sql': of}) as Map<String, dynamic>?;
+      if (_disposed || j == null || _sql != of) return;
+      final o = Offer(j);
+      if (_app._declined.contains(o.shape) || _app.queries.any((q) => q.sql.trim() == o.sql.trim())) return;
+      offer = o;
+      notifyListeners();
+    } on CoreError {
+      // Only an offer: it can wait for another run.
+    }
+  }
+
+  void decline() {
+    if (offer case final o?) unawaited(_app.decline(o.shape));
+    offer = null;
+    notifyListeners();
+  }
+
+  void takeOffer() {
+    offer = null;
     notifyListeners();
   }
 
@@ -448,9 +744,10 @@ class Workspace extends ChangeNotifier {
   }
 
   /// Writes the result, in the order shown.
-  Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done) =>
+  /// [only]: these columns, in this order; else all.
+  Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done, {List<int>? only}) =>
       _work('Exporting', (job) async {
-        final options = o.core;
+        final options = {...o.core, 'columns': only};
         if (options['dialect'] == '') options['dialect'] = design?['kind'] ?? 'postgres';
         if ((options['table'] as String).trim().isEmpty) options['table'] = resultTable ?? 'result';
         final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': options, 'path': path});
@@ -524,9 +821,11 @@ class Workspace extends ChangeNotifier {
 
   void execute(String sql) {
     if (running || sql.trim().isEmpty) return;
+    final ready = _fill(sql);
+    if (ready == null) return;
     _queue = [];
     _clear();
-    _start(sql);
+    _start(ready);
   }
 
   void _clear() {
@@ -535,11 +834,13 @@ class Workspace extends ChangeNotifier {
       Core.forget(r.run);
     }
     results = [];
+    ended.clear();
     _orders.clear();
   }
 
   void _start(String sql, {bool live = false}) {
     revision++;
+    offer = null;
     _change = 0;
     columns = [];
     _sql = sql;
@@ -549,10 +850,15 @@ class Workspace extends ChangeNotifier {
     poll();
   }
 
-  /// Runs all of the editor's statements in turn, to the first that fails.
-  void executeAll() {
+  /// Runs all of the editor's statements in turn, to the first that fails:
+  /// each has a result of its own.
+  void executeAll() => _runEach(sql.text);
+
+  void _runEach(String text) {
     if (running) return;
-    final all = Core.statements(conn, sql.text);
+    final ready = _fill(text);
+    if (ready == null) return;
+    final all = Core.statements(conn, ready);
     if (all.isEmpty) return;
     _clear();
     _queue = all.sublist(1);
@@ -575,9 +881,11 @@ class Workspace extends ChangeNotifier {
     if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
       return 'Put the cursor in a SELECT: its result can be kept up to date.';
     }
+    final ready = _fill(s);
+    if (ready == null) return 'Give the values it asks for first.';
     _queue = [];
     _clear();
-    _start(s, live: true);
+    _start(ready, live: true);
     return null;
   }
 
@@ -586,10 +894,19 @@ class Workspace extends ChangeNotifier {
     execute('CREATE BRANCH ${DbTable.quoted(name)}$from');
   }
 
-  /// Runs the selection, else the statement at the caret.
+  /// Something is selected, and only that is run.
+  bool get selected => sql.selection.isValid && !sql.selection.isCollapsed;
+
+  /// Runs what is selected, statement by statement; with nothing selected
+  /// the one at the caret, or all, as the settings say.
   void executeEditor() {
+    if (selected) return _runEach(sql.selection.textInside(sql.text));
+    if (_app.runsAll) return executeAll();
     if (_chosen() case final s?) execute(s);
   }
+
+  /// How those of [results] that are over ended, and with how many rows.
+  final ended = <int, ({String phase, int rows})>{};
 
   String? _chosen() {
     final s = sql.selection;
@@ -670,6 +987,7 @@ class Workspace extends ChangeNotifier {
             toColumns: (k['referenced_columns'] as List).cast<String>(),
           ),
       ];
+      _readParams(); // their types are known by the columns
       schemas = (c['schemas'] as List).cast<String>();
       schema = c['schema'] as String;
       branches = (c['branches'] as List).cast<String>();
@@ -702,6 +1020,7 @@ class Workspace extends ChangeNotifier {
     }
     if (!_logged && !running) {
       _logged = true;
+      ended[run!] = (phase: phase, rows: status!['count'] as int);
       _app.record(
         LogEntry(
           at: now,
@@ -713,6 +1032,9 @@ class Workspace extends ChangeNotifier {
           ms: status!['elapsed_ms'] as int,
         ),
       );
+      if (phase == 'done' && !_asked && _app.offers && results.length == 1 && _sql.length < 20000) {
+        unawaited(_look(_sql));
+      }
     }
   }
 

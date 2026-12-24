@@ -1,0 +1,40 @@
+name: Something is wrong
+description: The workbench did what it should not, or not what it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go to **Security › Report a vulnerability**, not here.
+        Leave out passwords, addresses and data that are not public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can it be seen again?
+      description: The steps, and the smallest table and statement that show it.
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options: [nucleus, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, another, none]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The workbench's commit, the database's version, the driver's if there is one, the system.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures, the error's text

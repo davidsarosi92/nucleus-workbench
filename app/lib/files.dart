@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'export.dart';
 import 'model.dart';
+import 'queries.dart';
 import 'status_bar.dart';
 
 const _sql = [
@@ -33,7 +34,7 @@ Future<void> openSqlAt(BuildContext context, AppState app, Workspace w, String p
   try {
     final r = await Core.slow({'op': 'open_sql', 'path': path}) as Map<String, dynamic>;
     final text = r['text'] as String;
-    final free = w.sql.text.trim().isEmpty && w.file == null && app.open.contains(w);
+    final free = w.sql.text.trim().isEmpty && w.file == null && w.query == null && app.open.contains(w);
     final to = free ? w : app.another(w);
     to.setFile(SqlFile(path, text.replaceAll('\r\n', '\n'), crlf: text.contains('\r\n')));
     app.show(to);
@@ -45,11 +46,15 @@ Future<void> openSqlAt(BuildContext context, AppState app, Workspace w, String p
   }
 }
 
-/// Into its file, or one the user chooses; whether it was saved.
-Future<bool> saveSql(BuildContext context, Workspace w, {bool as = false}) async {
+/// Into its query or file, or a file the user chooses; whether it was saved.
+Future<bool> saveSql(BuildContext context, AppState app, Workspace w, {bool as = false}) async {
+  if (!as && w.query != null) return keepQuery(context, app, w);
   var path = as ? null : w.file?.path;
   if (path == null) {
-    final place = await getSaveLocation(suggestedName: w.file?.name ?? 'query.sql', acceptedTypeGroups: _sql);
+    final place = await getSaveLocation(
+      suggestedName: w.file?.name ?? '${w.query?.name.replaceAll(RegExp(r'[<>:"/\\|?*]'), '-') ?? 'query'}.sql',
+      acceptedTypeGroups: _sql,
+    );
     if (place == null || !context.mounted) return false;
     path = place.path;
   }
@@ -88,22 +93,22 @@ Future<bool> saveSqlAt(BuildContext context, Workspace w, String path) async {
   }
 }
 
-/// Leaves the page, empty, without its file.
-Future<void> closeSql(BuildContext context, Workspace w) async {
-  if (!await keepEdits(context, w)) return;
+/// Leaves the page, empty, without its file or query.
+Future<void> closeSql(BuildContext context, AppState app, Workspace w) async {
+  if (!await keepEdits(context, app, w)) return;
   w.setFile(null);
   w.sql.clear();
 }
 
 /// Asks what to do with changes not saved; false: stay.
-Future<bool> keepEdits(BuildContext context, Workspace w) async {
+Future<bool> keepEdits(BuildContext context, AppState app, Workspace w) async {
   if (!w.edited) return true;
-  final save = await _ask(context, 'Save ${w.file!.name}?', 'It was changed and not saved yet.', [
+  final save = await _ask(context, 'Save ${w.file?.name ?? w.query!.name}?', 'It was changed and not saved yet.', [
     ('Don’t save', false),
     ('Save', true),
   ]);
   if (save == null || !context.mounted) return false;
-  return !save || await saveSql(context, w);
+  return !save || await saveSql(context, app, w);
 }
 
 Future<bool?> _ask(BuildContext context, String title, String text, List<(String, bool)> ways) => showDialog<bool>(

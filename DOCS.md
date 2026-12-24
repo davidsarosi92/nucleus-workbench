@@ -1,0 +1,112 @@
+# nucleus workbench — how it is built
+
+> **What this file is:** the current state, for those who change it.  How it
+> is used: [docs/guide.md](docs/guide.md).
+
+## Contents
+
+| § | Section |
+|---|---------|
+| 1 | Repository layout |
+| 2 | Rules the code keeps |
+| 3 | The core (`wb-core`) |
+| 4 | The interface to the app (`wb-ffi`) |
+| 5 | The app |
+| 6 | Building and testing |
+
+## 1. Repository layout
+
+| Path | Contents |
+|------|----------|
+| `crates/wb-core` | connections, drivers, results, SQL: all that is not drawing |
+| `crates/wb-core/java` | the host that runs JDBC drivers, a process of its own |
+| `crates/wb-ffi` | the core's C interface |
+| `app` | the Flutter app; `hook/build.dart` builds the core for its target |
+| `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
+| `scripts/cla.py` | the check of the licence agreement |
+| `docs` | the guide, the databases, pictures (made by `looks_test.dart`) |
+
+## 2. Rules the code keeps
+
+- **The UI never waits.**  A call that may take time goes to another
+  thread or isolate; the rest only read a state in memory.
+- **Memory is bounded.**  A result has a budget; more goes to a file.
+- **What a database can do is asked of its driver** (`Caps`), never
+  guessed from its name.
+- **A write is never repeated** by the app itself, and one whose fate is
+  unknown is called that.
+- **Secrets** are in the keychain only: not in the store, the log or an
+  error.
+- **Everything fits**: a screen that overflows, in any of the sizes of
+  `fits_test.dart`, fails the tests.
+
+## 3. The core (`wb-core`)
+
+| Module | |
+|---|---|
+| `driver` | what a driver is: `Session` (connect, run, stop, catalog) and `Caps` |
+| `nucleus` | nucleus, over the network or inside the app |
+| `jdbc`, `profiles.json` | other databases through the Java host, rows as Arrow; what is particular to each |
+| `library` | the drivers the user added, by their hashes |
+| `session` | a thread for each connection, its queue, and the state that is read: phase, last sign of life, transaction |
+| `store` | a result under its budget; batches used least go to a spill file |
+| `sort` | a result in another order, runs merged from disk |
+| `sql`, `complete` | tokens and statements by dialect; suggestions |
+| `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
+| `home` | the app's own nucleus: connections, queries, log, settings; the keychain |
+| `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
+| `script` | literals of each database, backups, files of any size run |
+| `design` | a table as data, and the statements that make or change it, by database |
+| `diagram` | the schema's layout, and its SVG |
+| `migrate` | tables from one database into another |
+
+**Results** are Arrow batches.  The UI asks for windows of rows; a window
+never touches the disk: rows not in memory are reported missing, drawn as
+placeholders and loaded by the result's own thread.
+
+**Stopping** goes to the server over a connection of its own where the
+driver can, and names one request, so that it never hits the next one.  A
+connection that does not answer can always be left behind (`abandon`).
+
+**Parameters** are literals, not bound values: so they work the same in
+`EXPLAIN`, live queries and every driver.  Each is checked against its type
+and quoted by its database's rules in one place (`params::fill`).
+
+## 4. The interface to the app (`wb-ffi`)
+
+Control calls are JSON (`{"op": …}`); rows cross as binary windows.
+Those that only read a state are asked on the UI's thread; those that may
+take time through `Core.slow`, on another isolate.  A panic comes
+back as an error, not as the app's end.
+
+## 5. The app
+
+`model.dart` holds the state: `AppState` (connections, pages, queries,
+settings) and `Workspace` (one page: its session, text, results).
+`main.dart` lays it out, wide or as a phone's parts; the other files are a
+panel or a dialog each.  `core.dart` is the only one that talks to the core.
+
+## 6. Building and testing
+
+```sh
+cargo test --workspace                # nucleus inside; no server needed
+cd app
+flutter test integration_test/app_test.dart -d macos        # the app over the real core
+flutter test integration_test/features_test.dart -d macos
+flutter test integration_test/fits_test.dart -d macos       # everything fits, in each size
+```
+
+Tests against servers run when a variable names one; `ci.yml` shows them
+all in use:
+
+| Variable | |
+|---|---|
+| `WORKBENCH_TEST_NUCLEUS` | nucleus's program: the tests start servers of it |
+| `WORKBENCH_TEST_JAR`, `WORKBENCH_TEST_JDBC` | PostgreSQL's driver and address |
+| `WORKBENCH_TEST_MYSQL` | `jar\|address`, several with spaces between |
+| `WORKBENCH_TEST_DESIGN` | `jar\|address\|user\|password`: designing, backups, parameters |
+| `WORKBENCH_TEST_OTHERS` | the same, for SQL Server and Oracle |
+
+`cargo run --release --example large` measures 10 million rows.  Starting the
+app with `WORKBENCH_URL=nucleus://user:password@host:port/database` connects
+at once.

@@ -18,6 +18,7 @@ import 'design.dart';
 import 'diagram.dart';
 import 'closing.dart';
 import 'model.dart';
+import 'queries.dart';
 import 'settings.dart';
 import 'tour.dart';
 
@@ -62,14 +63,14 @@ class Menus extends StatelessWidget {
               on: w != null,
               keys: _keys(LogicalKeyboardKey.keyO),
             ),
-            item('Save', () => saveSql(context, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyS)),
+            item('Save', () => saveSql(context, app, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyS)),
             item(
               'Save as…',
-              () => saveSql(context, w!, as: true),
+              () => saveSql(context, app, w!, as: true),
               on: w != null,
               keys: _keys(LogicalKeyboardKey.keyS, shift: true),
             ),
-            item('Close the file', () => closeSql(context, w!), on: w?.file != null),
+            item('Close the file', () => closeSql(context, app, w!), on: w?.file != null || w?.query != null),
           ],
         if (hasFiles)
           [
@@ -82,9 +83,17 @@ class Menus extends StatelessWidget {
       'Query': [
         [
           item('Run', () => w!.executeEditor(), on: idle),
-          item('Run all', () => w!.executeAll(), on: idle),
+          item('Run all', () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
           item('Keep up to date', () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
           item('Stop', () => w!.stop(), on: w != null && (w.running || w.job != null)),
+        ],
+        [
+          item(
+            'Keep as a query…',
+            () => showQueryForm(context, app, w!),
+            on: w != null,
+            keys: _keys(LogicalKeyboardKey.keyB),
+          ),
         ],
         [
           item('Explain', () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),

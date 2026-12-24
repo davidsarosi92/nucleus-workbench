@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What the workbench remembers, in a nucleus of its own: the saved
-//! connections and the log. Passwords are not in it but in the system's
+//! connections and queries, and the log. Passwords are not in it but in the system's
 //! keychain ([`Vault`]). Calls may use the disk: not for the UI's thread.
 
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver::Failure;
 use crate::nucleus::Nucleus;
+use crate::params::Query;
 use crate::store::lock;
 
 /// Log entries kept.
@@ -140,6 +141,8 @@ impl Home {
             "CREATE TABLE IF NOT EXISTS log (seq bigint PRIMARY KEY, at timestamptz NOT NULL, \
              connection text NOT NULL, outcome text NOT NULL, sql text NOT NULL, message text NOT NULL, \
              row_count bigint NOT NULL, ms bigint NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS queries (id text PRIMARY KEY, name text NOT NULL, tags text NOT NULL, \
+             connection text NOT NULL, sql text NOT NULL, params text NOT NULL)",
             "CREATE TABLE IF NOT EXISTS settings (name text PRIMARY KEY, value text NOT NULL)",
         ] {
             db.client().execute(sql, &[]).map_err(why)?;
@@ -229,6 +232,11 @@ impl Home {
             .client()
             .execute("DELETE FROM connections WHERE id = $1", &[Value::Text(id.into())])
             .map_err(why)?;
+        // Its queries stay, for any connection.
+        lock(&self.db)
+            .client()
+            .execute("UPDATE queries SET connection = '' WHERE connection = $1", &[Value::Text(id.into())])
+            .map_err(why)?;
         self.vault.remove(id)
     }
 
@@ -251,6 +259,77 @@ impl Home {
             .client()
             .execute("UPDATE connections SET last_used = now() WHERE id = $1", &[Value::Text(id.into())]);
         serde_json::from_value(t).map_err(|e| Failure::lost(e.to_string()))
+    }
+
+    /// The queries kept, by name.
+    pub fn queries(&self) -> Result<Vec<Query>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows("SELECT id, name, tags, connection, sql, params FROM queries ORDER BY lower(name), id", &[])
+            .map_err(why)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Query {
+                id: r[0].to_string(),
+                name: r[1].to_string(),
+                tags: serde_json::from_str(&r[2].to_string()).unwrap_or_default(),
+                connection: r[3].to_string(),
+                sql: r[4].to_string(),
+                params: serde_json::from_str(&r[5].to_string()).unwrap_or_default(),
+            })
+            .collect())
+    }
+
+    /// Keeps `q`, new or changed; answers its id.
+    pub fn save_query(&self, mut q: Query) -> Result<String, String> {
+        if q.name.trim().is_empty() {
+            return Err("give the query a name".into());
+        }
+        if q.sql.trim().is_empty() {
+            return Err("there is no SQL to keep".into());
+        }
+        let mut db = lock(&self.db);
+        if q.id.is_empty() {
+            let r = db.client().rows("SELECT gen_random_uuid()::text", &[]).map_err(why)?;
+            q.id = r[0][0].to_string();
+        }
+        let json = |v: serde_json::Result<String>| v.map(Value::Text).map_err(|e| e.to_string());
+        db.client()
+            .execute(
+                "INSERT INTO queries (id, name, tags, connection, sql, params) VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (id) DO UPDATE SET name = excluded.name, tags = excluded.tags, \
+                 connection = excluded.connection, sql = excluded.sql, params = excluded.params",
+                &[
+                    Value::Text(q.id.clone()),
+                    Value::Text(q.name.trim().into()),
+                    json(serde_json::to_string(&q.tags))?,
+                    Value::Text(q.connection),
+                    Value::Text(q.sql),
+                    json(serde_json::to_string(&q.params))?,
+                ],
+            )
+            .map_err(why)?;
+        Ok(q.id)
+    }
+
+    pub fn remove_query(&self, id: &str) -> Result<(), String> {
+        lock(&self.db)
+            .client()
+            .execute("DELETE FROM queries WHERE id = $1", &[Value::Text(id.into())])
+            .map(|_| ())
+            .map_err(why)
+    }
+
+    /// The statements that ended well, the latest first.
+    pub fn ran(&self) -> Result<Vec<String>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows(
+                "SELECT sql FROM log WHERE outcome = 'done' AND sql <> '' ORDER BY seq DESC LIMIT 2000",
+                &[],
+            )
+            .map_err(why)?;
+        Ok(rows.into_iter().map(|r| r[0].to_string()).collect())
     }
 
     /// Writes an entry; secrets in its statement are left out.
@@ -358,7 +437,6 @@ mod tests {
         url.target = json!({"driver": "jdbc", "id": "x", "url": "jdbc:x://h/d?user=a&Password=b"});
         assert!(h.save(url, None).unwrap_err().contains("password out"));
         h.favourite(&a, true).unwrap();
-        h.remove(&b).unwrap();
         for i in 0..3 {
             let sql = format!("SELECT {i}");
             h.log(&Entry {
@@ -370,6 +448,23 @@ mod tests {
             })
             .unwrap();
         }
+        let q = Query {
+            name: " Rendelések ".into(),
+            tags: vec!["napi".into()],
+            connection: b.clone(),
+            sql: "SELECT :id".into(),
+            params: vec![crate::params::Param { name: "id".into(), ..Default::default() }],
+            ..Query::default()
+        };
+        assert!(h.save_query(Query { name: " ".into(), ..q.clone() }).is_err());
+        let id = h.save_query(q.clone()).unwrap();
+        h.save_query(Query { id: id.clone(), sql: "SELECT 2, :id".into(), ..q.clone() }).unwrap();
+        let other = h.save_query(q.clone()).unwrap();
+        h.remove_query(&other).unwrap();
+        assert_eq!(h.queries().unwrap()[0].connection, b);
+        h.remove(&b).unwrap();
+        assert_eq!(h.queries().unwrap()[0].connection, "");
+        assert_eq!(h.ran().unwrap(), ["SELECT 2", "SELECT 1", "SELECT 0"]);
         h.log(&Entry { sql: "ALTER ROLE r PASSWORD 'x'".into(), ..Entry::default() }).unwrap();
         drop(h);
 
@@ -377,6 +472,9 @@ mod tests {
         let all = h.connections().unwrap();
         assert_eq!((all.len(), &*all[0].name, all[0].favourite), (1, "árvíz", true));
         assert!(all[0].last_used.is_some());
+        let kept = h.queries().unwrap();
+        assert_eq!((kept.len(), &*kept[0].name, &*kept[0].sql), (1, "Rendelések", "SELECT 2, :id"));
+        assert_eq!((&kept[0].id, &kept[0].params, &kept[0].tags), (&id, &q.params, &q.tags));
         let log = h.entries("", 10).unwrap();
         assert_eq!(log.len(), 4);
         assert_eq!(log[0].sql, "ALTER ROLE r PASSWORD '***'");

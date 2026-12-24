@@ -15,6 +15,7 @@ pub mod jdbc;
 pub mod library;
 pub mod migrate;
 pub mod nucleus;
+pub mod params;
 pub mod script;
 pub mod session;
 pub mod sort;

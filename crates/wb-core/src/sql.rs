@@ -266,7 +266,8 @@ pub fn tokens_in(sql: &str, syntax: &Syntax) -> Vec<Token> {
                 }
             }
             b':' if b.get(i + 1).is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_')
-                && (i == 0 || b[i - 1] != b':') =>
+                // Not a cast, nor a part of an array: `a::text`, `a[1:n]`.
+                && (i == 0 || !(word(b[i - 1]) || b":)]\"".contains(&b[i - 1]))) =>
             {
                 i += 1;
                 while i < b.len() && word(b[i]) {
@@ -311,6 +312,17 @@ fn is_block(words: &[&str]) -> bool {
             }),
         _ => false,
     }
+}
+
+/// Whether a statement is a block, with statements inside.
+pub fn block(sql: &str, syntax: &Syntax) -> bool {
+    let words: Vec<String> = tokens_in(sql, syntax)
+        .into_iter()
+        .filter(|t| t.kind != Kind::Comment)
+        .take(6)
+        .map(|t| sql[t.span].to_ascii_uppercase())
+        .collect();
+    is_block(&words.iter().map(|w| &w[..]).collect::<Vec<_>>())
 }
 
 /// [`statements_in`] nucleus's SQL.

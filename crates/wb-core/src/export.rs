@@ -60,6 +60,8 @@ pub struct Options {
     pub dialect: crate::design::Kind,
     /// With `header`, the table is made first, if it is not there.
     pub create: bool,
+    /// Which columns, in this order; `None`: all as they are.
+    pub columns: Option<Vec<usize>>,
 }
 
 impl Default for Options {
@@ -78,6 +80,7 @@ impl Default for Options {
             table: "result".into(),
             dialect: crate::design::Kind::Postgres,
             create: true,
+            columns: None,
         }
     }
 }
@@ -228,7 +231,7 @@ impl<'a> Separated<'a> {
     }
 }
 
-fn separated(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Result<Written, String> {
+fn separated(set: &View, o: &Options, out: impl Write, p: &Progress) -> Result<Written, String> {
     let s = Separated::new(o)?;
     let mut out = Encoded::new(out, &o.encoding)?;
     let (mut line, mut cell, mut w) = (String::new(), String::new(), Written::default());
@@ -236,7 +239,7 @@ fn separated(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Res
         s.header(&mut line, &set.columns);
     }
     let mut at = 0;
-    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+    while let Some(b) = set.batch(at)? {
         at += 1;
         for r in 0..b.num_rows() {
             s.row(&mut line, &b, r, &set.columns, &mut cell);
@@ -257,6 +260,34 @@ fn is_json(c: &ColumnInfo) -> bool {
     matches!(c.type_name.to_ascii_lowercase().as_str(), "json" | "jsonb")
 }
 
+/// A result with the columns asked for, in their order.
+struct View<'a> {
+    set: &'a ResultSet,
+    columns: Vec<ColumnInfo>,
+    only: Option<&'a [usize]>,
+}
+
+impl<'a> View<'a> {
+    fn new(set: &'a ResultSet, only: Option<&'a [usize]>) -> Result<Self, String> {
+        let columns = match only {
+            None => set.columns.clone(),
+            Some([]) => return Err("no column is chosen".into()),
+            Some(o) => o
+                .iter()
+                .map(|&i| set.columns.get(i).cloned().ok_or("the result has other columns now"))
+                .collect::<Result<_, _>>()?,
+        };
+        Ok(Self { set, columns, only })
+    }
+
+    fn batch(&self, at: usize) -> Result<Option<RecordBatch>, String> {
+        match (self.set.batch(at).map_err(|e| e.to_string())?, self.only) {
+            (Some(b), Some(o)) => b.project(o).map(Some).map_err(|e| e.to_string()),
+            (b, _) => Ok(b),
+        }
+    }
+}
+
 /// The columns' names, each once: of one name they would hide each other.
 fn once(columns: &[ColumnInfo]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
@@ -271,7 +302,7 @@ fn once(columns: &[ColumnInfo]) -> Vec<String> {
     names
 }
 
-fn inserts(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Result<Written, String> {
+fn inserts(set: &View, o: &Options, out: impl Write, p: &Progress) -> Result<Written, String> {
     use crate::script::{Inserts, column_name, table_name, type_in};
     if o.table.trim().is_empty() {
         return Err("the table needs a name".into());
@@ -298,7 +329,7 @@ fn inserts(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Resul
     let list = names.join(", ");
     let mut rows = Inserts::new(kind, &table, o.header.then_some(&*list), newline);
     let mut at = 0;
-    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+    while let Some(b) = set.batch(at)? {
         at += 1;
         for r in 0..b.num_rows() {
             rows.row(&set.columns, &b, r)?;
@@ -315,7 +346,7 @@ fn inserts(set: &ResultSet, o: &Options, out: impl Write, p: &Progress) -> Resul
     Ok(w)
 }
 
-fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Result<Written, String> {
+fn json(set: &View, o: &Options, mut out: impl Write, p: &Progress) -> Result<Written, String> {
     let names: Vec<String> =
         once(&set.columns).iter().map(|n| serde_json::to_string(n).expect("a text")).collect();
     let (mut text, mut cell, mut w) = (String::new(), String::new(), Written::default());
@@ -323,7 +354,7 @@ fn json(set: &ResultSet, o: &Options, mut out: impl Write, p: &Progress) -> Resu
         text.push('[');
     }
     let mut at = 0;
-    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+    while let Some(b) = set.batch(at)? {
         at += 1;
         for r in 0..b.num_rows() {
             if !o.json_lines {
@@ -443,7 +474,7 @@ fn excel(
     Ok(())
 }
 
-fn xlsx(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result<Written, String> {
+fn xlsx(set: &View, o: &Options, path: &Path, p: &Progress) -> Result<Written, String> {
     let why = |e: XlsxError| e.to_string();
     if set.columns.len() > 16_384 {
         return Err("an Excel sheet has at most 16 384 columns".into());
@@ -481,7 +512,7 @@ fn xlsx(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result<Writt
         w.sheets += 1;
         Ok(o.header.into())
     };
-    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+    while let Some(b) = set.batch(at)? {
         at += 1;
         for r in 0..b.num_rows() {
             if row == SHEET {
@@ -516,7 +547,8 @@ fn xlsx(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result<Writt
 /// Writes `set` to `path`: first beside it, so a file is there whole or as
 /// it was before.
 pub fn export(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result<Written, String> {
-    p.of.store(set.usage().rows, Relaxed);
+    let set = &View::new(set, o.columns.as_deref())?;
+    p.of.store(set.set.usage().rows, Relaxed);
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}.part", std::process::id()));
     let part = PathBuf::from(part);
@@ -661,6 +693,30 @@ mod tests {
         assert_eq!((&v[1]["ár"], &v[1]["név"]), (&"NaN".into(), &serde_json::Value::Null));
         let (_, b) = file("b.json", &Options { kind: Kind::Json, json_lines: true, ..Options::default() });
         assert_eq!(String::from_utf8(b).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn some_columns_in_another_order() {
+        let of = |kind, columns: &[usize]| Options {
+            kind,
+            columns: Some(columns.to_vec()),
+            table: "t".into(),
+            create: false,
+            ..Options::default()
+        };
+        let text = |name: &str, o: &Options| String::from_utf8(file(name, o).1).unwrap();
+        assert!(text("d.csv", &of(Kind::Csv, &[2, 0])).starts_with("ár,id\n1234.50,1\n"));
+        assert!(text("d.json", &of(Kind::Json, &[2, 0])).contains(r#"{"ár":1234.50,"id":1}"#));
+        assert!(
+            text("d.sql", &of(Kind::Sql, &[2, 0]))
+                .starts_with("INSERT INTO t (\"ár\", id) VALUES\n(1234.50, 1),")
+        );
+        file("d.xlsx", &of(Kind::Xlsx, &[2, 0]));
+        for bad in [&[][..], &[99]] {
+            assert!(
+                export(&set(), &of(Kind::Csv, bad), &dir().join("bad.csv"), &Progress::default()).is_err()
+            );
+        }
     }
 
     #[test]

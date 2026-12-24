@@ -22,6 +22,7 @@ import 'menus.dart';
 import 'migrate.dart';
 import 'model.dart';
 import 'plan.dart';
+import 'queries.dart';
 import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
@@ -179,7 +180,7 @@ class HomeState extends State<Home> {
                         ),
                       ),
                 actions: [
-                  if (active != null) ...[RunButton(active), MoreMenu(app, active)],
+                  if (active != null) ...[RunButton(app, active), MoreMenu(app, active)],
                   const SizedBox(width: 4),
                 ],
               )
@@ -233,18 +234,51 @@ class LinkDot extends StatelessWidget {
   );
 }
 
+/// Runs what is selected, or the statement at the caret; beside it, all.
 class RunButton extends StatelessWidget {
-  const RunButton(this.w, {super.key});
+  const RunButton(this.app, this.w, {super.key});
+  final AppState app;
   final Workspace w;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: w,
-    builder: (context, _) => FilledButton.icon(
-      onPressed: w.running ? null : w.executeEditor,
-      icon: const Icon(Icons.play_arrow, size: 18),
-      label: const Text('Run'),
-    ),
+    listenable: Listenable.merge([w, w.sql]),
+    builder: (context, _) {
+      final what = w.selected
+          ? 'what is selected'
+          : app.runsAll
+          ? 'all statements'
+          : 'the statement at the cursor';
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: 'Runs $what',
+            child: FilledButton.icon(
+              onPressed: w.running ? null : w.executeEditor,
+              icon: const Icon(Icons.play_arrow, size: 18),
+              label: Text(w.selected ? 'Run selected' : 'Run'),
+            ),
+          ),
+          PopupMenuButton<VoidCallback>(
+            tooltip: 'What to run',
+            enabled: !w.running,
+            icon: const Icon(Icons.arrow_drop_down, size: 20),
+            onSelected: (f) => f(),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: w.executeAll, child: const Text('Run all, each with its result')),
+              const PopupMenuDivider(),
+              for (final (all, name) in const [(false, 'the statement at the cursor'), (true, 'all statements')])
+                CheckedPopupMenuItem(
+                  checked: app.runsAll == all,
+                  value: () => app.setRunsAll(all),
+                  child: Text('With nothing selected: $name'),
+                ),
+            ],
+          ),
+        ],
+      );
+    },
   );
 }
 
@@ -269,6 +303,7 @@ class MoreMenu extends StatelessWidget {
     itemBuilder: (_) => [
       PopupMenuItem(value: () => app.another(w), child: const Text('Another page on this connection')),
       PopupMenuItem(enabled: !w.running, value: w.executeAll, child: const Text('Run all')),
+      PopupMenuItem(value: () => showQueryForm(context, app, w), child: const Text('Keep as a query…')),
       if (w.canLive)
         PopupMenuItem(
           enabled: !w.running,
@@ -307,8 +342,9 @@ class MoreMenu extends StatelessWidget {
       if (hasFiles) ...[
         const PopupMenuDivider(),
         PopupMenuItem(value: () => openSql(context, app, w), child: const Text('Open an SQL file…')),
-        PopupMenuItem(value: () => saveSql(context, w), child: const Text('Save the SQL')),
-        if (w.file != null) PopupMenuItem(value: () => closeSql(context, w), child: const Text('Close the file')),
+        PopupMenuItem(value: () => saveSql(context, app, w), child: const Text('Save the SQL')),
+        if (w.file != null || w.query != null)
+          PopupMenuItem(value: () => closeSql(context, app, w), child: const Text('Close the file')),
         if (w.design != null)
           PopupMenuItem(value: () => showBackup(context, app, w), child: const Text('Make a backup…')),
         PopupMenuItem(value: () => showRunFile(context, app, w), child: const Text('Load a backup or run a file…')),
@@ -343,7 +379,7 @@ class _Toolbar extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (!narrow) RunButton(w),
+              if (!narrow) RunButton(app, w),
               if (w.canExplain)
                 TextButton(
                   onPressed: w.running ? null : () => MoreMenu.explain(context, w, measure: false),
@@ -375,6 +411,11 @@ class _Toolbar extends StatelessWidget {
           ),
         ),
         if (!narrow) ...[
+          IconButton(
+            tooltip: 'Keep as a query, to run it again',
+            icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+            onPressed: () => showQueryForm(context, app, w),
+          ),
           IconButton(
             tooltip: 'Another page on this connection: runs on its own',
             icon: const Icon(Icons.add_to_photos_outlined, size: 18),
@@ -523,6 +564,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
   bool _log = false;
   double _split = 0.4;
   late int? _run = w.run;
+  late int _refused = w.refused;
 
   Workspace get w => widget.w;
 
@@ -546,6 +588,10 @@ class WorkspaceViewState extends State<WorkspaceView> {
 
   /// A new statement: its result is what the user waits for.
   void _changed() {
+    if (w.refused != _refused) {
+      _refused = w.refused;
+      if (_tab != 1 && MediaQuery.sizeOf(context).width < 700) show(1); // where the values are given
+    }
     if (w.run == _run) return;
     _run = w.run;
     show(2);
@@ -592,6 +638,8 @@ class WorkspaceViewState extends State<WorkspaceView> {
     );
   }
 
+  Widget _side(bool touch) => SidePanel(widget.app, w, touch: touch, onOpen: () => show(1), tables: _tables(touch));
+
   Widget _tables(bool touch) => TablesPanel(
     widget.app,
     w,
@@ -604,8 +652,20 @@ class WorkspaceViewState extends State<WorkspaceView> {
     children: [
       if (touch && MediaQuery.sizeOf(context).height >= 500) _Toolbar(widget.app, w, narrow: true),
       if (touch && w.tour != null) TourCard(w),
+      if (w.offer != null) OfferBar(widget.app, w),
       Expanded(
-        child: SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch),
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            children: [
+              // A form on a phone: over what it is for, away from the keyboard.
+              if (touch && w.params.isNotEmpty) ParamsForm(w, most: box.maxHeight * 0.55, touch: true),
+              Expanded(
+                child: SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch),
+              ),
+              if (!touch && w.params.isNotEmpty) ParamsForm(w, most: box.maxHeight * 0.55, touch: false),
+            ],
+          ),
+        ),
       ),
     ],
   );
@@ -629,8 +689,11 @@ class WorkspaceViewState extends State<WorkspaceView> {
   /// The statements run together, to choose whose result is shown.
   Widget _result(bool touch) {
     if (w.results.length < 2) return _one(touch);
-    String name(String sql) =>
-        sql.replaceFirst(RegExp(r'^(\s|--[^\n]*\n)+'), '').split(RegExp(r'\s+')).take(3).join(' ');
+    String name(String sql) {
+      final s = sql.replaceFirst(RegExp(r'^(\s|--[^\n]*\n)+'), '').replaceAll(RegExp(r'\s+'), ' ');
+      return s.length > 32 ? '${s.substring(0, 31).trimRight()}…' : s;
+    }
+
     return Column(
       children: [
         SizedBox(
@@ -646,7 +709,15 @@ class WorkspaceViewState extends State<WorkspaceView> {
                     child: ChoiceChip(
                       showCheckmark: false,
                       labelStyle: const TextStyle(fontSize: 12),
-                      label: Text('${i + 1} · ${name(r.sql)}'),
+                      avatar: switch (w.ended[r.run]?.phase) {
+                        'done' => const Icon(Icons.check, size: 14, color: Color(0xFF2DA44E)),
+                        null => const Icon(Icons.hourglass_empty, size: 14),
+                        _ => Icon(Icons.error_outline, size: 14, color: Theme.of(context).colorScheme.error),
+                      },
+                      label: Text(
+                        '${i + 1} · ${name(r.sql)}'
+                        '${w.ended[r.run]?.phase == 'done' ? ' · ${count(w.ended[r.run]!.rows)}' : ''}',
+                      ),
                       selected: r.run == w.run,
                       onSelected: (_) => w.choose(r.run),
                     ),
@@ -739,7 +810,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
               selectedIndex: _tab,
               onDestinationSelected: show,
               destinations: const [
-                NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'Tables'),
+                NavigationDestination(icon: Icon(Icons.table_chart_outlined), label: 'Browse'),
                 NavigationDestination(icon: Icon(Icons.edit_note), label: 'Query'),
                 NavigationDestination(icon: Icon(Icons.grid_on), label: 'Result'),
                 NavigationDestination(icon: Icon(Icons.history), label: 'Log'),
@@ -750,7 +821,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
     );
   }
 
-  Widget _phone() => IndexedStack(index: _tab, children: [_tables(true), _editor(true), _result(true), _logView(true)]);
+  Widget _phone() => IndexedStack(index: _tab, children: [_side(true), _editor(true), _result(true), _logView(true)]);
 
   Widget _desktop() {
     final c = Theme.of(context).colorScheme;
@@ -768,7 +839,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
     );
     return Row(
       children: [
-        SizedBox(width: 250, child: _tables(false)),
+        SizedBox(width: 250, child: _side(false)),
         const VerticalDivider(width: 1),
         Expanded(
           child: Column(

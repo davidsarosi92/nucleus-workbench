@@ -1,0 +1,138 @@
+<!-- SPDX-FileCopyrightText: 2026 Dávid Sárosi
+     SPDX-License-Identifier: AGPL-3.0-only -->
+
+# Using nucleus workbench
+
+## Connections
+
+The first page lists your saved connections, favourites first, and the live
+sessions.  **New connection…** asks for a nucleus server's address or, once
+a driver is added, a JDBC address.  Two need no server:
+
+- **Scratch database**: a nucleus in memory, gone when it is closed.
+- **Database in a folder…**: a nucleus kept on this computer.
+
+A saved connection can have a name, a star, and its password in the
+system's keychain.  For TLS a certificate authority and a client's
+certificate and key can be given.
+
+A page is a session of its own.  Several pages on one connection do not
+wait for each other, and closing one ends its session: a running query is
+stopped first, and you are asked when a transaction is open or a write is
+running.  The live sessions show what each runs and what waits, with a
+Stop beside each.
+
+## Running
+
+| | |
+|---|---|
+| Run | what is selected, statement by statement; with nothing selected the one at the cursor, or all — choose it in the arrow beside Run, or in **Settings › Queries** |
+| Run all | every statement, to the first that fails |
+| Explain, Run and measure | the plan, drawn; measured, with where the time went |
+| Examine | what makes it slow and how to mend it (nucleus) |
+| Live | a result that keeps itself up to date (nucleus) |
+
+Several statements give a chip each above the grid, with how it ended and
+its number of rows; a click shows its result.
+
+**Stop** ends a statement on the server and keeps the session.  In a
+transaction a `ROLLBACK` is needed after it, as after any error.  When a
+connection broke during a write, the workbench says that it cannot know
+whether it was done, and does not send it again.
+
+## Queries kept
+
+Write `:name` where a value is to be asked for:
+
+```sql
+SELECT * FROM orders WHERE customer_id = :customer AND status IN (:states)
+```
+
+A form appears with a field for each.  Its type comes from the column it is
+compared with; the button in the field changes it, makes it a list for
+`IN (…)`, or `NULL`.  Values are written into the statement as literals of
+the database it goes to, quoted as that database wants it, and the log
+shows what was sent.  A `:` in a text, a comment or a cast (`::int`) is left
+alone.
+
+**Keep as a query…** saves it with a name and tags, for every connection or
+only this one.  The **Queries** list beside the tables finds it by any
+word of its name, tags or SQL; ▶ runs it at once.
+
+A statement run with three different values is offered to be kept.  That is
+found in the log on your computer, nothing is sent anywhere, and
+**Settings › Queries** turns it off.
+
+Queries are written into and read from `.sql` files, whose first lines hold
+their names, tags and parameters: they can be kept in git.
+
+## Results
+
+A click on a column's head sorts by it: rising, falling, as it came.  What
+is sorted is what was read.  A double click on a cell shows the whole
+value.  Cells are copied with ⌘C.
+
+**Quick export** and **Copy** follow **Settings › Results › Quick export**.
+**Export…** asks for everything each time: the format, encoding, line ends,
+separator, quotes — and which columns, dragged into the order you want.
+As SQL it writes `INSERT`s in the words of the database you choose, with
+the list of columns or without, and a `CREATE TABLE` first if you want one.
+
+## Tables
+
+- **+** designs a new table, and a table's ⋮ menu changes, empties or drops
+  it.  The SQL is in sight before it runs, with a warning where data can be
+  lost.
+- **Diagram** draws the schema.  Tables can be dragged, found, and one's
+  relations lit; it is saved as SVG or PNG.
+- **As it was…** shows a table at an earlier time, or restores it into a new
+  one (a nucleus that keeps its history).
+- **Copy tables to another database…** makes them there with their keys and
+  rows and counts both sides.  Nothing already there is replaced.  Views,
+  indexes and default values are not taken yet.
+
+## Files and backups
+
+**Open an SQL file…**, **Save** and **Save as…** work on the page's text; a
+dot on the tab marks what is not saved.
+
+**Make a backup…** writes the schema's tables into one SQL file: keys,
+indexes, relations and, if you want, rows.  **Load a backup or run a
+file…** runs a file of any size without opening it.  On nucleus,
+PostgreSQL and SQL Server it is done whole or not at all; on the others
+what came before an error stays.
+
+Two things to know: a backup is **plain text, not encrypted**, and views,
+functions and triggers are in it only on nucleus — the workbench says what
+was left out.  For a server's real backups use its own tools as well.
+
+## Keys
+
+⌘ on macOS, Ctrl elsewhere.
+
+| | |
+|---|---|
+| ⌘Enter | Run |
+| ⌘⇧R | Run all |
+| Ctrl Space | suggestions |
+| ⌘N, ⌘T, ⌘W | new connection, another page, close the page |
+| ⌘O, ⌘S, ⌘⇧S | open, save, save as |
+| ⌘B | keep as a query |
+| ⌘D | the diagram |
+| ⌘E, ⌘⇧E | quick export, Export… |
+| ⌘, | settings |
+
+## Where things are
+
+Connections, queries, the log and settings are in a nucleus database in the
+app's own folder, readable by you alone; passwords are only in the
+keychain.
+
+| | |
+|---|---|
+| macOS | `~/Library/Application Support/nucleus-workbench` |
+| Linux | `~/.local/share/nucleus-workbench` (or under `XDG_DATA_HOME`) |
+| Windows | `%LOCALAPPDATA%\nucleus-workbench` |
+
+`WORKBENCH_DATA` names another folder.  Nothing is sent to anyone but the
+databases you connect to.

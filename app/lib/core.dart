@@ -143,6 +143,14 @@ abstract final class Core {
   /// The statements of a text.
   static List<String> statements(int conn, String sql) =>
       (_ask({'op': 'statements', 'conn': conn, 'sql': sql}) as List).cast<String>();
+
+  /// The parameters of a text, of the types their use tells.
+  static List<Map<String, dynamic>> params(int conn, String sql) =>
+      (_ask({'op': 'params', 'conn': conn, 'sql': sql}) as List).cast<Map<String, dynamic>>();
+
+  /// `sql`: with the values in their places; or `wrong`: which cannot be, and why.
+  static Map<String, dynamic> fill(int conn, String sql, List<Map<String, Object?>> given) =>
+      _ask({'op': 'fill', 'conn': conn, 'sql': sql, 'given': given}) as Map<String, dynamic>;
   static Map<String, dynamic> status(int run) => _ask({'op': 'status', 'run': run}) as Map<String, dynamic>;
   static void cancel(int run) => _ask({'op': 'cancel', 'run': run});
   static void forget(int run) => _ask({'op': 'forget', 'run': run});

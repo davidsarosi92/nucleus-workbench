@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A vulnerability
+    url: https://github.com/davidsarosi92/nucleus-workbench/security/advisories/new
+    about: Reported privately; only the maintainers see it.
+  - name: The nucleus database itself
+    url: https://github.com/davidsarosi92/nucleus/issues
+    about: What goes wrong in the server or its client belongs there.

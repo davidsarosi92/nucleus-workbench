@@ -1,0 +1,22 @@
+# Changelog — nucleus workbench
+
+The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
+
+## Unreleased
+
+The first preview is being made.  In it so far:
+
+- connections to nucleus (server, folder, scratch) and, through JDBC
+  drivers, to PostgreSQL, MySQL, MariaDB, SQL Server and Oracle; saved,
+  named, favourite; TLS with client certificates; the live sessions;
+- an editor with completion; what is selected run, or the statement at the
+  cursor, or all, each with a result of its own; SQL files;
+- queries kept, with parameters asked for in a form, and offered when a
+  statement comes back with other values;
+- results of any size under a memory budget; sorting; export as CSV, Excel,
+  JSON and `INSERT`s, with the columns chosen and ordered;
+- tables designed; the schema as a diagram, saved as SVG or PNG;
+- tables copied between databases; backups made and loaded;
+- of nucleus: live queries, branches, tables as they were, plans drawn,
+  queries examined, a guided tour;
+- a log, a status bar, settings, light and dark, a layout for phones.

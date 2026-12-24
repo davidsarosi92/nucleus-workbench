@@ -84,7 +84,7 @@ pub fn type_in(kind: Kind, from: &str) -> String {
 }
 
 /// A text another program reads back whole.
-fn text(out: &mut String, kind: Kind, s: &str) {
+pub(crate) fn text(out: &mut String, kind: Kind, s: &str) {
     let quoted = |out: &mut String, s: &str| {
         out.push('\'');
         out.push_str(&s.replace('\'', "''"));

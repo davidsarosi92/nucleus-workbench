@@ -2,68 +2,122 @@
 
 # nucleus workbench
 
-A database workbench for [nucleus](https://github.com/davidsarosi92/nucleus)
-and, through drivers, for other databases. **Early prototype.**
+**A fast database workbench for desktop and phone.**  Queries, results of
+any size, tables designed and drawn, data moved and kept — for
+[nucleus](https://github.com/davidsarosi92/nucleus), whose own abilities
+it brings out, and for PostgreSQL, MySQL, MariaDB, SQL Server and Oracle
+through their makers' drivers.
 
-- `crates/wb-core`: connections, drivers, results, SQL. Every connection has
-  a thread of its own; nothing the UI asks makes it wait.
-- `crates/wb-ffi`: the core's C interface, for the Flutter app.
-- `app`: the app (Flutter). Its build hook builds the core for the target.
+[![CI](https://github.com/davidsarosi92/nucleus-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/davidsarosi92/nucleus-workbench/actions/workflows/ci.yml)
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 
-Results of any size are kept under a fixed memory budget: what does not fit
-goes to a temporary file, readable by the user alone and removed with the
-result.
+![A query on a server, its result below](docs/screenshots/desktop-server.png)
 
-What it does so far:
+> **An early preview.**  There is no release yet: it is built from source
+> (below).  Try it on data you have a copy of.
 
-- several connections and pages at once, each with a session of its own;
-  connections saved, named, favourite (passwords in the system's keychain);
-  a log of what ran; the live sessions with what each runs, to stop or
-  disconnect; nothing uncommitted is closed unasked;
-- nucleus over TLS, with client certificates; its branches, plans, index
-  advice, statement statistics and schema as SQL;
-- other databases through their makers' JDBC drivers (Java 17+), added as
-  `.jar` files;
-- each database offered only what it can do: its own quotes, comments,
-  blocks and plans are in `crates/wb-core/src/profiles.json`. Tested with
-  nucleus, PostgreSQL, MySQL, MariaDB, SQL Server and Oracle (the last two
-  by hand, not in CI); Redshift's profile is not tried yet;
-- tables designed: columns, keys, indexes, relations, checks and comments,
-  made and changed in all six; the statements are in sight before they run;
-- the schema as a diagram that arranges itself, saved as SVG or PNG;
-- live queries: a result that keeps itself up to date; tables shown and
-  restored as they were (nucleus with `--history`);
-- plans drawn, with where the time went; queries examined, with fixes; a
-  guided tour of nucleus on a scratch database;
-- tables copied between databases with their keys, into nucleus and
-  PostgreSQL so far: counted on both sides, nothing there replaced;
-- light and dark;
-- results sorted by their heads, exported as CSV, Excel, JSON or `INSERT`s
-  in the words of the database they are for, copied;
-- SQL files opened, changed and saved; a schema with its rows backed up into
-  one, and files of any size run: all of it or nothing, where the database can.
+## Highlights
+
+- **Never frozen.**  Every connection works on a thread of its own, and so
+  does every page.  The status bar says what is under way, since when, and
+  where it is stuck if it is; Stop and Disconnect are always at hand.
+- **Results of any size** in a fixed amount of memory: 10 million rows
+  scroll, sort and export.
+- **An editor that knows the schema**: names and whole `JOIN … ON`
+  conditions from the foreign keys.  What is selected runs, or the
+  statement at the cursor, or all — each with a result of its own.
+- **Queries kept**, with `:name` where a value is to be asked for: a form
+  by the column's type.  A statement that comes back with other values is
+  offered to be kept.  They are shared as plain `.sql` files.
+- **Tables designed** — columns, keys, indexes, relations, checks — with
+  the SQL in sight before it runs, and **the schema drawn** as a diagram
+  that arranges itself, saved as SVG or PNG.
+- **Data moved**: exports as CSV, Excel, JSON and `INSERT`s with the
+  columns you choose; tables copied between databases; backups.
+- **Nucleus's own**: live queries, tables as they were, branches, plans
+  drawn, queries examined with fixes proposed, and a guided tour.
+- **Safe**: passwords in the system's keychain, TLS with client
+  certificates, nothing uncommitted closed unasked, a write that broke off
+  never repeated by itself.
+- **One app everywhere**: macOS, Linux, Windows, and a layout for phones.
+  Light and dark.
+
+| | |
+|---|---|
+| ![A schema's diagram](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
+| ![A plan drawn](docs/screenshots/desktop-plan.png) | ![Dark](docs/screenshots/desktop-dark-server.png) |
+
+## Databases
+
+| | Queries, export, backup | Tables designed | Copied into | Live, branches, past, examine |
+|---|---|---|---|---|
+| nucleus | yes | yes | yes | yes |
+| PostgreSQL | yes | yes | yes | – |
+| MySQL, MariaDB | yes | yes | not yet | – |
+| SQL Server, Oracle | yes, tested by hand | yes, tested by hand | not yet | – |
+| others with a JDBC driver | generally | – | – | – |
+
+nucleus is built in, as a client and as an engine: a scratch database or
+one in a folder needs no server.  For the others you add the maker's
+`.jar` once (Java 17 or newer is needed).  More:
+[docs/databases.md](docs/databases.md).
+
+## Where it runs
+
+| | |
+|---|---|
+| macOS, Linux, Windows | tested on every change |
+| iOS, Android | the layout is tested in a phone-sized window; not tried on devices yet, and JDBC drivers cannot run there |
+
+## Build and run
+
+You need [Flutter](https://docs.flutter.dev/get-started/install) (its
+version is in [`ci.yml`](.github/workflows/ci.yml)) and
+[Rust](https://rustup.rs); a JDK builds the part that runs JDBC drivers.
 
 ```sh
-cargo test --workspace
-# With the servers to test against: see .github/workflows/ci.yml
-cargo run --release --example large    # 10 million rows, measured
-cd app
-flutter run -d macos
-flutter test integration_test/app_test.dart -d macos    # the app over the real core
+git clone https://github.com/davidsarosi92/nucleus-workbench
+cd nucleus-workbench/app
+flutter run --release -d macos        # or linux, windows
 ```
 
-The icons are drawn from `app/assets/workbench.svg` by `tools/icons.py`.
+The first build compiles the core and the database engine with it, which
+takes some minutes.  Then choose **Scratch database** and open the **Tour
+of nucleus**, or connect to a server.
+
+## How fast
+
+10 million rows, made by `generate_series`, from the built-in nucleus, on an Apple M2 Pro
+(`cargo run --release --example large`):
+
+| | |
+|---|---|
+| First rows | 22 ms |
+| All read | 10.5 s |
+| The core's memory, engine included | about 190 MB |
+| Sorted by a column | 1.5–2.6 s |
+| Written as CSV or JSON; as Excel | about 5 s; 39 s |
+
+## Documentation
+
+- [docs/guide.md](docs/guide.md): using it, with the keys
+- [docs/databases.md](docs/databases.md): what each database can do, drivers,
+  teaching it another
+- [DOCS.md](DOCS.md): how it is built, for those who change it
+- [CHANGELOG.md](CHANGELOG.md): what is new
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): a contribution needs its authors'
-[licence agreement](CLA.md), signed by a comment on the first pull request.
+Bugs and ideas are welcome as
+[issues](https://github.com/davidsarosi92/nucleus-workbench/issues).
+Code: see [CONTRIBUTING.md](CONTRIBUTING.md) — a contribution needs its
+authors' [licence agreement](CLA.md), signed by a comment on the first pull
+request.  How we treat each other: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 Vulnerabilities are reported privately: [SECURITY.md](SECURITY.md).
 
-## License
+## Licence
 
-GNU Affero General Public License, version 3 only: see [LICENSE](LICENSE).
-
-The marks of PostgreSQL, MySQL, MariaDB and SQLite in `app/assets/logos` are
-from [Simple Icons](https://simpleicons.org) (CC0). They are their owners'
+Copyright © 2026 Dávid Sárosi.  GNU Affero General Public License, version
+3 only: see [LICENSE](LICENSE).  What came from elsewhere is in
+[THIRD_PARTY.md](THIRD_PARTY.md); the databases' marks are their owners'
 trademarks and only tell which database a connection leads to.
