@@ -18,6 +18,7 @@ import 'result_chart.dart' show ChartPlan;
 import 'editor.dart';
 import 'cells.dart';
 import 'edits.dart';
+import 'ollama.dart';
 import 'status_bar.dart' show count;
 import 'tour.dart';
 import 'words.dart';
@@ -294,6 +295,9 @@ class AppState extends ChangeNotifier {
 
   /// The AI that can be asked, if the user wants one.
   Assistant assistant = const Assistant();
+
+  /// A model on its way through Ollama.
+  final pull = Pull();
 
   Future<void> setAssistant(Assistant a) async {
     assistant = a;

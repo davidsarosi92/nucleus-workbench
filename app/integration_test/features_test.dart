@@ -27,6 +27,7 @@ import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/notebook.dart';
+import 'package:workbench/ollama.dart';
 import 'package:workbench/similar.dart';
 import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
@@ -2544,8 +2545,13 @@ void main() {
     var answer = 'refuse';
     Completer<void>? hold;
     server.listen((q) async {
-      keys.add(q.headers.value('x-api-key'));
       final r = q.response;
+      // Not Ollama.
+      if (q.uri.path == '/api/version') {
+        r.statusCode = 404;
+        return r.close();
+      }
+      keys.add(q.headers.value('x-api-key'));
       if (q.uri.path == '/v1/models') {
         r.write(
           jsonEncode({
@@ -2689,6 +2695,144 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     await app.setAssistant(const Assistant());
+  });
+
+  testWidgets('a model downloaded through Ollama, and asked in its way', (t) async {
+    await start(t);
+    final app = t.app;
+    final real = const String.fromEnvironment('OLLAMA');
+    final had = <String>[];
+    final chats = <Map<String, dynamic>>[];
+    var gone = false;
+    var go = Completer<void>();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((q) async {
+      final r = q.response..bufferOutput = false;
+      final body = await utf8.decodeStream(q);
+      void line(Map<String, Object?> j) => r.write('${jsonEncode(j)}\n');
+      switch (q.uri.path) {
+        case '/api/version':
+          line({'version': '0.40.26'});
+        case '/v1/models':
+          line({
+            'data': [
+              for (final m in had) {'id': m},
+            ],
+          });
+        case '/api/pull':
+          final name = (jsonDecode(body) as Map)['model'] as String;
+          line({'status': 'pulling manifest'});
+          if (!name.startsWith('qwen')) {
+            line({'error': 'pull model manifest: file does not exist'});
+            break;
+          }
+          line({'status': 'pulling 1', 'digest': 'sha256:1', 'total': 900000000});
+          line({'status': 'pulling 1', 'digest': 'sha256:1', 'total': 900000000, 'completed': 300000000});
+          line({'status': 'pulling 2', 'digest': 'sha256:2', 'total': 100000000, 'completed': 100000000});
+          r.done.then((_) {}, onError: (_) {}).ignore();
+          await go.future;
+          try {
+            line({'status': 'pulling 1', 'digest': 'sha256:1', 'total': 900000000, 'completed': 900000000});
+            line({'status': 'verifying sha256 digest'});
+            line({'status': 'success'});
+            had.add(name);
+          } on Object {
+            gone = true;
+          }
+        case '/api/chat':
+          chats.add(jsonDecode(body) as Map<String, dynamic>);
+          line({
+            'message': {'role': 'assistant', 'content': 'Ennyi: '},
+            'done': false,
+          });
+          line({
+            'message': {'role': 'assistant', 'content': '42.'},
+            'done': false,
+          });
+          line({
+            'message': {'role': 'assistant', 'content': ''},
+            'done': true,
+            'done_reason': 'stop',
+          });
+        default:
+          r.statusCode = 404;
+      }
+      try {
+        await r.close();
+      } on Object {
+        gone = true;
+      }
+    });
+    final before = Assistant.ports;
+    addTearDown(() => Assistant.ports = before);
+    Assistant.ports = [server.port];
+
+    // Ollama is there without a model: one can be got.
+    SettingsPage.show(t.element(find.byType(Scaffold).first), app, at: 'AI in the editor').ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.reach(find.text('Ask an AI from the editor'));
+    await t.until('what there is', () => find.text('Download a model').evaluate().isNotEmpty);
+    await t.until('which suits', () => find.textContaining('suits this computer best').evaluate().length == 1);
+    // No such model.
+    await t.enterText(find.widgetWithText(TextField, 'Another, by its name'), 'nonsense');
+    await t.pump();
+    await t.reach(find.byTooltip('Download'));
+    await t.until('that there is none', () => find.textContaining('file does not exist').evaluate().isNotEmpty);
+    // Stopped on its way, and begun again.
+    await t.reach(find.byTooltip('Download qwen2.5-coder:7b'));
+    await t.until('how far', () => find.text('qwen2.5-coder:7b: 400 MB of 1.0 GB').evaluate().isNotEmpty);
+    await t.reach(find.text('Stop').last);
+    expect(app.pull.busy, isFalse);
+    expect(app.assistant.model, isEmpty);
+    go.complete();
+    go = Completer();
+    await t.reach(find.byTooltip('Download qwen2.5-coder:7b'));
+    await t.until('how far', () => find.text('qwen2.5-coder:7b: 400 MB of 1.0 GB').evaluate().isNotEmpty);
+    // It goes on while the settings are closed.
+    Navigator.of(t.element(find.byType(AssistantSettings))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    go.complete();
+    await t.until('it to come', () => app.assistant.model == 'qwen2.5-coder:7b');
+    expect(app.pull.busy, isFalse);
+    expect(gone || had.isNotEmpty, isTrue);
+
+    // Asked in Ollama's way: all of a long text, or an error.
+    final short = await app.assistant.ask('Tables', [
+      {'role': 'user', 'content': 'How many?'},
+    ]).join();
+    expect(short, 'Ennyi: 42.');
+    expect(chats.last['truncate'], isFalse);
+    expect(chats.last['options'], {'num_ctx': 8192});
+    expect((chats.last['messages'] as List).first, {'role': 'system', 'content': 'Tables'});
+    await app.assistant.ask('t' * 60000, [
+      {'role': 'user', 'content': 'How many?'},
+    ]).join();
+    expect(chats.last['options'], {'num_ctx': 32768});
+
+    if (real.isNotEmpty) {
+      const small = 'qwen2.5-coder:0.5b';
+      final it = Assistant(on: true, address: real, model: small);
+      final steps = await it.pull(small).toList();
+      expect(steps.last.$1, steps.last.$2);
+      final said = await it.ask('The secret word is PELICAN.\n${'table t (id integer)\n' * 1500}', [
+        {'role': 'user', 'content': 'What is the secret word?'},
+      ]).join();
+      expect(said, contains('PELICAN'));
+      await expectLater(it.pull('no-such-model-xyz').toList(), throwsA(isA<CoreError>()));
+    }
+    await app.setAssistant(const Assistant());
+  });
+
+  test('which model suits a computer', () async {
+    const gib = 1 << 30;
+    expect(suited(null), isNull);
+    expect(suited(2 * gib)?.name, offered.first.name);
+    expect(suited(16 * gib)?.name, 'qwen2.5-coder:7b');
+    expect(suited(64 * gib)?.name, offered.last.name);
+    if (!Platform.isAndroid && !Platform.isIOS) expect(await memoryHere(), greaterThan(gib));
   });
 
   test('an answer in its parts, and keys only over https', () async {

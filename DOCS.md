@@ -112,7 +112,9 @@ panel or a dialog each.  `chart.dart` draws every chart, on the screen, as SVG
 and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
 queries, each over a session beside its page's; `assistant.dart` is the only
-one that talks to an AI, over Claude's Messages API; what it may tell of a
+one that talks to an AI, over Claude's Messages API, or Ollama's own where that
+answers, as it cuts a long text short without a word over the other;
+`ollama.dart` offers models and has them downloaded; what it may tell of a
 database is written by `known::told` in the core.  `similar.dart` searches vectors, where `Caps::vectors` says so.
 `notebook.dart` reads and writes Markdown;
 its statements and the alerts' go by the core's `cell`, which runs only what

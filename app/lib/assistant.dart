@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'editor.dart';
 import 'model.dart';
+import 'ollama.dart';
 import 'settings.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -49,8 +50,8 @@ class Assistant {
   /// Studio's and llama.cpp's own ports.
   static List<int> ports = [11434, 1234, 8080];
 
-  /// The first of them that answers with a model, and its models. Nothing
-  /// but this computer is asked.
+  /// The first of them that answers with a model, and its models; or Ollama
+  /// without any, which can get one. Nothing but this computer is asked.
   static Future<(String, List<String>)?> onThisComputer() async {
     final found = await Future.wait([
       for (final p in ports)
@@ -62,14 +63,14 @@ class Assistant {
               for (final x in all)
                 if (!elsewhere(x)) x,
             ];
-            return m.isEmpty ? null : (at, m);
+            return m.isEmpty && !await Assistant(address: at).isOllama() ? null : (at, m);
           } on Object {
             // None there, or another program.
             return null;
           }
         }(),
     ]);
-    return found.nonNulls.firstOrNull;
+    return found.nonNulls.where((f) => f.$2.isNotEmpty).firstOrNull ?? found.nonNulls.firstOrNull;
   }
 
   /// Why it cannot be asked; null: it can.
@@ -87,15 +88,18 @@ class Assistant {
   Future<String?> key() async => await Core.slow({'op': 'secret', 'name': _place}) as String?;
   Future<void> setKey(String key) => Core.slow({'op': 'set_secret', 'name': _place, 'secret': key.trim()});
 
+  /// Whether it is on this computer.
+  bool get isHere => _here(Uri.tryParse(address)?.host ?? '');
+
   static bool _here(String host) => host == 'localhost' || (InternetAddress.tryParse(host)?.isLoopback ?? false);
 
-  Future<HttpClientRequest> _open(HttpClient http, String method, String path) async {
+  Future<HttpClientRequest> _open(HttpClient http, String method, String path, {String under = 'v1'}) async {
     final u = Uri.parse(address);
     final k = await key();
     if (k != null && u.scheme == 'http' && !_here(u.host)) {
       throw CoreError(tr('A key is only sent over https.'));
     }
-    final r = await http.openUrl(method, u.replace(path: '${u.path.replaceAll(RegExp(r'/+$'), '')}/v1/$path'));
+    final r = await http.openUrl(method, u.replace(path: '${u.path.replaceAll(RegExp(r'/+$'), '')}/$under/$path'));
     r.followRedirects = false;
     r.headers
       ..set('anthropic-version', '2026-10-21')
@@ -150,9 +154,95 @@ class Assistant {
     }
   }
 
+  /// Whether Ollama is there, which can do more than the others.
+  Future<bool> isOllama() async {
+    if (isClaude) return false;
+    final http = _http();
+    try {
+      final r = await (await _open(http, 'GET', 'version', under: 'api')).close().timeout(const Duration(seconds: 4));
+      if (r.statusCode != 200) return false;
+      final j = jsonDecode(await utf8.decodeStream(r).timeout(const Duration(seconds: 4)));
+      return j is Map && j['version'] is String;
+    } on Object {
+      return false;
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  /// What Ollama says line by line to [body].
+  Stream<Map<String, dynamic>> _lines(String path, Map<String, Object?> body, Duration patience) async* {
+    final http = _http();
+    try {
+      final q = await _open(http, 'POST', path, under: 'api');
+      q.add(utf8.encode(jsonEncode(body)));
+      final r = await q.close().timeout(patience);
+      if (r.statusCode != 200) await _refused(r);
+      await for (final line in r.transform(utf8.decoder).transform(const LineSplitter()).timeout(patience)) {
+        if (line.trim().isEmpty) continue;
+        final j = jsonDecode(line) as Map<String, dynamic>;
+        if (j['error'] case final e?) throw CoreError('$e');
+        yield j;
+      }
+    } on Object catch (e) {
+      throw _lost(e);
+    } finally {
+      http.close(force: true);
+    }
+  }
+
+  /// Has Ollama download [name]: how many bytes came, and of how many. Who
+  /// stops listening stops it; what came is kept for the next time.
+  Stream<(int, int)> pull(String name) async* {
+    final parts = <String, (int, int)>{};
+    var whole = false;
+    // A large one is checked for minutes without a word.
+    await for (final j in _lines('pull', {'model': name}, const Duration(minutes: 15))) {
+      if (j case {'digest': final String d, 'total': final int total}) {
+        parts[d] = (j['completed'] as int? ?? 0, total);
+        yield parts.values.fold((0, 0), (a, p) => (a.$1 + p.$1, a.$2 + p.$2));
+      }
+      whole = j['status'] == 'success';
+    }
+    if (!whole) throw CoreError(tr('The answer broke off: {0}', [tr('the connection was closed')]));
+  }
+
+  /// Ollama asked in its own way: over the other it takes a short context,
+  /// and leaves out what does not fit without a word.
+  Stream<String> _askOllama(String system, List<Map<String, String>> said) async* {
+    final letters = said.fold(system.length, (n, m) => n + m['content']!.length);
+    // Two and a half letters a token at worst, and room for the answer.
+    final wanted = letters * 2 ~/ 5 + 4096;
+    var whole = false;
+    final asked = _lines('chat', {
+      'model': model,
+      'stream': true,
+      'truncate': false,
+      'options': {
+        'num_ctx': [8192, 16384, 32768, 65536].firstWhere((n) => n >= wanted, orElse: () => 131072),
+      },
+      'messages': [
+        {'role': 'system', 'content': system},
+        ...said,
+      ],
+    }, const Duration(minutes: 10));
+    await for (final j in asked) {
+      if (j case {'message': {'content': final String t}} when t.isNotEmpty) yield t;
+      if (j['done'] == true) {
+        whole = true;
+        if (j['done_reason'] == 'length') throw CoreError(tr('The answer was too long, and is cut off.'));
+      }
+    }
+    if (!whole) throw CoreError(tr('The answer broke off: {0}', [tr('the connection was closed')]));
+  }
+
   /// The answer to [said], in pieces as they come. Who stops listening
   /// stops it.
   Stream<String> ask(String system, List<Map<String, String>> said) async* {
+    if (await isOllama()) {
+      yield* _askOllama(system, said);
+      return;
+    }
     final http = _http();
     try {
       final q = await _open(http, 'POST', 'messages');
@@ -489,11 +579,13 @@ class _AssistantSettingsState extends State<AssistantSettings> {
   @override
   void initState() {
     super.initState();
+    widget.app.pull.addListener(_pulled);
     unawaited(_look());
   }
 
   @override
   void dispose() {
+    widget.app.pull.removeListener(_pulled);
     _address.dispose();
     _model.dispose();
     _key.dispose();
@@ -501,11 +593,33 @@ class _AssistantSettingsState extends State<AssistantSettings> {
     super.dispose();
   }
 
+  /// One was downloaded: it is among the models, and may be the one asked.
+  void _pulled() {
+    final came = widget.app.pull.came;
+    if (came == null || _models.contains(came)) return;
+    setState(() {
+      _models = [..._models, came];
+      _model.text = _now.model;
+      _error = null;
+    });
+  }
+
+  /// Ollama is there, which can download models.
+  bool _ollama = false;
+
   Future<void> _look() async {
     if (_now.wrong != null) return;
     try {
       final k = await _now.key();
       if (mounted) setState(() => _hasKey = k != null);
+      final at = _now;
+      final o = at.on && await at.isOllama();
+      final m = o ? await at.models() : null;
+      if (!mounted || _now.address != at.address) return;
+      setState(() {
+        _ollama = o;
+        if (m != null) _models = m;
+      });
     } on CoreError catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -534,7 +648,7 @@ class _AssistantSettingsState extends State<AssistantSettings> {
     if (!mounted) return;
     if (found case (final at, final models)?) {
       _address.text = at;
-      _model.text = models.contains(_now.model) ? _now.model : models.first;
+      _model.text = models.contains(_now.model) ? _now.model : models.firstOrNull ?? '';
       await _set(address: at, model: _model.text);
       _models = models;
     }
@@ -620,7 +734,7 @@ class _AssistantSettingsState extends State<AssistantSettings> {
             gap,
             Hint(
               tr(
-                'No model answers on this computer. Get Ollama from ollama.com or LM Studio from lmstudio.ai, download a model in it, and look again. A larger model writes better queries, and wants more memory.',
+                'No model answers on this computer. Get Ollama from ollama.com, start it and look again: a model can be downloaded here then. Or get LM Studio from lmstudio.ai, and a model in it.',
               ),
             ),
             Align(alignment: Alignment.centerLeft, child: OtherButton(tr('Look again'), _busy ? null : _find)),
@@ -688,6 +802,7 @@ class _AssistantSettingsState extends State<AssistantSettings> {
             Wrong(e)
           else if (_models.isNotEmpty)
             Hint(tr('It answers, with {0} models.', [_models.length])),
+          if (_ollama && !_now.isClaude) ...[gap, ModelDownloads(widget.app, _models)],
         ],
       ],
     );
