@@ -301,6 +301,77 @@ class ResultChartState extends State<ResultChart> {
     }
     final made = _made!;
     final c = Theme.of(context).colorScheme;
+    final controls = ChartChoices(
+      plan: p,
+      columns: columns,
+      change: change,
+      after: PopupMenuButton<String>(
+        tooltip: tr('Save the picture'),
+        enabled: made.spec != null,
+        icon: const Icon(Icons.save_alt, size: 20),
+        onSelected: _save,
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'svg', child: Text(tr('Save as SVG…'))),
+          PopupMenuItem(value: 'png', child: Text(tr('Save as PNG…'))),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final chart = switch (made.spec) {
+          final s? => Chart(s),
+          null => const SizedBox(),
+        };
+        final notes = [for (final n in made.notes) Hint(n)];
+        // Where the choices leave no room, the chart is below them.
+        final low = box.maxHeight < 380;
+        final all = [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: Align(alignment: Alignment.centerLeft, child: controls),
+          ),
+          if (notes.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: notes),
+            ),
+        ];
+        return ColoredBox(
+          color: ChartInk.of(Theme.of(context).brightness).surface,
+          child: low || small(context)
+              ? ListView(
+                  children: [
+                    ...all,
+                    SizedBox(height: 300, child: chart),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Material(
+                      color: c.surface,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: all),
+                    ),
+                    Expanded(child: chart),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
+
+/// What is drawn along what, and how.
+class ChartChoices extends StatelessWidget {
+  const ChartChoices({required this.plan, required this.columns, required this.change, this.after, super.key});
+  final ChartPlan plan;
+  final List<ResultColumn> columns;
+  final void Function(void Function(ChartPlan p)) change;
+  final Widget? after;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = plan;
     DropdownMenu<int> pick(String label, int? chosen, List<(int, String)> of, void Function(int? v) take) =>
         DropdownMenu<int>(
           key: ValueKey((label, chosen, of.length)),
@@ -315,7 +386,7 @@ class ResultChartState extends State<ResultChart> {
         );
     final every = [for (final (i, x) in columns.indexed) (i, x.name)];
     final dots = p.kind == ChartKind.dots;
-    final controls = Wrap(
+    return Wrap(
       spacing: 8,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -385,59 +456,8 @@ class ResultChartState extends State<ResultChart> {
               DropdownMenuEntry(value: Together.each, label: tr('Each row alone')),
             ],
           ),
-        PopupMenuButton<String>(
-          tooltip: tr('Save the picture'),
-          enabled: made.spec != null,
-          icon: const Icon(Icons.save_alt, size: 20),
-          onSelected: _save,
-          itemBuilder: (_) => [
-            PopupMenuItem(value: 'svg', child: Text(tr('Save as SVG…'))),
-            PopupMenuItem(value: 'png', child: Text(tr('Save as PNG…'))),
-          ],
-        ),
+        ?after,
       ],
-    );
-    return LayoutBuilder(
-      builder: (context, box) {
-        final chart = switch (made.spec) {
-          final s? => Chart(s),
-          null => const SizedBox(),
-        };
-        final notes = [for (final n in made.notes) Hint(n)];
-        // Where the choices leave no room, the chart is below them.
-        final low = box.maxHeight < 380;
-        final all = [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: Align(alignment: Alignment.centerLeft, child: controls),
-          ),
-          if (notes.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: notes),
-            ),
-        ];
-        return ColoredBox(
-          color: ChartInk.of(Theme.of(context).brightness).surface,
-          child: low || small(context)
-              ? ListView(
-                  children: [
-                    ...all,
-                    SizedBox(height: 300, child: chart),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Material(
-                      color: c.surface,
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: all),
-                    ),
-                    Expanded(child: chart),
-                  ],
-                ),
-        );
-      },
     );
   }
 }

@@ -27,9 +27,11 @@ import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/migrations.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/notebook.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
@@ -414,6 +416,20 @@ void main() {
       await dialog(
         'why it failed',
         (c) => askAi(c, app, w, failed: (sql: 'SELECT nme FROM customers', error: 'there is no column nme')),
+      );
+      await dialog(
+        'a notebook',
+        (c) => NotebookPage.show(c, app, w),
+        then: () async {
+          final page = t.state<NotebookPageState>(find.byType(NotebookPage));
+          page.cells[1].text.text =
+              'SELECT c AS a_column_with_quite_a_long_name, count(*) AS n FROM ${table.sql} GROUP BY c ORDER BY c';
+          await page.run(page.cells[1]);
+          expect(page.cells[1].error, isNull);
+          page.cells[1].plan = ChartPlan.guess(page.cells[1].answer!.columns);
+          page.cells.add(Cell(w.conn, sql: false, text: 'Words')..open = true);
+          await t.pump();
+        },
       );
       await dialog('the settings of the AI', (c) => SettingsPage.show(c, app, at: 'AI in the editor'));
       await app.setAssistant(const Assistant());

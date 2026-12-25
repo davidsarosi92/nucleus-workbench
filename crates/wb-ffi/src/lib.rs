@@ -21,7 +21,7 @@ use wb_core::home::{Entry, Forgetful, Home, Keychain, Saved, Vault};
 use wb_core::library::Library;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
-use wb_core::store::ResultSet;
+use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
     pretty, script, sql, stats, tunnel,
@@ -236,7 +236,14 @@ type Answer = (Vec<String>, Vec<Vec<Option<String>>>);
 
 /// Runs a statement and waits for all of its rows.
 fn ask(c: &Conn, sql: &str, most: u64) -> Result<Answer, String> {
-    let r = c.run(sql, most);
+    let (columns, rows) = whole(&c.run(sql, most))?;
+    Ok((columns.iter().map(|c| c.name.to_lowercase()).collect(), rows))
+}
+
+type Line = Vec<Option<String>>;
+
+/// All a run gives, once it is over.
+fn whole(r: &Run) -> Result<(Vec<ColumnInfo>, Vec<Line>), String> {
     let mut pause = 1;
     let s = loop {
         let s = r.status();
@@ -249,13 +256,13 @@ fn ask(c: &Conn, sql: &str, most: u64) -> Result<Answer, String> {
     if let Some(e) = s.error {
         return Err(e.message);
     }
-    let Some(set) = r.result() else { return Ok(Answer::default()) };
+    let Some(set) = r.result() else { return Ok(Default::default()) };
     let mut rows = Vec::new();
     for row in 0..s.usage.map_or(0, |u| u.rows) {
         let line: Result<Vec<_>, _> = (0..set.columns.len()).map(|c| set.value(row, c)).collect();
         rows.push(line.map_err(|e| e.to_string())?);
     }
-    Ok((set.columns.iter().map(|c| c.name.to_lowercase()).collect(), rows))
+    Ok((set.columns.clone(), rows))
 }
 
 fn answer(q: &Value) -> Result<Value, String> {
@@ -747,11 +754,28 @@ fn answer(q: &Value) -> Result<Value, String> {
                 Some(role) => kind_of(&c)?.grants(role),
                 None => text("sql")?.to_string(),
             };
-            if q["reads"] == true && !only_reads(&c, &sql) {
-                return Err("only a statement that reads can be watched".into());
-            }
             let (columns, rows) = ask(&c, &sql, 5000)?;
             json!({ "columns": columns, "rows": rows })
+        }
+        // A statement that reads, whole: for alerts and notebooks.
+        "cell" => {
+            let (c, sql) = (conn()?, text("sql")?);
+            if !only_reads(&c, sql) {
+                return Err("only statements that read are run here".into());
+            }
+            let most = q["most"].as_u64().unwrap_or(5000);
+            let r = c.run(sql, most + 1);
+            let (columns, mut rows) = whole(&r)?;
+            let more = rows.len() as u64 > most;
+            rows.truncate(most as usize);
+            let hidden: Vec<usize> = if q["hide"] == true {
+                let notes = home()?.notes(&known::place(&q["target"]))?;
+                let veil = known::Veil::new(sql, &c.status().caps.syntax, &c.catalog(), &notes);
+                (0..columns.len()).filter(|&i| veil.hides(&columns[i].name, columns[i].numeric)).collect()
+            } else {
+                Vec::new()
+            };
+            json!({ "columns": columns, "rows": rows, "more": more, "hidden": hidden })
         }
         "admin_script" => {
             let change: admin::Change =

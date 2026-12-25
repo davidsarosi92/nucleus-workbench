@@ -55,6 +55,8 @@ through their makers' drivers.
 - **Results as charts**, in a click, saved as SVG or PNG.
 - **One query over several databases**: results and files become tables of a
   scratch nucleus, joined there.
+- **Notebooks**: words, statements, rows and charts on one page, kept as
+  Markdown that git can compare.
 - **Alerts**: a query asked again and again tells when a value crosses a
   limit.
 - **Anything found by a few letters**: ⌘K.

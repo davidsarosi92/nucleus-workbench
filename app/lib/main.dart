@@ -25,6 +25,7 @@ import 'menus.dart';
 import 'migrate.dart';
 import 'migrations.dart';
 import 'model.dart';
+import 'notebook.dart';
 import 'plan.dart';
 import 'queries.dart';
 import 'palette.dart';
@@ -411,6 +412,9 @@ class MoreMenu extends StatelessWidget {
         PopupMenuItem(value: () => MigrationsPage.show(context, app, w), child: Text(tr('Migrations…'))),
       PopupMenuItem(value: () => showMigrate(context, app, w), child: Text(tr('Copy tables to another database…'))),
       if (hasFiles) ...[
+        const PopupMenuDivider(),
+        PopupMenuItem(value: () => NotebookPage.show(context, app, w), child: Text(tr('New notebook…'))),
+        PopupMenuItem(value: () => NotebookPage.open(context, app, w), child: Text(tr('Open a notebook…'))),
         const PopupMenuDivider(),
         PopupMenuItem(value: () => openSql(context, app, w), child: Text(tr('Open an SQL file…'))),
         PopupMenuItem(value: () => saveSql(context, app, w), child: Text(tr('Save the SQL'))),

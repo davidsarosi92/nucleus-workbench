@@ -45,6 +45,7 @@ The first preview is being made.  In it so far:
   menus do;
 - a result as a chart, saved as SVG or PNG;
 - results of several databases, and files, joined in one query;
+- notebooks: words, statements and what they give on one page, as Markdown;
 - alerts when a value of a query crosses a limit;
 - a query written from a question, and a failed one explained, by Claude with
   your own key or by a model of your own; off until turned on;

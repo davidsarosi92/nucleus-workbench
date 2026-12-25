@@ -1728,6 +1728,9 @@ class Workspace extends ChangeNotifier {
     );
   }
 
+  /// What is about people is not shown now.
+  bool get hides => _app.veil;
+
   /// Its database, as it calls itself.
   String get serverName => link?['server'] as String? ?? '';
 

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'model.dart';
+import 'notebook.dart' show CellAnswer;
 import 'ui.dart';
 import 'words.dart';
 
@@ -72,6 +73,11 @@ class Watch {
   /// What was last found; null: nothing yet.
   String? last;
 
+  /// It is about people, and not told while such things are hidden.
+  bool private = false;
+
+  String get shown => private && w.hides ? Core.veil : last ?? '';
+
   /// Why it could not be asked, the last time.
   String? error;
   DateTime? asked;
@@ -102,25 +108,16 @@ class Watch {
   }
 }
 
-/// What a query gives, read whole up to [ask]'s limit: names and texts.
-typedef Asked = ({List<String> columns, List<List<String?>> rows});
-
 /// Asks over a session of its own beside [w]'s; which one, to ask it again.
-Future<(int, Asked)> _ask(Workspace w, int? conn, String sql) async {
+Future<(int, CellAnswer)> _ask(Workspace w, int? conn, String sql) async {
   var c = conn;
   if (c == null) {
     c = await Core.slow({'op': 'beside', 'conn': w.conn, 'temp': Directory.systemTemp.path}) as int;
     if (w.schemas.isNotEmpty) Core.chooseSchema(c, w.schema);
   }
   try {
-    final r = await Core.slow({'op': 'ask', 'conn': c, 'sql': sql, 'reads': true}) as Map;
-    return (
-      c,
-      (
-        columns: (r['columns'] as List).cast<String>(),
-        rows: [for (final x in r['rows'] as List) (x as List).cast<String?>()],
-      ),
-    );
+    final r = await Core.slow({'op': 'cell', 'conn': c, 'sql': sql, 'target': w.target, 'hide': true});
+    return (c, CellAnswer(w, r as Map<String, dynamic>));
   } on Object {
     // It may be the session that is lost: the next time has another.
     Core.disconnect(c);
@@ -176,14 +173,15 @@ class Watches extends ChangeNotifier {
       final (c, a) = await _ask(x.w, x._conn, x.sql);
       if (x._gone) return Core.disconnect(c);
       x._conn = c;
-      final at = x.column == null ? -1 : a.columns.indexOf(x.column!);
+      final at = x.column == null ? -1 : a.columns.indexWhere((c) => c.name == x.column);
       if (x.column != null && at < 0) throw CoreError(tr('There is no column {0} in it.', [x.column]));
       final now = x.column == null ? '${a.rows.length}' : a.rows.firstOrNull?[at] ?? 'NULL';
       x.last = now;
+      x.private = a.hidden.contains(at);
       if (x.error != null) x.error = null;
       if (Watch.met(x.limit, before, now, x.value)) {
         // Told once, until it is over; a change is told each time.
-        if (x.since == null || x.limit == Limit.changed) _ring(x, '${x.what}: $now');
+        if (x.since == null || x.limit == Limit.changed) _ring(x, '${x.what}: ${x.shown}');
         x.since ??= DateTime.now();
       } else if (x.limit != Limit.changed) {
         x.since = null;
@@ -261,7 +259,7 @@ class WatchesBar extends StatelessWidget {
       if (all.isEmpty) return const SizedBox.shrink();
       final c = Theme.of(context).colorScheme;
       final x = all.first;
-      final words = x.error != null ? tr('It cannot be watched: {0}', [x.error]) : '${x.what}: ${x.last}';
+      final words = x.error != null ? tr('It cannot be watched: {0}', [x.error]) : '${x.what}: ${x.shown}';
       return Material(
         color: c.errorContainer,
         child: InkWell(
@@ -338,7 +336,7 @@ class WatchesPage extends StatelessWidget {
                   subtitle: Text(
                     [
                       x.what,
-                      x.error ?? (x.last == null ? tr('not asked yet') : tr('now {0}', [x.last])),
+                      x.error ?? (x.last == null ? tr('not asked yet') : tr('now {0}', [x.shown])),
                       if (x.asked case final at?)
                         tr('asked at {0}', [
                           MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(at)),
@@ -386,7 +384,7 @@ class WatchForm extends StatefulWidget {
 class WatchFormState extends State<WatchForm> {
   final _name = TextEditingController(text: tr('Alert'));
   final _value = TextEditingController();
-  Asked? found;
+  CellAnswer? found;
   String? _error;
   String? _column;
   Limit _limit = Limit.above;
@@ -413,12 +411,17 @@ class WatchFormState extends State<WatchForm> {
       if (!mounted) return;
       setState(() {
         found = a;
-        _column = a.rows.length == 1 ? a.columns.firstOrNull : null;
+        _column = a.rows.length == 1 ? a.columns.firstOrNull?.name : null;
         _name.text = _column ?? _name.text;
       });
     } on CoreError catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
+  }
+
+  String _at(CellAnswer a, String column) {
+    final i = a.columns.indexWhere((c) => c.name == column);
+    return a.hidden.contains(i) && widget.w.hides ? Core.veil : a.rows.first[i] ?? 'NULL';
   }
 
   String? get _wrong {
@@ -433,9 +436,7 @@ class WatchFormState extends State<WatchForm> {
   @override
   Widget build(BuildContext context) {
     final f = found;
-    final now = f == null
-        ? ''
-        : (_column == null ? '${f.rows.length}' : f.rows.first[f.columns.indexOf(_column!)] ?? 'NULL');
+    final now = f == null ? '' : (_column == null ? '${f.rows.length}' : _at(f, _column!));
     Widget gap(Widget child) => Padding(padding: const EdgeInsets.only(top: 12), child: child);
     return AlertDialog(
       scrollable: true,
@@ -467,7 +468,7 @@ class WatchFormState extends State<WatchForm> {
                   items: [
                     DropdownMenuItem(child: Text(tr('the number of rows'))),
                     if (f.rows.isNotEmpty)
-                      for (final n in {...f.columns})
+                      for (final n in {for (final c in f.columns) c.name})
                         DropdownMenuItem(
                           value: n,
                           child: Text(n, overflow: TextOverflow.ellipsis),

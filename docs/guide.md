@@ -206,7 +206,7 @@ over.  A query that cannot be asked any more is told as well.
 
 **Alerts…** (the View menu, or the bell beside the tabs) lists them.  Each
 works over a session of its own, on any database, only with statements that
-read, and **only while the workbench runs and its page is open**: for what has
+read — a value about people is not told while such are hidden — and **only while the workbench runs and its page is open**: for what has
 to be watched at night use a server's own monitoring.  They come back with
 their pages at the next start, and watch once the page is turned to.
 
@@ -222,6 +222,25 @@ PostgreSQL with customers from Oracle and a price list from Excel.  The
 The table is a copy, as the result was at that moment, with its filter and
 order; a scratch database is in memory and goes with its page.  The table can
 be made in any other open database as well: there it stays.
+
+### Notebooks
+
+**New notebook…** (the File menu; ⋮ in a small window) is a page of words,
+statements and what they give, one under the other: a report that can be run
+again.  Click on words to write them; a statement has the editor's colours and
+suggestions, and runs with ⌘↩ or its arrow, **Run all** runs them from the top
+to the first that fails.  What a statement gives is shown as rows, the first
+100 of up to 5000 read, or as a chart with the same choices as any other.
+
+Only statements that read run in it, over a session of its own, so running it
+again never changes anything.
+
+It is saved as a **Markdown** file, `.md`: the words, the statements in `sql`
+blocks, and how each is drawn.  The rows are not in it.  So git shows what
+changed, it reads well on GitHub, and any Markdown with `sql` blocks opens as
+a notebook.  **Save as a page, with its results…** writes one HTML file, charts
+included, for someone without the database; what is
+[about people](#hidden-from-others) is left out of it if it is hidden.
 
 ### Hidden from others
 

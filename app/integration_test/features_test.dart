@@ -26,6 +26,7 @@ import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/notebook.dart';
 import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
@@ -2472,7 +2473,7 @@ void main() {
     );
     askWatch(t.element(find.byType(WorkspaceView)), app, w).ignore();
     // Only what reads is watched.
-    await t.until('why not', () => find.textContaining('only a statement that reads').evaluate().isNotEmpty);
+    await t.until('why not', () => find.textContaining('only statements that read').evaluate().isNotEmpty);
     await t.tap(find.text('Cancel'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
@@ -2662,5 +2663,109 @@ void main() {
     await expectLater(far.models(), throwsA(isA<CoreError>().having((e) => e.message, 'why', contains('https'))));
     await far.setKey('');
     expect(const Assistant(address: 'nonsense').wrong, isNotNull);
+  });
+
+  test('a notebook as a file', () {
+    const file = '''
+# Orders
+
+What **sells**:
+
+```python
+```sql
+not ours
+```
+
+```sql chart={"kind":"bars","along":0,"values":[1],"split":null,"together":"sum"}
+SELECT city, count(*) AS n
+FROM customers GROUP BY city
+```
+
+And then
+
+```sql
+SELECT 1
+```
+''';
+    final cells = cellsOf(file, null);
+    expect([for (final c in cells) c.sql], [false, true, false, true]);
+    expect(cells[0].text.text, contains('not ours'));
+    expect(cells[1].plan!.kind, ChartKind.bars);
+    expect(cells[1].text.text, endsWith('GROUP BY city'));
+    expect(notebookText(cells), file);
+    // What a hand wrote wrong is still read.
+    expect(cellsOf('```sql chart={nonsense\nSELECT 1\n```', null).single.plan, isNull);
+    // Backticks in a statement do not end it.
+    final odd = [Cell(null, sql: true, text: 'SELECT `a`\n```\n, 1')];
+    expect(cellsOf(notebookText(odd), null).single.text.text, odd.single.text.text);
+  });
+
+  testWidgets('a notebook run, drawn, saved and opened again', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('Shop');
+    await t.pump();
+    await t.run('CREATE TABLE customers (id int PRIMARY KEY, city text, email text)');
+    await t.run(
+      "INSERT INTO customers VALUES (1, 'Pécs', 'a@example.com'), (2, 'Pécs', 'b@example.com'), (3, 'Győr', '<b>')",
+    );
+    NotebookPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    final page = t.state<NotebookPageState>(find.byType(NotebookPage));
+    expect(page.edited, isFalse);
+    page.cells[1].text.text = 'SELECT city, count(*) AS n FROM customers GROUP BY city ORDER BY city';
+    await t.pump();
+    await t.reach(find.text('Add a statement'));
+    page.cells[2].text.text = 'SELECT id, email FROM customers ORDER BY id';
+    await t.reach(find.text('Run all'));
+    await t.until('both', () => page.cells.where((c) => c.sql).every((c) => c.answer != null));
+    expect(page.cells[1].answer!.rows, [
+      ['Győr', '1'],
+      ['Pécs', '2'],
+    ]);
+    await t.reach(find.byTooltip('Show it as a chart').first);
+    expect(find.byType(Chart), findsOneWidget);
+    expect(page.edited, isTrue);
+
+    // What is about people is hidden on the page, and in what is saved of it.
+    await app.setVeil(true);
+    page.run(page.cells[2]).ignore();
+    await t.until('it again', () => !page.cells[2].busy);
+    final html = notebookHtml('Shop', page.cells);
+    expect(html, contains('<svg'));
+    expect(html, isNot(contains('example.com')));
+    await app.setVeil(false);
+    final open = notebookHtml('Shop <1>', page.cells);
+    expect(open, contains('a@example.com'));
+    expect(open, contains('&lt;b&gt;'));
+    expect(open, contains('Shop &lt;1&gt;'));
+
+    // Nothing is changed from here.
+    page.cells[2].text.text = 'DELETE FROM customers';
+    await page.run(page.cells[2]);
+    await t.pump();
+    expect(find.textContaining('only statements that read'), findsOneWidget);
+    page.cells[2].text.text = 'SELECT 1 AS one';
+
+    final path = '${Directory.systemTemp.createTempSync('wb-nb').path}/shop.md';
+    expect(await page.saveAt(path), isTrue);
+    await t.pump();
+    expect(page.edited, isFalse);
+    expect(File(path).readAsStringSync(), isNot(contains('Pécs')));
+    Navigator.of(t.element(find.byType(NotebookPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    NotebookPage.show(t.element(find.byType(WorkspaceView)), app, w, path: path).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    final again = t.state<NotebookPageState>(find.byType(NotebookPage));
+    await t.until('its cells', () => again.cells.length == 3);
+    await t.reach(find.text('Run all'));
+    await t.until('its chart', () => find.byType(Chart).evaluate().isNotEmpty);
+    await t.until('all of it', () => find.text('Run all').evaluate().isNotEmpty);
+    Navigator.of(t.element(find.byType(NotebookPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
   });
 }

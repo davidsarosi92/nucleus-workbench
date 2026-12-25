@@ -24,6 +24,7 @@ import 'closing.dart';
 import 'agents.dart';
 import 'assistant.dart';
 import 'model.dart';
+import 'notebook.dart';
 import 'objects.dart';
 import 'palette.dart';
 import 'queries.dart';
@@ -111,6 +112,11 @@ class Menus extends StatelessWidget {
             item(tr('Import rows from a file…'), () => showImport(context, app, w!), on: w?.design != null),
             item(tr('Make a backup…'), () => showBackup(context, app, w!), on: w?.design != null),
             item(tr('Load a backup or run a file…'), () => showRunFile(context, app, w!), on: w != null),
+          ],
+        if (hasFiles)
+          [
+            item(tr('New notebook…'), () => NotebookPage.show(context, app, w!), on: w != null),
+            item(tr('Open a notebook…'), () => NotebookPage.open(context, app, w!), on: w != null),
           ],
         [item(tr('Copy tables to another database…'), () => showMigrate(context, app, w!), on: w != null)],
         if (!Platform.isMacOS) _own(context),
