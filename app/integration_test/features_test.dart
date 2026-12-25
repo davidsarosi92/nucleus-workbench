@@ -2652,6 +2652,45 @@ void main() {
     await app.setAssistant(const Assistant());
   });
 
+  testWidgets('an AI on this computer found by itself', (t) async {
+    await start(t);
+    final app = t.app;
+    // Free and here is what it is set to; and off.
+    expect(app.assistant.on, isFalse);
+    expect(app.assistant.address, nearby);
+    final before = Assistant.ports;
+    addTearDown(() => Assistant.ports = before);
+    final asked = <String>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((q) {
+      asked.add(q.uri.path);
+      q.response.write('{"data": [{"id": "large:cloud"}, {"id": "a-local-model"}]}');
+      q.response.close();
+    });
+    final none = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final closed = none.port;
+    await none.close();
+    Assistant.ports = [closed];
+    SettingsPage.show(t.element(find.byType(Scaffold).first), app, at: 'AI in the editor').ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(asked, isEmpty);
+    await t.reach(find.text('Ask an AI from the editor'));
+    await t.until('that there is none', () => find.textContaining('No model answers').evaluate().isNotEmpty);
+    Assistant.ports = [closed, server.port];
+    await t.reach(find.text('Look again'));
+    await t.until('it', () => app.assistant.model == 'a-local-model');
+    await t.pump();
+    expect(app.assistant.address, 'http://localhost:${server.port}');
+    expect(find.text('It answers, with 1 models.'), findsOneWidget);
+    expect(asked, ['/v1/models']);
+    Navigator.of(t.element(find.byType(AssistantSettings))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await app.setAssistant(const Assistant());
+  });
+
   test('an answer in its parts, and keys only over https', () async {
     expect(partsOf('a\n```sql\nSELECT 1\n```\nb'), [
       (sql: false, text: 'a'),

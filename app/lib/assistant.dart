@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /// Asking an AI for a query, or why one failed: with the user's own key, or
-/// a model on a computer of theirs. Off until it is turned on. It is told of
+/// — what it is set to — a model on their own computer, free and without the
+/// internet. Off until it is turned on. It is told of
 /// the tables, never a row, and runs nothing itself.
 library;
 
@@ -27,11 +28,11 @@ const nearby = 'http://localhost:11434';
 /// Which model is asked, and where. All speak Claude's Messages API, as
 /// Ollama, LM Studio and llama.cpp do.
 class Assistant {
-  const Assistant({this.on = false, this.address = claude, this.model = 'claude-opus-5-6'});
+  const Assistant({this.on = false, this.address = nearby, this.model = ''});
 
   Assistant.of(Map<String, dynamic> j)
     : on = j['on'] == true,
-      address = j['address'] as String? ?? claude,
+      address = j['address'] as String? ?? nearby,
       model = j['model'] as String? ?? '';
 
   final bool on;
@@ -40,6 +41,36 @@ class Assistant {
   Map<String, Object?> get json => {'on': on, 'address': address, 'model': model};
 
   bool get isClaude => address == claude;
+
+  /// Ollama passes these on to its own servers, from an address that is here.
+  static bool elsewhere(String model) => RegExp(r'[:-]cloud$').hasMatch(model);
+
+  /// Where a server of models listens on this computer: Ollama's, LM
+  /// Studio's and llama.cpp's own ports.
+  static List<int> ports = [11434, 1234, 8080];
+
+  /// The first of them that answers with a model, and its models. Nothing
+  /// but this computer is asked.
+  static Future<(String, List<String>)?> onThisComputer() async {
+    final found = await Future.wait([
+      for (final p in ports)
+        () async {
+          final at = 'http://localhost:$p';
+          try {
+            final all = await Assistant(address: at).models().timeout(const Duration(seconds: 4));
+            final m = [
+              for (final x in all)
+                if (!elsewhere(x)) x,
+            ];
+            return m.isEmpty ? null : (at, m);
+          } on Object {
+            // None there, or another program.
+            return null;
+          }
+        }(),
+    ]);
+    return found.nonNulls.firstOrNull;
+  }
 
   /// Why it cannot be asked; null: it can.
   String? get wrong {
@@ -211,7 +242,7 @@ You cannot run anything and see no rows: the user reads what you write and decid
 
 /// Asks the AI over [w]'s database; with [failed], why that failed.
 Future<void> askAi(BuildContext context, AppState app, Workspace w, {({String sql, String error})? failed}) async {
-  if (!app.assistant.on) return SettingsPage.show(context, app, at: 'AI in the editor');
+  if (!app.assistant.on || app.assistant.model.isEmpty) return SettingsPage.show(context, app, at: 'AI in the editor');
   await showDialog<void>(
     context: context,
     builder: (_) => AssistantForm(app, w, failed: failed),
@@ -491,6 +522,30 @@ class _AssistantSettingsState extends State<AssistantSettings> {
     if (mounted) setState(() {});
   }
 
+  /// None was found the last time it was looked for.
+  bool _none = false;
+
+  Future<void> _find() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final found = await Assistant.onThisComputer();
+    if (!mounted) return;
+    if (found case (final at, final models)?) {
+      _address.text = at;
+      _model.text = models.contains(_now.model) ? _now.model : models.first;
+      await _set(address: at, model: _model.text);
+      _models = models;
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _none = found == null;
+      });
+    }
+  }
+
   Future<void> _keep() async {
     setState(() => _busy = true);
     try {
@@ -536,7 +591,10 @@ class _AssistantSettingsState extends State<AssistantSettings> {
             ),
           ),
           value: _now.on,
-          onChanged: (v) => _set(on: v),
+          onChanged: (v) async {
+            await _set(on: v);
+            if (v && !_now.isClaude && _now.model.isEmpty && mounted) await _find();
+          },
         ),
         if (_now.on) ...[
           gap,
@@ -545,15 +603,28 @@ class _AssistantSettingsState extends State<AssistantSettings> {
             isExpanded: true,
             decoration: InputDecoration(labelText: tr('Who is asked')),
             items: [
-              DropdownMenuItem(value: true, child: Text(tr('Claude, with your own key'))),
-              DropdownMenuItem(value: false, child: Text(tr('A model on your own computer or server'))),
+              DropdownMenuItem(
+                value: false,
+                child: Text(tr('A model on your own computer: free, and nothing leaves it')),
+              ),
+              DropdownMenuItem(value: true, child: Text(tr('Claude, with your own key: billed to your account'))),
             ],
-            onChanged: (v) {
+            onChanged: (v) async {
               _address.text = v! ? claude : nearby;
               _model.text = v ? 'claude-opus-5-6' : '';
-              unawaited(_set(address: _address.text, model: _model.text));
+              await _set(address: _address.text, model: _model.text);
+              if (!v && mounted) await _find();
             },
           ),
+          if (_none && !_now.isClaude) ...[
+            gap,
+            Hint(
+              tr(
+                'No model answers on this computer. Get Ollama from ollama.com or LM Studio from lmstudio.ai, download a model in it, and look again. A larger model writes better queries, and wants more memory.',
+              ),
+            ),
+            Align(alignment: Alignment.centerLeft, child: OtherButton(tr('Look again'), _busy ? null : _find)),
+          ],
           if (!_now.isClaude) ...[
             gap,
             TextField(
@@ -605,6 +676,8 @@ class _AssistantSettingsState extends State<AssistantSettings> {
               onChanged: (m) => _set(model: m.trim()),
             ),
           ),
+          if (!_now.isClaude && Assistant.elsewhere(_now.model))
+            Wrong(tr('This model does not run on your computer: Ollama sends what you ask to its own servers.')),
           gap,
           Align(
             alignment: Alignment.centerLeft,

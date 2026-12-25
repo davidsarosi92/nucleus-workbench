@@ -50,7 +50,8 @@ The first preview is being made.  In it so far:
 - notebooks: words, statements and what they give on one page, as Markdown;
 - alerts when a value of a query crosses a limit;
 - a query written from a question, and a failed one explained, by Claude with
-  your own key or by a model of your own; off until turned on;
+  a model on your own computer, free, or by Claude with your own key; off until
+  turned on;
 - a dictionary of what tables and columns mean, and which are about people:
   those are hidden from agents, and on the screen and in exports if wanted;
 - AI agents let in through an MCP server of the workbench's own: they read

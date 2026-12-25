@@ -155,14 +155,20 @@ nothing: you read it, and you run it.
 
 **Who is asked** is up to you:
 
+- **A model on your own computer**, what it is set to at first: free, and
+  nothing leaves for the internet.  Turned on, the workbench looks for Ollama,
+  LM Studio or llama.cpp on this computer and takes the first model it finds;
+  another can be chosen.  If there is none, get [Ollama](https://ollama.com) or
+  [LM Studio](https://lmstudio.ai), download a model in it, and **Look again** —
+  the workbench downloads none by itself.  Ollama's models named `…:cloud` run on
+  its servers, not here: none is taken by itself, and one you choose is marked.  A small model errs more on involved
+  queries.  The address may be a server of yours too, then what is sent goes
+  there.
 - **Claude, with your own key**, from [platform.claude.com](https://platform.claude.com).
   What you ask is billed to that account.  The model set at first, Claude
   Opus 5.6, needs an account whose data is retained for 30 days; the model can
   be changed.  Should the model decline a question, another one of
   Anthropic's may be asked in the same request.
-- **A model on your own computer or server**: Ollama, LM Studio, llama.cpp, or
-  another program that speaks Claude's Messages API.  Nothing leaves for the
-  internet then.
 
 **What is sent**: the names of the tables, their columns, types and keys, what
 [you noted of them](#what-the-data-means), your question, and — if you leave it
