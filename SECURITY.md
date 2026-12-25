@@ -40,7 +40,10 @@ could make the app do beyond showing it; statements run that the user did
 not ask for; files left readable by others, temporary ones and exports
 among them; the gate for AI agents: getting in without its key or from a
 web page, a connection reached that was not let, a change run that was not
-approved; and the store of drivers, which must not load a file that was
+approved; the AI asked from the editor: its key sent anywhere but to the
+address it was given for, or anything sent that the app does not say; a
+statement that changes something run by a notebook or an alert, or a page saved
+of one that runs a script; and the store of drivers, which must not load a file that was
 changed after it was added.
 
 Out of scope: what an agent does with what it was let to read; what a driver the user added does by itself — it is its
