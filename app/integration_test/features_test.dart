@@ -2625,6 +2625,7 @@ void main() {
     final sent = jsonEncode(asked.last);
     expect(sent, contains('customers'));
     expect(sent, contains('Hány vevő van?'));
+    expect(sent, contains("INSERT INTO customers VALUES (0, '…')"));
     expect(sent, isNot(contains('Somebody Real')), reason: sent);
     expect(asked.last.keys, isNot(contains('fallbacks')));
     await t.reach(find.text('Put it in the editor'));
@@ -2788,7 +2789,7 @@ SELECT 1
     await t.run('CREATE TABLE things (id int PRIMARY KEY, title text, v vector(4))');
     // On a circle: the nearest of one are its neighbours.
     await t.run(
-      "INSERT INTO things SELECT g, 'thing ' || g, ('[' || cos(g / 100.0) || ',' || sin(g / 100.0) || ',0,0]')::vector FROM generate_series(1, 600) g",
+      "INSERT INTO things SELECT g, 'thing ' || g, ('[' || cos(g / 5000.0) || ',' || sin(g / 5000.0) || ',0,0]')::vector FROM generate_series(1, 14000) g",
     );
     await t.until('its vectors', () => w.hasVectors);
     SimilarPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
@@ -2808,6 +2809,7 @@ SELECT 1
     // With an index, it is told which, and how well it does.
     final conn = await Core.slow({'op': 'beside', 'conn': w.conn, 'temp': Directory.systemTemp.path}) as int;
     await Core.slow({'op': 'ask', 'conn': conn, 'sql': page.search.index});
+    await Core.slow({'op': 'ask', 'conn': conn, 'sql': 'ANALYZE things'});
     Core.disconnect(conn);
     await page.find();
     await t.pump();

@@ -430,9 +430,8 @@ void main() {
         then: () async {
           final page = t.state<SimilarPageState>(find.byType(SimilarPage));
           await t.until('a row to begin with', () => page.of.text.isNotEmpty);
+          page.reached = [Reach(10, 0.812, 0.51), Reach(40, 0.98, 1.2), Reach(320, 1, 7.4), Reach(null, 1, 125)];
           await page.find();
-          expect(page.error, isNull);
-          await page.measure();
           expect(page.error, isNull);
         },
       );

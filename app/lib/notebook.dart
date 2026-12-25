@@ -95,8 +95,12 @@ List<Cell> cellsOf(String file, int? conn) {
     final m = other == null ? _begins.firstMatch(lines[i]) : null;
     if (m == null) {
       // Blocks of other languages are words, whatever is in them.
-      final fence = RegExp(r'^`{3,}').firstMatch(lines[i])?[0];
-      if (fence != null) other = other == null ? fence : (fence == other ? null : other);
+      final fence = RegExp(r'^(`{3,})(.*)$').firstMatch(lines[i]);
+      if (other == null) {
+        other = fence?[1];
+      } else if (fence != null && fence[2]!.trim().isEmpty && fence[1]!.length >= other.length) {
+        other = null;
+      }
       words.add(lines[i]);
       continue;
     }

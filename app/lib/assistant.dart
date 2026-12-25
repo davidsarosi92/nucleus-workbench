@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'editor.dart';
 import 'model.dart';
 import 'settings.dart';
 import 'ui.dart';
@@ -264,7 +265,8 @@ class AssistantFormState extends State<AssistantForm> {
     final f = widget.failed;
     return [
       if (said.isEmpty && f != null) 'This statement:\n\n${f.sql}\n\nfailed with:\n\n${f.error}\n',
-      if (said.isEmpty && _along) 'The statement I am at:\n\n${w.chosen()?.trim()}\n',
+      if (said.isEmpty && _along)
+        'The statement I am at, its values left out:\n\n${withoutValues(w.conn, w.chosen()!.trim())}\n',
       question.text.trim(),
     ].join('\n');
   }
@@ -394,7 +396,7 @@ class AssistantFormState extends State<AssistantForm> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                title: Text(tr('The statement at the cursor goes along')),
+                title: Text(tr('The statement at the cursor goes along, without its values')),
                 value: _along,
                 onChanged: (v) => setState(() => _along = v!),
               ),
@@ -402,7 +404,7 @@ class AssistantFormState extends State<AssistantForm> {
             const SizedBox(height: 8),
             Hint(
               tr(
-                'Sent to {0}: what is below, and nothing else. The tables without their rows; but values written in a statement or an error message are seen. Read what it writes before you run it.',
+                'Sent to {0}: what is below, and nothing else. The tables without their rows; but values in a statement that failed, or in its error message, are seen. Read what it writes before you run it.',
                 [Uri.parse(widget.app.assistant.address).host],
               ),
             ),

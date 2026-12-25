@@ -6,7 +6,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -836,17 +835,13 @@ void main() {
 
       // Rows alike, with an index and what it finds.
       await t.run('CREATE TABLE songs (id int PRIMARY KEY, title text, mood vector(8))');
-      final chance = Random(7);
-      for (var from = 0; from < 3000; from += 500) {
-        await t.run(
-          'INSERT INTO songs VALUES ${[
-            for (var i = from + 1; i <= from + 500; i++) "($i, 'Song $i', '[${[for (var d = 0; d < 8; d++) (chance.nextDouble() * 2 - 1).toStringAsFixed(4)].join(',')}]')",
-          ].join(', ')}',
-        );
-      }
+      await t.run(
+        "INSERT INTO songs SELECT g, 'Song ' || g, ('[' || round((sin(g * 12.9898) * 0.9)::numeric, 4) || ',' || round((sin(g * 78.233) * 0.9)::numeric, 4) || ',' || round((sin(g * 37.719) * 0.9)::numeric, 4) || ',' || round((sin(g * 4.1414) * 0.9)::numeric, 4) || ',' || round((sin(g * 93.989) * 0.9)::numeric, 4) || ',' || round((sin(g * 67.345) * 0.9)::numeric, 4) || ',' || round((sin(g * 24.63) * 0.9)::numeric, 4) || ',' || round((sin(g * 51.127) * 0.9)::numeric, 4) || ']')::vector FROM generate_series(1, 14000) g",
+      );
       await t.run(
         'CREATE INDEX songs_mood ON songs USING hnsw (mood vector_cosine_ops) WITH (m = 4, ef_construction = 16)',
       );
+      await t.run('ANALYZE songs');
       await t.until('its vectors', () => w.hasVectors);
       SimilarPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
       await settle();

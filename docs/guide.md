@@ -166,9 +166,9 @@ nothing: you read it, and you run it.
 
 **What is sent**: the names of the tables, their columns, types and keys, what
 [you noted of them](#what-the-data-means), your question, and — if you leave it
-ticked — the statement at the cursor; for a failed one its statement and the
-error.  Never a row.  But a value written in a statement, or quoted in an error
-message, is part of it.  **What is sent** in the window shows all of it, to the
+ticked — the statement at the cursor, with the texts, numbers and comments in
+it left out; for a failed one its statement and the error, both whole, as why
+it failed is often in a value.  Never a row.  **What is sent** in the window shows all of it, to the
 letter, before you ask.  The key is in the system's keychain, goes only to the
 address it was given for, and over the network only by https.
 
@@ -253,8 +253,10 @@ An HNSW index is quick because it does not look at every row, so it can miss
 some.  The page says which index answered, how many of the truly nearest it
 found, and what both ways took.  **Measure the index** does that for 20 rows
 taken at random at every *reach* (`hnsw.ef_search`): where the line goes flat, a
-longer reach only costs time.  Without an index it offers the statement that
-makes one.  The search goes into the editor with **To the editor**.
+longer reach only costs time.  A server looks at every row of a small table, of
+one `ANALYZE` has not seen, or at a long reach, index or not: the page says so,
+and measures only where the index is used.  Without one it offers the statement
+that makes it.  The search goes into the editor with **To the editor**.
 
 ### Hidden from others
 

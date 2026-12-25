@@ -195,8 +195,10 @@ class SimilarPageState extends State<SimilarPage> {
         if (a.rows.isNotEmpty) of.text = a.rows.first.first ?? '';
       }
       if (_gone) return;
-      for (final d in Distance.values) {
-        if ((await _index(d)).isNotEmpty) {
+      final (one, _) = await _ask('SELECT ${_name(column)} FROM ${t.sql} WHERE ${_name(column)} IS NOT NULL LIMIT 1');
+      for (final d in one.rows.isEmpty ? const <Distance>[] : Distance.values) {
+        final sql = Search(t, column, d).nearest(one.rows.first.first!, 10, bare: true);
+        if ((await _index(sql)).isNotEmpty) {
           distance = d;
           break;
         }
@@ -207,14 +209,14 @@ class SimilarPageState extends State<SimilarPage> {
     if (!_gone) setState(() {});
   }
 
-  /// The index a search by [d] goes by.
-  Future<String> _index(Distance d) async {
-    final (one, _) = await _ask('SELECT ${_name(column)} FROM ${t.sql} WHERE ${_name(column)} IS NOT NULL LIMIT 1');
-    if (one.rows.isEmpty) return '';
-    final (plan, _) = await _ask('EXPLAIN ${Search(t, column, d).nearest(one.rows.first.first!, 10, bare: true)}');
+  /// The index that answers [sql], at the reach set; empty: none, every row
+  /// is looked at.
+  Future<String> _index(String sql) async {
+    final (plan, _) = await _ask('EXPLAIN $sql');
     for (final r in plan.rows) {
       final m = RegExp(r'Index Scan using (.+?) on ').firstMatch(r.first ?? '');
-      if (m != null) return m[1]!;
+      // Another index may serve the condition, and not the order.
+      if (m != null && plan.rows.every((r) => !RegExp(r'\bSeq Scan\b').hasMatch(r.first ?? ''))) return m[1]!;
     }
     return '';
   }
@@ -261,12 +263,12 @@ class SimilarPageState extends State<SimilarPage> {
     final v = await _vector(), s = search;
     final but = by == 'row' ? of.text.trim() : null;
     await _reach(ef);
-    final by0 = await _index(distance);
-    final (a, took) = await _ask(s.nearest(v, k, but: but));
+    final sql = s.nearest(v, k, but: but), way = await _index(sql);
+    final (a, took) = await _ask(sql);
     final (e, whole) = await _ask(s.nearest(v, k, but: but, exact: true, bare: true));
     if (_gone) return;
     setState(() {
-      index = by0;
+      index = way;
       answer = a;
       ms = took;
       exactMs = whole;
@@ -283,6 +285,14 @@ class SimilarPageState extends State<SimilarPage> {
     );
     final vectors = [for (final r in some.rows) r.first!];
     if (vectors.isEmpty) throw CoreError(tr('There are no vectors in it yet.'));
+    final used = <int>[];
+    for (final e in reaches.where((e) => e >= k)) {
+      await _reach(e);
+      // With a longer one the server may rather look at every row.
+      if ((await _index(s.nearest(vectors.first, k, bare: true))).isEmpty) break;
+      used.add(e);
+    }
+    if (used.isEmpty) throw CoreError(tr('No index answers this search, so there is none to measure.'));
     final truth = <List<double>>[];
     var sum = 0.0;
     for (final v in vectors) {
@@ -294,7 +304,7 @@ class SimilarPageState extends State<SimilarPage> {
     final whole = Reach(null, 1, sum / vectors.length);
     // The first time reads what the others find in memory.
     await _ask(s.nearest(vectors.first, k, bare: true));
-    for (final e in reaches.where((e) => e >= k)) {
+    for (final e in used) {
       await _reach(e);
       var (right, time) = (0.0, 0.0);
       for (final (i, v) in vectors.indexed) {
@@ -530,6 +540,12 @@ class SimilarPageState extends State<SimilarPage> {
                           ]),
                   ),
                   _rows(a),
+                  if (index!.isEmpty)
+                    Hint(
+                      tr(
+                        'With an index already there, the server found this quicker: the table is small, or ANALYZE has not looked at it yet.',
+                      ),
+                    ),
                   if (index!.isEmpty)
                     Align(
                       alignment: Alignment.centerLeft,

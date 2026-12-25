@@ -58,6 +58,25 @@ enum _Class {
 /// Past this a text is shown plain: colouring it on every key would be felt.
 const _colourLimit = 60000;
 
+/// [sql] with its texts and numbers left out: what it does, not to whom.
+String withoutValues(int? conn, String sql) {
+  final t = Core.tokens(conn, sql), out = StringBuffer();
+  var at = 0;
+  for (var i = 0; i < t.length; i += 3) {
+    final c = _Class.values[t[i]];
+    if (c != _Class.text && c != _Class.number && c != _Class.comment) continue;
+    out
+      ..write(sql.substring(at, t[i + 1]))
+      ..write(switch (c) {
+        _Class.text => "'…'",
+        _Class.number => '0',
+        _ => ' ',
+      });
+    at = t[i + 2];
+  }
+  return '$out${sql.substring(at)}';
+}
+
 class SqlController extends TextEditingController {
   SqlController(this.conn, {super.text});
 
