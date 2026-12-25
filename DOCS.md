@@ -43,6 +43,10 @@
   unknown is called that.
 - **Secrets** are in the keychain only: not in the store, the log or an
   error.
+- **Others change things meanwhile**: a structure is read by many questions
+  and is not of one moment.  A question that fails because a table went away
+  is asked again (`design::steady`, `asked` in the Java host), and what is
+  only half there is left out, not shown half.
 - **Everything fits**: a screen that overflows, in any of the sizes of
   `fits_test.dart`, fails the tests.
 
@@ -71,6 +75,7 @@
 | `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
 | `gather` | a result kept as a table of another database: many databases joined in a scratch one |
 | `design` | a table as data, and the statements that make or change it, by database |
+| `types` | the types a column can have, asked of the database, with those made in it; whether a typed one is among them |
 | `objects` | views, functions, procedures, triggers: listed, and told as the script that makes them again |
 | `compare` | two schemas’ designs, and the statements that make one like the other; a diagram’s plan the same way, its new names told from lost tables |
 | `migrations` | changes of a schema as files in a folder, and which a database has |

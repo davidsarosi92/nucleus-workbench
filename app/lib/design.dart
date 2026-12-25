@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'model.dart';
+import 'types.dart';
 import 'words.dart';
 import 'ui.dart';
 
@@ -297,17 +298,20 @@ class DesignPageState extends State<DesignPage> {
   int _asked = 0;
   bool _busy = false;
   late final Json _rules = widget.w.design!;
+  late final types = KnownTypes((_rules['types'] as List).cast());
 
   @override
   void initState() {
     super.initState();
     widget.app.guards.add(_may);
     _load();
+    unawaited(types.load(widget.w));
   }
 
   @override
   void dispose() {
     widget.app.guards.remove(_may);
+    types.dispose();
     _soon?.cancel();
     super.dispose();
   }
@@ -468,24 +472,46 @@ class DesignPageState extends State<DesignPage> {
 
   Widget _type(DraftColumn c) => SizedBox(
     width: 180,
-    child: Autocomplete<String>(
+    child: Autocomplete<TypeOption>(
       key: ValueKey((c, 'type')),
       initialValue: TextEditingValue(text: c.json['type_name'] as String),
-      optionsBuilder: (v) {
-        final all = (_rules['types'] as List).cast<String>();
-        final words = v.text.toLowerCase();
-        // Just opened on a type that is one of them: all are offered.
-        return all.contains(v.text) ? all : all.where((t) => t.toLowerCase().contains(words));
+      displayStringForOption: (t) => t.name,
+      optionsBuilder: (v) => types.like(v.text),
+      onSelected: (t) => _changed(() => c.json['type_name'] = t.name),
+      optionsViewBuilder: (context, choose, options) {
+        final all = options.toList();
+        return Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 6,
+            borderRadius: BorderRadius.circular(6),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              width: 260,
+              child: TypeList(
+                all,
+                picked: AutocompleteHighlightedOption.of(context),
+                onChosen: (name) => choose(all.firstWhere((t) => t.name == name)),
+              ),
+            ),
+          ),
+        );
       },
-      onSelected: (s) => _changed(() => c.json['type_name'] = s),
-      fieldViewBuilder: (context, text, focus, submit) => TextField(
-        controller: text,
-        focusNode: focus,
-        autocorrect: false,
-        enableSuggestions: false,
-        style: const TextStyle(fontSize: 14),
-        decoration: InputDecoration(labelText: tr('Type')),
-        onChanged: (s) => _changed(() => c.json['type_name'] = s),
+      fieldViewBuilder: (context, text, focus, submit) => ListenableBuilder(
+        listenable: types,
+        builder: (_, _) => TextField(
+          controller: text,
+          focusNode: focus,
+          autocorrect: false,
+          enableSuggestions: false,
+          style: const TextStyle(fontSize: 14),
+          decoration: InputDecoration(
+            labelText: tr('Type'),
+            errorText: types.wrong(c.json['type_name'] as String),
+            errorMaxLines: 3,
+          ),
+          onChanged: (s) => _changed(() => c.json['type_name'] = s),
+        ),
       ),
     ),
   );

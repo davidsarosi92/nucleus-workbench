@@ -59,12 +59,12 @@ Each update is checked against a key built into the app.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
   by the column's type.  A statement that comes back with other values is
   offered to be kept.  They are shared as plain `.sql` files.
-- **Tables designed** — columns, keys, indexes, relations, checks — with
-  the SQL in sight before it runs, and **the schema drawn** as a diagram
-  that arranges itself, saved as SVG or PNG.  **Or drawn first**: tables,
-  fields and relations put on paper with the mouse or by taps, each with its
-  properties beside it, kept as a file,
-  and applied when they are right.
+- **Tables designed** — columns, keys, indexes, relations, checks, types chosen
+  from those the database has — with the SQL in sight before it runs, and
+  **the schema drawn** as a diagram that arranges itself, saved as SVG or PNG.
+  **Or drawn first**: tables, fields and relations put on paper with the mouse
+  or by taps, each with its properties beside it, kept as a file, and applied
+  when they are right.
 - **Rows changed in place**: type over a cell, add or delete rows, look at
   the SQL, and all of it is saved or none.  Results are filtered and
   searched without asking the server again.

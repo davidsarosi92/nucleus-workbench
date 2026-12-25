@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'menus.dart';
 import 'model.dart';
 import 'queries.dart';
+import 'reaching.dart';
 import 'results.dart' show brief;
 import 'ui.dart';
 import 'words.dart';
@@ -90,7 +91,13 @@ List<Found> everything(BuildContext context, AppState app) {
       for (final q in app.queries)
         Found(q.name, tr('Query'), Icons.bookmark_outline, () => openQuery(app, w, q), detail: q.tags.join(', ')),
     for (final c in app.saved)
-      Found(c.name, tr('Connection'), Icons.dns_outlined, () => app.connect(c.name, saved: c.id), detail: c.address),
+      Found(
+        c.name,
+        tr('Connection'),
+        Icons.dns_outlined,
+        () => openPage(context, app, c.name, saved: c),
+        detail: c.address,
+      ),
   ];
 }
 

@@ -362,6 +362,10 @@ class DesignerPage extends StatefulWidget {
 class DesignerPageState extends State<DesignerPage> with _Paper {
   late Plan plan = widget.plan ?? Plan(_rules['kind'] as String);
   late final Json _rules = widget.w.design!;
+  late final types = KnownTypes((_rules['types'] as List).cast());
+
+  /// The offered type the arrow keys are at.
+  int _picked = -1;
 
   /// As it was before each change, and those taken back.
   final List<String> _past = [], _future = [];
@@ -401,6 +405,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   void initState() {
     super.initState();
     widget.app.guards.add(_leave);
+    unawaited(types.load(widget.w));
+    types.addListener(() => setState(() {}));
+    _text.addListener(_typing);
     _draw();
     if (widget.plan != null) unawaited(_place());
   }
@@ -408,6 +415,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   @override
   void dispose() {
     widget.app.guards.remove(_leave);
+    types.dispose();
     drawing?.forget();
     _changes.dispose();
     _text.dispose();
@@ -691,6 +699,40 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     _type((table: t, column: null, head: true));
   }
 
+  static final _nameAndType = RegExp(r'^(?:"([^"]+)"|(\S+))\s*(.*)$');
+
+  String _was = '';
+  void _typing() {
+    if (_spot == null || _text.text == _was) return;
+    setState(() {
+      _was = _text.text;
+      _picked = -1;
+    });
+  }
+
+  /// The types to choose from, once a field has a name.
+  List<TypeOption> _offered(_Spot s) {
+    final typed = _text.text.trimLeft();
+    final m = s.head ? null : _nameAndType.firstMatch(typed);
+    return m == null ? const [] : types.like(m[3]!);
+  }
+
+  /// The [name] of a type in the place of what is typed of it.
+  void _typeIs(String name) {
+    final m = _nameAndType.firstMatch(_text.text.trim());
+    if (m == null) return;
+    final text = '${m[1] == null ? m[2] : '"${m[1]}"'} $name';
+    // Its length is the next thing to be thought of.
+    final from = text.lastIndexOf('('), to = text.lastIndexOf(')');
+    _text.value = TextEditingValue(
+      text: text,
+      selection: from < 0 || to < from || text.length != to + 1
+          ? TextSelection.collapsed(offset: text.length)
+          : TextSelection(baseOffset: from + 1, extentOffset: to),
+    );
+    _focus.requestFocus();
+  }
+
   /// Opens a line to type on, over what it is of.
   void _type(_Spot s) {
     final c = s.column == null ? null : s.table.column(s.column!);
@@ -701,11 +743,15 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         ? ''
         : '${name.contains(' ') ? '"$name"' : name} ${c['type_name']}';
     _text.selection = TextSelection(baseOffset: 0, extentOffset: s.head ? _text.text.length : name.length);
+    _was = _text.text;
+    _picked = -1;
     setState(() {
       _spot = s;
       final i = plan.tables.indexOf(s.table);
       _choose(i, column: s.column);
-      final r = drawing!.tables[i].rect;
+      // With room for the types under what is typed.
+      final of = drawing!.tables[i].rect;
+      final r = s.head ? of : of.topLeft & of.size + Offset(0, (56 + TypeList.heightOf(5)) / max(_scale, 1));
       final seen = _origin & _view / _scale;
       if (_scale < 0.7 || seen.expandToInclude(r) != seen && r.height * _scale < _view.height) {
         _scale = max(_scale, 1);
@@ -731,11 +777,17 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       change(() => plan.renameTable(s.table, typed));
       return true;
     }
-    final m = RegExp(r'^(?:"([^"]+)"|(\S+))\s*(.*)$').firstMatch(typed)!;
+    final m = _nameAndType.firstMatch(typed)!;
     final name = m[1] ?? m[2]!, type = m[3]!.trim();
     if (name != s.column && s.table.column(name) != null) {
       say(context, tr('{0} has a {1} already.', [s.table.name, name]));
       return false;
+    }
+    if (type.isNotEmpty && type != (s.column == null ? null : s.table.column(s.column!)?['type_name'])) {
+      if (types.wrong(type) case final why?) {
+        fail(context, why);
+        return false;
+      }
     }
     change(() {
       if (s.column case final old?) {
@@ -754,11 +806,22 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     return true;
   }
 
-  void _entered() {
+  /// What is typed is done with: the next one, or none.
+  void entered() {
     final s = _spot;
     if (s == null) return;
+    if (_picked >= 0) return _typeIs(_offered(s)[_picked].name);
     final empty = _text.text.trim().isEmpty;
-    if (!_write()) return _type(s);
+    final typed = _text.text;
+    if (!_write()) {
+      _type(s);
+      // As it was typed, to be put right.
+      _text.value = TextEditingValue(
+        text: typed,
+        selection: TextSelection.collapsed(offset: typed.length),
+      );
+      return;
+    }
     // One field after the other, until one is left empty.
     if (!empty && (s.head || s.column == null)) {
       _type((table: s.table, column: null, head: false));
@@ -779,9 +842,13 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         ? on(s.table.name, s.column) - Offset(0, s.head ? _head / 2 * _scale : _line / 2 * _scale)
         : (t.rect.bottomLeft - _origin) * _scale;
     final width = min(max(t.size.width * _scale, 280.0), _view.width - 16);
+    final offered = _offered(s), list = TypeList.heightOf(offered.length);
+    // Above the line where there is no room under it.
+    final above = at.dy + 48 + list > _view.height && at.dy > list;
+    final types = [if (offered.isNotEmpty) TypeList(offered, picked: _picked, onChosen: _typeIs)];
     return Positioned(
       left: at.dx.clamp(8, max(8, _view.width - width - 8)),
-      top: at.dy.clamp(0, max(0, _view.height - 48)),
+      top: (at.dy - (above ? list : 0)).clamp(0, max(0, _view.height - 48 - list)),
       width: width,
       child: Material(
         elevation: 6,
@@ -792,24 +859,37 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
               setState(() => _spot = null);
               _keys.requestFocus();
             },
+            if (offered.isNotEmpty) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  setState(() => _picked = (_picked + 1) % offered.length),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                  setState(() => _picked = (_picked <= 0 ? offered.length : _picked) - 1),
+            },
           },
-          child: TextField(
-            controller: _text,
-            focusNode: _focus,
-            autocorrect: false,
-            enableSuggestions: false,
-            style: const TextStyle(fontSize: 14),
-            decoration: InputDecoration(
-              hintText: s.head
-                  ? tr('The table’s name')
-                  : tr('name type, such as price {0}', [(_rules['types'] as List).first]),
-              suffixIcon: IconButton(
-                tooltip: tr('Done'),
-                icon: const Icon(Icons.keyboard_return, size: 18),
-                onPressed: _entered,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (above) ...types,
+              TextField(
+                controller: _text,
+                focusNode: _focus,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: s.head
+                      ? tr('The table’s name')
+                      : tr('name type, such as price {0}', [(_rules['types'] as List).first]),
+                  suffixIcon: IconButton(
+                    tooltip: tr('Done'),
+                    icon: const Icon(Icons.keyboard_return, size: 18),
+                    onPressed: entered,
+                  ),
+                ),
+                onEditingComplete: entered,
               ),
-            ),
-            onEditingComplete: _entered,
+              if (!above) ...types,
+            ],
           ),
         ),
       ),
@@ -1274,6 +1354,8 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
       return _card([
         Text('${t.name}.$f', style: bold),
         Text('${c['type_name']}', style: outline),
+        if (types.wrong('${c['type_name']}') case final why?)
+          Text(why, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         TextButton(onPressed: () => _type((table: t, column: f, head: false)), child: Text(tr('Rename, retype'))),
         FilterChip(
           label: Text(tr('Key')),

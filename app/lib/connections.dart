@@ -4,6 +4,7 @@
 /// The connections kept, and the form that makes one.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -17,6 +18,7 @@ import 'export.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'sessions.dart';
+import 'reaching.dart';
 import 'settings.dart';
 import 'tour.dart';
 import 'words.dart';
@@ -26,7 +28,13 @@ class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage(this.app, {super.key});
   final AppState app;
 
-  void _open(SavedConnection c) => app.connect(c.name, saved: c.id);
+  void _open(BuildContext context, SavedConnection c) => openPage(
+    context,
+    app,
+    c.name,
+    saved: c,
+    edit: () => showConnectionForm(context, app, edit: c),
+  );
 
   Future<void> _remove(BuildContext context, SavedConnection c) async {
     final yes = await showDialog<bool>(
@@ -40,8 +48,29 @@ class ConnectionsPage extends StatelessWidget {
     if (yes == true) await app.forget(c);
   }
 
-  Widget _tile(BuildContext context, SavedConnection c) => ListTile(
-    onTap: () => _open(c),
+  /// One that is being connected to: it can be given up.
+  Widget _comingTile(Workspace w, SavedConnection c) => ListTile(
+    leading: DbMark(c.target, size: 26),
+    title: Text(c.name),
+    subtitle: Text(tr('Connecting')),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        const SizedBox(width: 8),
+        IconButton(tooltip: tr('Stop'), icon: const Icon(Icons.close), onPressed: () => app.giveUp(w)),
+      ],
+    ),
+  );
+
+  Widget _tile(BuildContext context, SavedConnection c) =>
+      switch (app.coming.keys.where((w) => w.savedId == c.id).firstOrNull) {
+        final w? => _comingTile(w, c),
+        null => _savedTile(context, c),
+      };
+
+  Widget _savedTile(BuildContext context, SavedConnection c) => ListTile(
+    onTap: () => _open(context, c),
     leading: DbMark(c.target, size: 26),
     title: Text(c.name),
     subtitle: Text(c.address, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -206,7 +235,7 @@ Future<void> openFolder(BuildContext context, AppState app) async {
   } on CoreError catch (e) {
     if (context.mounted) fail(context, e.message);
   }
-  app.connect(app.nameOf(target), target: target);
+  if (context.mounted) await openPage(context, app, app.nameOf(target), target: target);
 }
 
 /// Why no database can be in this folder, if so: other files are there.
@@ -257,7 +286,7 @@ Future<void> showConnectionForm(
   builder: (_) => Dialog(
     insetPadding: const EdgeInsets.all(16),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520),
+      constraints: const BoxConstraints(maxWidth: 560),
       child: ConnectionForm(app, edit: edit, again: again),
     ),
   ),
@@ -305,27 +334,48 @@ class _ConnectionFormState extends State<ConnectionForm> {
   String? _error;
   bool _busy = false;
 
+  /// What came of the last try: why it cannot be reached, or the server that
+  /// answered.
+  Map<String, dynamic>? _unreached;
+  String? _answered;
+
+  /// What to do again once an SSH server is trusted.
+  VoidCallback? _again;
+  Workspace? _coming;
+
   @override
   void initState() {
     super.initState();
     if (hasDrivers) _loadDrivers();
+    _was = _typed.map((c) => c.text).join('\n');
+    for (final c in _typed) {
+      c.addListener(_changed);
+    }
   }
+
+  late final _typed = [_host, _port, _database, _user, _url, _password, _sshHost, _sshPort, _sshUser, _sshSecret];
+  String _was = '';
+
+  /// What was found out was about something else.
+  void _changed() {
+    final now = _typed.map((c) => c.text).join('\n');
+    if (now == _was) return;
+    _was = now;
+    if (_answered != null || _unreached != null) setState(_forget);
+  }
+
+  void _forget() => _answered = _unreached = null;
+
+  void _change(VoidCallback f) => setState(() {
+    _forget();
+    f();
+  });
 
   @override
   void dispose() {
-    for (final c in [
-      _name,
-      _host,
-      _port,
-      _database,
-      _user,
-      _url,
-      _password,
-      _sshHost,
-      _sshPort,
-      _sshUser,
-      _sshSecret,
-    ]) {
+    // Left while it was on its way.
+    if (_coming case final w?) scheduleMicrotask(() => widget.app.giveUp(w));
+    for (final c in [_name, ..._typed]) {
       c.dispose();
     }
     super.dispose();
@@ -356,6 +406,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
     setState(() {
       _busy = true;
       _error = null;
+      _forget();
     });
     try {
       await f();
@@ -431,17 +482,63 @@ class _ConnectionFormState extends State<ConnectionForm> {
 
   String _title(Map<String, Object?> t) => _name.text.trim().isNotEmpty ? _name.text.trim() : widget.app.nameOf(t);
 
+  /// Connects to [t] and leaves again; whether it answered.
+  Future<bool> _reachable(Map<String, Object?> t) async {
+    final edit = widget.edit;
+    final a = await Core.slow({
+      'op': 'try',
+      'saved': edit?.id,
+      // Left empty when editing: the password kept is used.
+      'target': {...t, if (edit == null || _password.text.isNotEmpty) 'password': _password.text},
+    }) as Map<String, dynamic>;
+    final e = (a['error'] as Map?)?.cast<String, dynamic>();
+    if (!mounted) return false;
+    setState(() {
+      _unreached = e;
+      _answered = e == null ? tr('It works: {0}, in {1} ms.', [a['server'], a['ms']]) : null;
+    });
+    return e == null;
+  }
+
+  void _test() {
+    final t = _target();
+    if (t == null) return;
+    _again = _test;
+    _guard(() => _reachable(t));
+  }
+
+  /// A page, and the form is done; or why there is none.
+  Future<void> _open(String name, {Map<String, Object?>? target, String? saved}) async {
+    final (:page, :error) = await widget.app.reach(name, target: target, saved: saved, started: (w) => _coming = w);
+    _coming = null;
+    if (!mounted) return;
+    if (page != null) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _unreached = error);
+    }
+  }
+
   void _connect() {
     final t = _target();
     if (t == null) return;
-    Navigator.pop(context);
-    widget.app.connect(_title(t), target: {...t, 'password': _password.text});
+    _again = _connect;
+    _guard(() => _open(_title(t), target: {...t, 'password': _password.text}));
+  }
+
+  Future<void> _trust() async {
+    final e = _unreached!;
+    await _guard(() => trustServer(_target()!['ssh']! as Map, '${e['hint']}'));
+    if (mounted && _error == null) _again?.call();
   }
 
   Future<void> _save({required bool connect}) async {
     final t = _target();
     if (t == null) return;
+    _again = () => _save(connect: connect);
     await _guard(() async {
+      // Nothing is kept of what does not work, unless only that is asked for.
+      if (connect && !await _reachable(t)) return;
       final name = _title(t);
       // Left empty when editing: the password kept stays.
       final password = widget.edit != null && _password.text.isEmpty ? null : _password.text;
@@ -455,14 +552,16 @@ class _ConnectionFormState extends State<ConnectionForm> {
       if (!mounted) return;
       final home = Navigator.of(context).context;
       Navigator.pop(context);
+      if (!home.mounted) return;
       if (warning != null) {
         fail(home, tr('Saved, but the password could not be kept: {0}', [warning]));
       }
       if (!connect) return;
-      if (warning == null) {
-        widget.app.connect(name, saved: id);
+      final kept = widget.app.saved.where((c) => c.id == id).firstOrNull;
+      if (warning == null && kept != null) {
+        await openPage(home, widget.app, name, saved: kept);
       } else {
-        widget.app.connect(name, target: {...t, 'password': _password.text});
+        await openPage(home, widget.app, name, target: {...t, 'password': _password.text});
       }
     });
   }
@@ -477,14 +576,14 @@ class _ConnectionFormState extends State<ConnectionForm> {
           ? TextButton(
               onPressed: () async {
                 final f = await openFile();
-                if (f != null && mounted) setState(() => set(f.path));
+                if (f != null && mounted) _change(() => set(f.path));
               },
               child: Text(tr('Choose…')),
             )
           : IconButton(
               tooltip: tr('Leave out'),
               icon: const Icon(Icons.close, size: 16),
-              onPressed: () => setState(() => set(null)),
+              onPressed: () => _change(() => set(null)),
             ),
     );
     final files = _ca != null || _certificate != null || _key != null;
@@ -508,7 +607,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
               DropdownMenuItem(value: false, child: Text(tr('Never: others can read the traffic'))),
             ],
             // A certificate means nothing without it.
-            onChanged: files ? null : (v) => setState(() => _tls = v),
+            onChanged: files ? null : (v) => _change(() => _tls = v),
           ),
           file(tr('Server’s authority (CA)'), tr('The public ones'), _ca, (v) => _ca = v),
           file(tr('Client certificate'), tr('None: the password is used'), _certificate, (v) => _certificate = v),
@@ -526,7 +625,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
         contentPadding: EdgeInsets.zero,
         title: Text(tr('Through an SSH server')),
         value: _far,
-        onChanged: (v) => setState(() => _far = v),
+        onChanged: (v) => _change(() => _far = v),
       ),
       if (_far) ...[
         const SizedBox(height: 6),
@@ -573,14 +672,14 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 ? TextButton(
                     onPressed: () async {
                       final f = await openFile();
-                      if (f != null && mounted) setState(() => _sshKey = f.path);
+                      if (f != null && mounted) _change(() => _sshKey = f.path);
                     },
                     child: Text(tr('Choose…')),
                   )
                 : IconButton(
                     tooltip: tr('Leave out'),
                     icon: const Icon(Icons.close, size: 16),
-                    onPressed: () => setState(() => _sshKey = null),
+                    onPressed: () => _change(() => _sshKey = null),
                   ),
           ),
       ],
@@ -622,7 +721,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 ),
               ],
               selected: {_jdbc},
-              onSelectionChanged: (s) => setState(() {
+              onSelectionChanged: (s) => _change(() {
                 _jdbc = s.first;
                 // Nucleus's own user means nothing elsewhere.
                 if (_jdbc && _user.text == 'nucleus') _user.clear();
@@ -666,7 +765,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
                                 child: Text('${d['name']} ${d['version']}', overflow: TextOverflow.ellipsis),
                               ),
                           ],
-                          onChanged: (v) => setState(() => _driver = v),
+                          onChanged: (v) => _change(() => _driver = v),
                         ),
                 ),
                 const SizedBox(width: 8),
@@ -757,6 +856,20 @@ class _ConnectionFormState extends State<ConnectionForm> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_error case final e?) Wrong(e),
+              if (_unreached case final e?) NoConnection(e),
+              if (_unreached case final e? when asksForTrust(e))
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OtherButton(tr('Trust it and connect'), _busy ? null : _trust),
+                ),
+              if (_answered case final a?)
+                Row(
+                  children: [
+                    Icon(Icons.check_circle_outline, size: 18, color: c.primary),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(a)),
+                  ],
+                ),
               if (_busy) const LinearProgressIndicator(),
               const SizedBox(height: 8),
               Wrap(
@@ -765,9 +878,10 @@ class _ConnectionFormState extends State<ConnectionForm> {
                 runSpacing: 8,
                 children: [
                   cancelButton(context),
-                  if (widget.edit == null)
-                    OtherButton(tr('Connect once'), _busy ? null : _connect)
-                  else
+                  OtherButton(tr('Test connection'), _busy ? null : _test),
+                  if (widget.edit == null) OtherButton(tr('Connect once'), _busy ? null : _connect),
+                  // One that does not answer now can be kept all the same.
+                  if (widget.edit != null || _unreached != null)
                     OtherButton(tr('Save'), _busy ? null : () => _save(connect: false)),
                   MainButton(tr('Save and connect'), _busy ? null : () => _save(connect: true)),
                 ],

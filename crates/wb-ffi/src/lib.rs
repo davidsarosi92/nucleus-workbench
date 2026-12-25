@@ -24,7 +24,7 @@ use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
-    pretty, quality, script, seed, sql, stats, tunnel, update,
+    pretty, quality, script, seed, sql, stats, tunnel, types, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -704,9 +704,9 @@ fn answer(q: &Value) -> Result<Value, String> {
             json(&r.map_err(|e| e.message)?)
         }
         // Tables designed: in a session of its own, off the UI's thread.
-        "design" | "design_apply" | "create" | "compare_apply" | "objects" | "object_text"
+        "design" | "design_apply" | "create" | "compare_apply" | "types" | "objects" | "object_text"
         | "object_drop" => {
-            if !matches!(text("op")?, "design" | "objects" | "object_text") {
+            if !matches!(text("op")?, "design" | "types" | "objects" | "object_text") {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -722,6 +722,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
             match text("op")? {
                 "design" => json(&design::read(&mut *s, kind).map_err(|e| e.message)?),
+                "types" => json(&types::read(&mut *s, kind).map_err(|e| e.message)?),
                 "objects" => json(&objects::list(&mut *s).map_err(|e| e.message)?),
                 "object_text" => {
                     json(&objects::definition(&mut *s, &given!("object")).map_err(|e| e.message)?)
@@ -941,6 +942,28 @@ fn answer(q: &Value) -> Result<Value, String> {
             let c = serde_json::from_value(q["connection"].clone()).map_err(|e| e.to_string())?;
             let (id, warning) = home()?.save(c, q["password"].as_str())?;
             json!({ "id": id, "warning": warning })
+        }
+        // Whether it can be connected to; what is not given of its secrets is
+        // as the saved one has it.
+        "try" => {
+            let mut t = q["target"].clone();
+            let failed = |e: Failure| json!({ "error": json(&e) });
+            if let Some(id) = q["saved"].as_str()
+                && let Err(e) = home()?.complete(id, &mut t)
+            {
+                return Ok(failed(e));
+            }
+            let t: Target = serde_json::from_value(t).map_err(|e| e.to_string())?;
+            let since = std::time::Instant::now();
+            match open(&t) {
+                Ok(s) => json!({ "server": s.server(), "ms": since.elapsed().as_millis() as u64 }),
+                Err(e) => failed(e),
+            }
+        }
+        // Which of the types `typed` the database does not have.
+        "no_types" => {
+            let (all, typed): (Vec<types::Type>, Vec<String>) = (given!("types"), given!("typed"));
+            json(&typed.into_iter().filter(|t| !types::is_one(&all, t)).collect::<Vec<_>>())
         }
         "ssh_trust" => {
             let port = u16::try_from(number("port")?).map_err(|e| e.to_string())?;

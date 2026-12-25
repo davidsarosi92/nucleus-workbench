@@ -2,6 +2,22 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## 0.5.1 — 2026-12-25
+
+- **Test connection** in the form of a connection: whether what was given
+  works, and why not.
+- A connection that is not reached opens no page any more: the form, or the
+  list, says why, and offers to try again.
+- Types are chosen from those the database has, its own enums and domains
+  among them, when a table is designed or drawn; one it does not have is
+  told of at once.
+- **Stop** works at any moment through JDBC: one that came just as the driver
+  began with the statement could be lost, and the statement went on.
+- The tables are read right while others make and drop some: PostgreSQL
+  could fail with “could not open relation”, SQLite and others could miss
+  keys and relations of tables that had not changed, or show a table without
+  its columns.
+
 ## 0.5.0 — 2026-12-25
 
 The first release, a preview.  In it:

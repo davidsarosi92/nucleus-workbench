@@ -30,6 +30,7 @@ import 'notebook.dart';
 import 'plan.dart';
 import 'queries.dart';
 import 'palette.dart';
+import 'reaching.dart';
 import 'result_chart.dart';
 import 'results.dart';
 import 'server.dart';
@@ -808,7 +809,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
   Future<void> _trust(String fingerprint) async {
     final ssh = w.target!['ssh']! as Map;
     try {
-      await Core.slow({'op': 'ssh_trust', 'host': ssh['host'], 'port': ssh['port'], 'fingerprint': fingerprint});
+      await trustServer(ssh, fingerprint);
       w.reconnect();
     } on CoreError catch (e) {
       if (mounted) fail(context, e.message);

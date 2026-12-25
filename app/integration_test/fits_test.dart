@@ -34,6 +34,8 @@ import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
+import 'package:workbench/reaching.dart';
+import 'package:workbench/types.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/updates.dart';
@@ -205,6 +207,26 @@ void main() {
         'new connection, other database',
         (c) => showConnectionForm(c, app),
         then: () => t.tap(find.text('Other database')),
+      );
+      await dialog(
+        'new connection, not reached',
+        (c) => showConnectionForm(c, app),
+        then: () async {
+          await t.enterText(find.widgetWithText(TextField, 'Port'), '1');
+          await t.tap(find.text('Test connection'));
+          await t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty);
+        },
+      );
+      await dialog(
+        'a saved connection, not reached',
+        (c) => openPage(
+          c,
+          app,
+          'Behind a rather long name',
+          target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'},
+          edit: () {},
+        ),
+        then: () => t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty),
       );
       await dialog('edit connection', (c) => showConnectionForm(c, app, edit: app.saved.first));
       await dialog(
@@ -609,6 +631,22 @@ void main() {
           },
         );
       }
+      await dialog(
+        'designer, a type being chosen',
+        (c) => DesignerPage.show(c, app, w, plan: drawn()),
+        then: () async {
+          await t.pump(const Duration(milliseconds: 300));
+          designer().addTable(const Offset(0, 300));
+          await t.pump(const Duration(milliseconds: 100));
+          final line = find.descendant(of: find.byType(DesignerPage), matching: find.byType(TextField));
+          await t.enterText(line, 'with_a_type');
+          await t.testTextInput.receiveAction(TextInputAction.done);
+          await t.pump(const Duration(milliseconds: 100));
+          await t.enterText(line, 'since ');
+          await t.pump(const Duration(milliseconds: 300));
+          expect(find.byType(TypeList), findsOneWidget);
+        },
+      );
       await dialog(
         'designer, a relation chosen',
         (c) => DesignerPage.show(c, app, w, plan: drawn()),

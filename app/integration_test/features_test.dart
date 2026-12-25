@@ -29,7 +29,9 @@ import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/notebook.dart';
 import 'package:workbench/ollama.dart';
+import 'package:workbench/reaching.dart';
 import 'package:workbench/similar.dart';
+import 'package:workbench/types.dart';
 import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
@@ -280,6 +282,96 @@ void main() {
       Navigator.pop(t.element(find.byType(ConnectionForm)));
       await t.pump(const Duration(milliseconds: 400));
     }
+  });
+
+  testWidgets('what cannot be reached opens no page', (t) async {
+    await start(t);
+    final app = t.app;
+    Finder field(String label) => find.widgetWithText(TextField, label);
+    // Into a field that lost the keyboard to a button.
+    Future<void> type(String label, String text) async {
+      await t.reach(field(label));
+      await t.enterText(field(label), text);
+      await t.pump();
+    }
+
+    Future<void> tap(String what) async {
+      await t.reach(find.text(what));
+      await t.pump();
+    }
+
+    // A new one: tried, and why not is said in the form.
+    unawaited(showConnectionForm(t.element(find.byType(Home)), app));
+    await t.pumpUntilSettled();
+    await type('Port', '1');
+    await tap('Test connection');
+    await t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty);
+    expect((app.open.length, app.saved.length), (0, 0));
+    await t.pumpUntilSettled();
+    // Something else is to be connected to: that was not tried.
+    await type('Port', '2');
+    await t.pump();
+    expect(find.byType(NoConnection), findsNothing);
+    for (final how in ['Connect once', 'Save and connect']) {
+      await tap(how);
+      await t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty);
+      expect((app.open.length, app.coming.length, app.saved.length), (0, 0, 0), reason: how);
+      expect(find.byType(ConnectionForm), findsOneWidget);
+    }
+    // It can be kept for when the server is there.
+    await type('Name', 'Later');
+    await tap('Save');
+    await t.until('it is saved', () => app.saved.length == 1);
+    await t.pumpUntilSettled();
+    expect(find.byType(ConnectionForm), findsNothing);
+
+    // From the list: no page either, and the way to the form.
+    await tap('Later');
+    await t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(app.open, isEmpty);
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Edit')));
+    await t.pumpUntilSettled();
+    expect(find.byType(ConnectionForm), findsOneWidget);
+    Navigator.pop(t.element(find.byType(ConnectionForm)));
+    await t.pumpUntilSettled();
+
+    // What is there answers, and opens its page.
+    final target = {'driver': 'local', 'path': ':memory:reach'};
+    final a = await t.runAsync(() => Core.slow({'op': 'try', 'target': target})) as Map;
+    expect(('${a['server']}'.contains('nucleus'), a['error']), (true, null));
+    final page = app.reach('There', target: target);
+    expect(app.open, isEmpty);
+    await t.until('its page', () => app.open.length == 1);
+    expect((await page).page, app.active);
+    // One that is given up opens none, and is not told of.
+    final given = app.reach('Given up', target: target);
+    app.giveUp(app.coming.keys.single);
+    expect((await given), (page: null, error: null));
+    await t.pump(const Duration(milliseconds: 300));
+    expect((app.open.length, app.coming.length), (1, 0));
+
+    // With a server at hand: what is right works, a wrong password does not.
+    const server = int.fromEnvironment('SERVER');
+    if (server > 0) {
+      app.show(null);
+      await t.pumpUntilSettled();
+      unawaited(showConnectionForm(t.element(find.byType(Home)), app));
+      await t.pumpUntilSettled();
+      await type('Port', '$server');
+      await type('Password', 'wrong');
+      await tap('Test connection');
+      await t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty);
+      await type('Password', 'nucleus');
+      await tap('Test connection');
+      await t.until('that it works', () => find.textContaining('It works: ').evaluate().isNotEmpty);
+      expect(app.open.length, 1);
+      await tap('Connect once');
+      await t.until('its page', () => app.open.length == 2);
+      await t.pumpUntilSettled();
+      expect(find.byType(ConnectionForm), findsNothing);
+    }
+    await app.forget(app.saved.single);
   });
 
   testWidgets('a table designed, changed, drawn and dropped', (t) async {
@@ -2047,7 +2139,32 @@ void main() {
     await t.tap(find.text('Add a table'));
     await t.pumpUntilSettled();
     await type('author');
-    await type('name text');
+    // Its type is one the database has: chosen, or typed; no other is taken.
+    await t.until('the types', () => !page.types.knows('strng'));
+    final line = find.descendant(of: find.byType(DesignerPage), matching: find.byType(TextField));
+    await type('name strng');
+    expect(page.plan.of('author')!.columns, hasLength(1));
+    expect(t.widget<TextField>(line).controller!.text, 'name strng');
+    expect(find.byType(TypeList), findsNothing);
+    ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
+    await t.enterText(line, 'name ');
+    await t.pumpUntilSettled();
+    expect(t.widget<TypeList>(find.byType(TypeList)).options.length, greaterThan(20));
+    await t.enterText(line, 'price num');
+    await t.pumpUntilSettled();
+    await t.tap(find.descendant(of: find.byType(TypeList), matching: find.text('numeric(12,2)')));
+    await t.pumpUntilSettled();
+    final typed = t.widget<TextField>(line).controller!;
+    expect((typed.text, typed.selection.textInside(typed.text)), ('price numeric(12,2)', '12,2'));
+    await t.enterText(line, 'name te');
+    await t.pumpUntilSettled();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.pump();
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpUntilSettled();
+    expect(typed.text, 'name text');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpUntilSettled();
     await type('');
     expect(find.byType(TextField), findsNothing);
     page.addTable(const Offset(420, 160));

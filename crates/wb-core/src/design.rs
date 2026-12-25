@@ -620,8 +620,71 @@ pub(crate) fn names(s: &mut dyn Session, kind: Kind) -> Result<Vec<String>, Fail
     Ok(texts(s, questions(kind).tables)?.into_iter().map(|mut r| r.remove(0)).collect())
 }
 
+/// Whether it failed since another session changed or dropped what was just
+/// being looked at.
+fn changed_meanwhile(kind: Kind, e: &Failure) -> bool {
+    let says = |all: &[&str]| all.iter().any(|x| e.message.contains(x));
+    match kind {
+        Kind::Nucleus => false,
+        // Its functions see what is there now, not what the query's snapshot
+        // has: internal errors, which name no more than a number.
+        Kind::Postgres => {
+            matches!(&*e.code, "42P01" | "42703" | "42704" | "42883")
+                || e.code == "XX000"
+                    && says(&["could not open relation", "cache lookup failed", "could not find tuple"])
+        }
+        Kind::Mysql | Kind::Mariadb => {
+            matches!(&*e.code, "42S02" | "40001") || says(&["definition has changed", "doesn't exist"])
+        }
+        // An object that is not there; chosen as a deadlock's victim.
+        Kind::Sqlserver => matches!(&*e.code, "S0002" | "42S02" | "40001"),
+        Kind::Oracle => says(&["ORA-08103", "ORA-00942", "ORA-04043", "ORA-01466"]),
+    }
+}
+
+/// `ask`, again when others changed something meanwhile: what it asks for is
+/// not of one moment, and with luck they are done by then.
+pub(crate) fn steady<T>(
+    s: &mut dyn Session,
+    kind: Kind,
+    mut ask: impl FnMut(&mut dyn Session) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    for n in 0..7 {
+        match ask(s) {
+            Err(e) if !e.lost && s.txn() != Txn::Failed && changed_meanwhile(kind, &e) => {
+                std::thread::sleep(std::time::Duration::from_millis(5 << n));
+            }
+            r => return r,
+        }
+    }
+    ask(s)
+}
+
+const WITHOUT_COLUMNS: &str = "SELECT c.relname::text FROM pg_class c \
+    WHERE c.relnamespace = quote_ident(current_schema())::regnamespace AND c.relkind IN ('r', 'p') \
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)";
+
 /// The tables of the schema names are looked up in.
 pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
+    let mut all = steady(s, kind, |s| read_once(s, kind))?;
+    let bare = |all: &[TableDesign]| all.iter().any(|t| t.columns.is_empty());
+    // Listed, but gone before the columns were asked for; it may have been
+    // made again since.
+    if bare(&all) {
+        all = steady(s, kind, |s| read_once(s, kind))?;
+    }
+    if bare(&all) {
+        // PostgreSQL has tables that are so for good.
+        let really = match kind {
+            Kind::Postgres => texts(s, WITHOUT_COLUMNS)?.concat(),
+            _ => Vec::new(),
+        };
+        all.retain(|t| !t.columns.is_empty() || really.contains(&t.name));
+    }
+    Ok(all)
+}
+
+fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
     let q = questions(kind);
     let mut tables: Vec<TableDesign> = texts(s, q.tables)?
         .into_iter()

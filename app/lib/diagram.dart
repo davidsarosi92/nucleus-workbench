@@ -24,6 +24,7 @@ import 'design.dart';
 import 'export.dart';
 import 'files.dart';
 import 'model.dart';
+import 'types.dart';
 import 'words.dart';
 import 'ui.dart';
 

@@ -12,6 +12,15 @@ a driver is added, a JDBC address.  Two need no server:
 - **Scratch database**: a nucleus in memory, gone when it is closed.
 - **Database in a folder…**: a nucleus kept on this computer.
 
+**Test connection** in the form says whether what you gave works, with the
+server that answered and how long it took, or why not; it keeps nothing.
+**Connect once** and **Save and connect** open a page only when they are
+connected: until then the form stays, with the reason in it.  What cannot be
+reached now can still be saved.  Opened from the list, a connection that is
+not reached says why, and offers to try again or to edit it.
+
+![A connection tested in its form](screenshots/desktop-form-tested.png)
+
 A saved connection can have a name, a star, and its password in the
 system's keychain.  For TLS a certificate authority and a client's
 certificate and key can be given.
@@ -370,6 +379,8 @@ columns.  A cell that cannot be changed says why when it is opened.
 - **+** designs a new table, and a table's ⋮ menu changes, empties or drops
   it.  The SQL is in sight before it runs, with a warning where data can be
   lost.
+  A column's type is chosen from those the database has, or typed: one it
+  does not have is told of under the field.
 - **Diagram** draws the schema.  Tables can be dragged, found, and one's
   relations lit; it is saved as SVG or PNG.
 - **Design a diagram…** is paper for a schema that is not there yet, or not
@@ -466,7 +477,10 @@ one.  The database stays as it is until you apply the plan.
 
 - **Tables**: the button at the top, or a double click on the paper.  Type
   its name, then a field on each line, as `price numeric(12,2)`; an empty
-  line ends it.
+  line ends it.  Once a field has a name, the types are offered under it, to
+  be tapped or chosen with the arrow keys: the usual ones, those made in the
+  database (an enum with its values), and the rest it has.  Typing narrows
+  them; a type the database does not have is not taken.
 - **Fields**: a double click on one renames or retypes it.  What refers to it
   follows.
 - **Relations**: draw a line with the mouse from one field to another; from

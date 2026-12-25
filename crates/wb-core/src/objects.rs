@@ -219,7 +219,7 @@ fn kind_of(s: &dyn Session) -> Result<Kind, Failure> {
 pub fn list(s: &mut dyn Session) -> Result<Vec<Object>, Failure> {
     let kind = kind_of(s)?;
     let syntax = s.caps().syntax;
-    let mut all: Vec<Object> = texts(s, question(kind))?
+    let mut all: Vec<Object> = crate::design::steady(s, kind, |s| texts(s, question(kind)))?
         .into_iter()
         .map(|r| {
             let mut r = r.into_iter();

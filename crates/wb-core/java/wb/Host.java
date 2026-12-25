@@ -147,11 +147,36 @@ public final class Host {
                         } catch (Throwable t) {
                             System.err.println("cancel: " + t);
                         }
+                        insist(s, n);
                     }
                 }
                 default -> throw new IOException("request " + op);
             }
         }
+    }
+
+    /**
+     * Cancels again while the same statement still runs: a driver drops the
+     * one that comes just before it has begun.
+     */
+    private void insist(Statement s, long n) {
+        Thread again = new Thread(() -> {
+            for (long pause = 250; ; pause = Math.min(pause * 2, 4000)) {
+                try {
+                    Thread.sleep(pause);
+                    synchronized (running) {
+                        if (number != n || statement != s) return;
+                    }
+                    s.cancel();
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Throwable t) {
+                    System.err.println("cancel: " + t);
+                }
+            }
+        }, "insist");
+        again.setDaemon(true);
+        again.start();
     }
 
     /** Stops what runs, closes the connection and ends: soon, whatever the driver does. */
@@ -509,15 +534,51 @@ public final class Host {
         void ask() throws SQLException;
     }
 
+    /**
+     * Asked again when it fails: another session may have dropped a table
+     * just then.  In a transaction that a failure would end, only back to
+     * where it was.
+     */
+    private void asked(Question q) throws SQLException {
+        for (int left = 5;; left--) {
+            Savepoint before = inBlock && readsInTransaction && !failed ? connection.setSavepoint() : null;
+            try {
+                q.ask();
+                if (before != null) connection.releaseSavepoint(before);
+                return;
+            } catch (SQLException e) {
+                if (connection.isClosed()) throw e;
+                if (before != null) connection.rollback(before);
+                if (left == 0 || failed || e instanceof SQLFeatureNotSupportedException) throw e;
+            }
+            try {
+                Thread.sleep(5L << (5 - left));
+            } catch (InterruptedException e) {
+                throw new SQLException(e);
+            }
+        }
+    }
+
     /** What a driver cannot tell is left out, not the end of all the rest. */
     private boolean told(Question q) throws SQLException {
         try {
-            q.ask();
+            asked(q);
             return true;
         } catch (SQLException | RuntimeException | LinkageError e) {
             if (connection.isClosed()) throw e;
             return false;
         }
+    }
+
+    /** Whether the table is there still; yes, if that cannot be told. */
+    private boolean there(DatabaseMetaData m, String catalog, String schema, String name) throws SQLException {
+        boolean[] found = {false};
+        return !told(() -> {
+            found[0] = false;
+            try (ResultSet r = m.getTables(catalog, schema, name, null)) {
+                while (r.next()) found[0] |= name.equals(r.getString("TABLE_NAME"));
+            }
+        }) || found[0];
     }
 
     /** Drivers have words of their own for what can be read from. */
@@ -526,6 +587,23 @@ public final class Host {
         String k = kind.toUpperCase(Locale.ROOT);
         return (k.contains("TABLE") || k.contains("VIEW")) && !k.contains("SYSTEM") && !k.contains("TOAST")
             && !k.contains("TEMPORARY");
+    }
+
+    /** The columns of those tables, after what they have. */
+    private void columns(DatabaseMetaData m, String catalog, String schema, String name,
+        Map<List<String>, List<String[]>> tables) throws SQLException {
+        Map<List<String>, List<String[]>> found = new HashMap<>();
+        try (ResultSet r = m.getColumns(catalog, schema, name, "%")) {
+            while (r.next()) {
+                found.computeIfAbsent(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")),
+                    k -> new ArrayList<>()).add(new String[] {
+                        r.getString("COLUMN_NAME"),
+                        r.getString("TYPE_NAME"),
+                        r.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls ? "" : "1",
+                    });
+            }
+        }
+        found.forEach((k, v) -> tables.computeIfPresent(k, (x, had) -> had.isEmpty() ? v : had));
     }
 
     private void catalog() throws Exception {
@@ -549,48 +627,54 @@ public final class Host {
         schemas.removeIf(this::hidden);
         String only = ownSchemaOnly ? home : null;
         Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
-        try (ResultSet r = m.getTables(here, only, "%", null)) {
-            while (r.next()) {
-                if (!readable(r.getString("TABLE_TYPE"))) continue;
-                if (r.getString("TABLE_SCHEM") != null && hidden(r.getString("TABLE_SCHEM"))) continue;
-                tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
-            }
-        }
-        told(() -> {
-            try (ResultSet r = m.getColumns(here, only, "%", "%")) {
+        asked(() -> {
+            tables.clear();
+            try (ResultSet r = m.getTables(here, only, "%", null)) {
                 while (r.next()) {
-                    List<String[]> t = tables.get(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")));
-                    if (t == null) continue;
-                    t.add(new String[] {
-                        r.getString("COLUMN_NAME"),
-                        r.getString("TYPE_NAME"),
-                        r.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls ? "" : "1",
-                    });
+                    if (!readable(r.getString("TABLE_TYPE"))) continue;
+                    if (r.getString("TABLE_SCHEM") != null && hidden(r.getString("TABLE_SCHEM"))) continue;
+                    tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
                 }
             }
         });
+        boolean columns = told(() -> columns(m, here, only, "%", tables));
+        // Listed, but gone before their columns were asked for; or made
+        // again since.
+        List<List<String>> bare = new ArrayList<>();
+        if (columns) tables.forEach((k, v) -> {
+            if (v.isEmpty()) bare.add(k);
+        });
+        for (List<String> k : bare.subList(0, Math.min(bare.size(), 100))) {
+            String schema = k.get(0), name = k.get(1);
+            if (!there(m, here, schema, name)) tables.remove(k);
+            else if (!told(() -> columns(m, here, schema, name, tables))) break;
+            else if (tables.get(k).isEmpty() && !there(m, here, schema, name)) tables.remove(k);
+        }
         Frame f = new Frame();
         Frame keys = new Frame();
         int[] foreign = {0};
         int asked = 0;
-        boolean primaries = true, relations = true;
+        // How many tables one after another it could not tell this of.
+        int noPrimary = 0, noForeign = 0;
         String current = databases ? here : home;
         if (fixedSchema) schemas.clear();
         f.text(current);
         f.number(schemas.size());
         for (String s : schemas) f.text(s);
-        f.number(tables.size());
+        Frame all = new Frame();
+        int count = 0;
         for (var t : tables.entrySet()) {
             String schema = t.getKey().get(0), name = t.getKey().get(1);
             Set<String> primary = new HashSet<>();
             // A question a table: not for thousands of them.
             if (asked++ < 500) {
-                primaries = primaries && told(() -> {
+                boolean p = noPrimary < 3 && told(() -> {
+                    primary.clear();
                     try (ResultSet r = m.getPrimaryKeys(here, schema, name)) {
                         while (r.next()) primary.add(r.getString("COLUMN_NAME"));
                     }
                 });
-                relations = relations && told(() -> {
+                boolean k = noForeign < 3 && told(() -> {
                     Frame own = new Frame();
                     int n = 0;
                     try (ResultSet r = m.getImportedKeys(here, schema, name)) {
@@ -606,17 +690,25 @@ public final class Host {
                     keys.writeBytes(own.toByteArray());
                     foreign[0] += n;
                 });
+                // The driver cannot tell, or this one table is gone: then
+                // the others are still asked about.
+                if ((noPrimary < 3 && !p || noForeign < 3 && !k) && !there(m, here, schema, name)) continue;
+                noPrimary = p ? 0 : noPrimary + 1;
+                noForeign = k ? 0 : noForeign + 1;
             }
-            f.text(schema == null || schema.equals(home) ? "" : schema);
-            f.text(name);
-            f.number(t.getValue().size());
+            count++;
+            all.text(schema == null || schema.equals(home) ? "" : schema);
+            all.text(name);
+            all.number(t.getValue().size());
             for (String[] c : t.getValue()) {
-                f.text(c[0]);
-                f.text(c[1]);
-                f.write(c[2].isEmpty() ? 0 : 1);
-                f.write(primary.contains(c[0]) ? 1 : 0);
+                all.text(c[0]);
+                all.text(c[1]);
+                all.write(c[2].isEmpty() ? 0 : 1);
+                all.write(primary.contains(c[0]) ? 1 : 0);
             }
         }
+        f.number(count);
+        all.writeTo(f);
         f.number(foreign[0]);
         keys.writeTo(f);
         f.send('T');

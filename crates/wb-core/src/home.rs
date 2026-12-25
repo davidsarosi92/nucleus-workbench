@@ -275,23 +275,32 @@ impl Home {
             .find(|c| c.id == id)
             .ok_or_else(|| Failure::lost("this connection is not saved any more"))?;
         let mut t = c.target;
-        let kept = |place: &str| {
-            let r = self.vault.get(place);
-            r.map_err(|e| Failure::lost(format!("the keychain did not give the password: {e}")))
-        };
-        let password = kept(id)?;
-        if let Some(ssh) = t.get_mut("ssh").and_then(|s| s.as_object_mut())
-            && let Some(s) = kept(&format!("{id}/ssh"))?
-        {
-            ssh.insert("secret".into(), s.into());
-        }
-        if let (Some(p), Some(t)) = (password, t.as_object_mut()) {
-            t.insert("password".into(), p.into());
-        }
+        self.complete(id, &mut t)?;
         let _ = lock(&self.db)
             .client()
             .execute("UPDATE connections SET last_used = now() WHERE id = $1", &[Value::Text(id.into())]);
         serde_json::from_value(t).map_err(|e| Failure::lost(e.to_string()))
+    }
+
+    /// Gives `t` the secrets kept for the connection, but for those it has.
+    pub fn complete(&self, id: &str, t: &mut serde_json::Value) -> Result<(), Failure> {
+        let kept = |place: &str| {
+            let r = self.vault.get(place);
+            r.map_err(|e| Failure::lost(format!("the keychain did not give the password: {e}")))
+        };
+        if let Some(ssh) = t.get_mut("ssh").and_then(|s| s.as_object_mut())
+            && !ssh.contains_key("secret")
+            && let Some(s) = kept(&format!("{id}/ssh"))?
+        {
+            ssh.insert("secret".into(), s.into());
+        }
+        if let Some(t) = t.as_object_mut()
+            && !t.contains_key("password")
+            && let Some(p) = kept(id)?
+        {
+            t.insert("password".into(), p.into());
+        }
+        Ok(())
     }
 
     /// The queries kept, by name.

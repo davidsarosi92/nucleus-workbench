@@ -285,6 +285,9 @@ class LogEntry {
 final themeMode = ValueNotifier(ThemeMode.system);
 
 /// Everything open: the connections at work, those saved, the log.
+/// A page that is connected, or why there is none.
+typedef Reached = ({Workspace? page, Map<String, dynamic>? error});
+
 class AppState extends ChangeNotifier {
   final List<Workspace> open = [];
 
@@ -606,6 +609,47 @@ class AppState extends ChangeNotifier {
         address;
   }
 
+  /// Asked for, and not connected yet: no pages so far.
+  final coming = <Workspace, Completer<Reached>>{};
+
+  /// As [connect], but there is a page only once it is connected. Neither a
+  /// page nor an error: it was given up.
+  Future<Reached> reach(String name, {Map<String, Object?>? target, String? saved, void Function(Workspace)? started}) {
+    final w = _make(name, target: target, saved: saved);
+    final done = coming[w] = Completer();
+    late final VoidCallback look;
+    look = () {
+      if (const {'connecting', 'none'}.contains(w.linkState)) return;
+      w.removeListener(look);
+      if (coming.remove(w) == null) return;
+      if (w.linkState == 'lost') {
+        final error = (w.link!['error'] as Map?)?.cast<String, dynamic>();
+        done.complete((page: null, error: error ?? {'message': tr('The connection is closed')}));
+        scheduleMicrotask(w.dispose);
+      } else {
+        open.add(w);
+        _give(w);
+        active = w;
+        done.complete((page: w, error: null));
+        touch();
+      }
+      notifyListeners();
+    };
+    w.addListener(look);
+    started?.call(w);
+    notifyListeners();
+    return done.future;
+  }
+
+  /// Waits for it no longer.
+  void giveUp(Workspace w) {
+    final done = coming.remove(w);
+    if (done == null) return;
+    done.complete((page: null, error: null));
+    scheduleMicrotask(w.dispose);
+    if (!_disposed) notifyListeners();
+  }
+
   Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch}) {
     final w = _add(name, target: target, saved: saved, branch: branch);
     _give(w);
@@ -616,14 +660,18 @@ class AppState extends ChangeNotifier {
   }
 
   Workspace _add(String name, {Map<String, Object?>? target, String? saved, String? branch, bool asleep = false}) {
-    final base = branch == null ? name : '$name · $branch';
-    var title = base;
-    for (var n = 2; open.any((w) => w.title == title); n++) {
-      title = '$base ($n)';
-    }
-    final w = Workspace(this, name, title, target: target, saved: saved, branch: branch, asleep: asleep);
+    final w = _make(name, target: target, saved: saved, branch: branch, asleep: asleep);
     open.add(w);
     return w;
+  }
+
+  Workspace _make(String name, {Map<String, Object?>? target, String? saved, String? branch, bool asleep = false}) {
+    final base = branch == null ? name : '$name · $branch';
+    var title = base;
+    for (var n = 2; open.followedBy(coming.keys).any((w) => w.title == title); n++) {
+      title = '$base ($n)';
+    }
+    return Workspace(this, name, title, target: target, saved: saved, branch: branch, asleep: asleep);
   }
 
   void show(Workspace? w) {
@@ -654,7 +702,7 @@ class AppState extends ChangeNotifier {
     watches.dispose();
     timed.dispose();
     updates.dispose();
-    for (final w in open) {
+    for (final w in [...open, ...coming.keys]) {
       w.dispose();
     }
     super.dispose();

@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: 2026 Dávid Sárosi
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Connecting before there is a page: one that cannot be reached opens none.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'core.dart';
+import 'model.dart';
+import 'ui.dart';
+import 'words.dart';
+
+/// Takes the SSH server for the one with this [fingerprint] from now on.
+Future<void> trustServer(Map<Object?, Object?> ssh, String fingerprint) =>
+    Core.slow({'op': 'ssh_trust', 'host': ssh['host'], 'port': ssh['port'], 'fingerprint': fingerprint});
+
+/// Whether an SSH server that was never seen is what stands in the way.
+bool asksForTrust(Map<String, dynamic> error) => error['code'] == 'ssh_unknown_server';
+
+/// Why there is no connection.
+class NoConnection extends StatelessWidget {
+  const NoConnection(this.error, {super.key});
+  final Map<String, dynamic> error;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Wrong('${error['message']}'),
+      if (asksForTrust(error))
+        Hint(
+          tr(
+            'Compare it with the one whoever runs the server gave you. Trusted once, it is asked about again only if it changes: then someone may be in between.',
+          ),
+        )
+      else if (error['hint'] case final String hint)
+        Hint(hint),
+    ],
+  );
+}
+
+/// A page on the [saved] connection or [target], once it is connected; if it
+/// cannot be, why, and what can be done.
+Future<void> openPage(
+  BuildContext context,
+  AppState app,
+  String name, {
+  SavedConnection? saved,
+  Map<String, Object?>? target,
+  VoidCallback? edit,
+}) async {
+  // What was clicked may be gone by then.
+  final home = Navigator.of(context).context;
+  while (true) {
+    final (:page, :error) = await app.reach(name, saved: saved?.id, target: target);
+    if (page != null || error == null || !home.mounted) return;
+    final trust = asksForTrust(error);
+    final how = await showDialog<String>(
+      context: home,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(tr('No connection to “{0}”', [name])),
+        content: NoConnection(error),
+        actions: [
+          cancelButton(context),
+          if (edit != null) OtherButton(tr('Edit'), () => Navigator.pop(context, 'edit')),
+          MainButton(trust ? tr('Trust it and connect') : tr('Try again'), () => Navigator.pop(context, 'again')),
+        ],
+      ),
+    );
+    if (how == 'edit') return edit!();
+    if (how != 'again') return;
+    if (trust) {
+      try {
+        await trustServer((saved?.target ?? target!)['ssh']! as Map, '${error['hint']}');
+      } on CoreError catch (e) {
+        if (home.mounted) fail(home, e.message);
+        return;
+      }
+    }
+  }
+}

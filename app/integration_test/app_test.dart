@@ -170,12 +170,12 @@ void main() {
     expect(app.saved.map((c) => c.name), ['two', 'one']);
     expect(find.text('Favourites'), findsOneWidget);
     await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('one')));
-    await t.pump();
+    await t.until('its page', () => app.open.length == 1);
     final one = t.workspace;
     app.show(null);
     await t.pump();
     await t.tap(find.descendant(of: find.byType(ConnectionsPage), matching: find.text('two')));
-    await t.pump();
+    await t.until('its page', () => app.open.length == 2);
     final two = t.workspace;
     expect(app.open, [one, two]);
     await t.until('both', () => one.linkState == 'ready' && two.linkState == 'ready');

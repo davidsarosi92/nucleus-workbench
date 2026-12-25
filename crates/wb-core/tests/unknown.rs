@@ -139,12 +139,15 @@ fn works(i: usize, one: &str) {
     let many = |n: usize| (0..n).map(|i| format!("{digits} t{i}")).collect::<Vec<_>>().join(", ");
     let (_, s) = run(&c, &format!("SELECT t0.d, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' AS x FROM {}", many(5)));
     assert_eq!((s.phase, s.count), (Phase::Done, 100_000), "{url}: {:?}", s.error);
-    let r = c.run(&format!("SELECT sum(t0.d * t1.d) FROM {}", many(12)), 0);
-    until("its work", || r.status().phase != Phase::Queued);
-    std::thread::sleep(Duration::from_millis(300));
-    c.cancel(&r);
-    until("the stop", || r.status().phase.over());
-    assert_eq!(r.status().phase, Phase::Cancelled, "{url}: {:?}", r.status().error);
+    // At any moment: also just as its driver begins with it.
+    for wait in [300, 0, 1, 2, 3, 5, 8, 12, 20] {
+        let r = c.run(&format!("SELECT sum(t0.d * t1.d) FROM {}", many(12)), 0);
+        until("its work", || r.status().phase != Phase::Queued);
+        std::thread::sleep(Duration::from_millis(wait));
+        c.cancel(&r);
+        until("the stop", || r.status().phase.over());
+        assert_eq!(r.status().phase, Phase::Cancelled, "{url}, {wait} ms: {:?}", r.status().error);
+    }
     assert_eq!(run(&c, "SELECT 7").1.phase, Phase::Done, "{url}");
 
     // And its tables can be had elsewhere.
