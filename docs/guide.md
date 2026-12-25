@@ -333,7 +333,8 @@ not asked again.  What is copied and exported is what is shown.
 
 ### Following relations
 
-Open a cell — right-click it, press ⇧Enter, or hold it on a phone.  Where
+Open a cell — **Open the value** in its right-click menu, ⇧Enter, or hold it on
+a phone.  Where
 the tables have foreign keys it offers **Its row in …** for the row the
 value refers to, and **Rows of … by …** for those that refer to it.  They
 come beside the result you came from, which is pinned.
@@ -342,8 +343,33 @@ come beside the result you came from, which is pinned.
 
 Double-click a cell, press Enter, or just type over it; Tab and Enter keep
 it and go on.  Delete marks a row to be deleted, **Add a row** adds one: a
-cell left alone there gets its default.  A long value, `NULL`, and
-everything on a phone is changed in the sheet a cell opens.
+cell left alone there gets its default.  A long value, and everything on a
+phone, is changed in the sheet a cell opens.
+
+**`NULL` and an empty text** are two things: `NULL` is written in the cell in
+grey, an empty text leaves it blank.  Right-click a cell, or several that are
+selected, for **Set to NULL** (⌘0), **Empty text** (⌘⌫) and **As it was**; in
+a new row that is **Back to its default**.  On a phone they are in the cell's
+sheet.  A column that cannot be `NULL`, or holds no text, is left as it is and
+named.
+
+![A new row by the query's WHERE, and what can be done with a cell](screenshots/desktop-new-row.png)
+
+**A new row starts with what the query asks for**, so that it is among its rows
+when it is run again.  A cell filled in so has a corner turned down, and is
+changed like any other.  Taken over from the `WHERE` is what is certain:
+
+| In the query | In the new row |
+|---|---|
+| `city = 'Pécs'`, `city IN ('Pécs')` | `Pécs` |
+| `active`, `active = true`; `NOT active` | `true`; `false` |
+| `deleted_at IS NULL` | `NULL` |
+| `customer_id = :id` | the value given for `:id` |
+| several with `AND` | each of them |
+| `price > 100`, `LIKE`, `IN` with several, anything with `OR` | left alone |
+
+The primary key is not filled in when the query gives all of it: that row is
+there already.  Nor is a column the query does not show.
 
 Nothing is sent until **Look over and save…**, which shows the statements
 first.  All of them are done or none.  A row is found again by its primary
@@ -671,6 +697,7 @@ choose a folder that only those may read who may read the data.
 | ⇧Enter | the cell's whole value, and where it leads |
 | Enter or F2, Delete, Esc | in the grid: change the cell, delete the row, leave it as it was |
 | ⇧ arrows, ⌘C, ⌘V, ⌘Z | in the grid: select, copy, paste cells, take back |
+| ⌘0, ⌘⌫ | in the grid: `NULL`, an empty text |
 | ⌘, | settings |
 
 ## Where things are

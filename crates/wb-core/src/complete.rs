@@ -35,7 +35,7 @@ pub struct Completion {
     pub items: Vec<Item>,
 }
 
-const KEYWORDS: &[&str] = &[
+pub(crate) const KEYWORDS: &[&str] = &[
     "SELECT",
     "FROM",
     "WHERE",

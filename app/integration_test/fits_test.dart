@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/cells.dart';
+import 'package:workbench/grid.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/assistant.dart';
 import 'package:workbench/compare.dart';
@@ -341,6 +343,11 @@ void main() {
       t.part.show(2);
       await look('rows changed and looked for');
       await dialog('a value changed', (c) => showValue(c, w, w.run!, 0, 1));
+      await dialog('a cell’s menu', (_) {
+        final grid = t.element(find.byType(DataGrid).first);
+        final at = (grid.findRenderObject()! as RenderBox).localToGlobal(const Offset(120, 60));
+        showCellMenu(grid, w, w.run!, at, (0, 1), CellRange((0, 1), (0, 1))).ignore();
+      });
       await dialog('changes looked over', (c) {
         w.setCell(w.run!, w.rowsOf(w.run), 0, '123456');
         lookOver(c, w, w.run!).ignore();

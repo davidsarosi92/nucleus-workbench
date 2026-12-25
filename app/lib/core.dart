@@ -145,6 +145,11 @@ abstract final class Core {
   /// it cannot be changed.
   static Map<String, dynamic> source(int run, String sql) =>
       _ask({'op': 'source', 'run': run, 'sql': sql}) as Map<String, dynamic>;
+
+  /// What a new row must have to be among those [sql] selects.
+  static Map<int, String?> given(int run, String sql) => {
+    for (final v in _ask({'op': 'given', 'run': run, 'sql': sql}) as List) (v as List)[0] as int: v[1] as String?,
+  };
   static Map<String, dynamic> connection(int conn) => _ask({'op': 'conn', 'conn': conn}) as Map<String, dynamic>;
   static Map<String, dynamic> catalog(int conn) => _ask({'op': 'catalog', 'conn': conn}) as Map<String, dynamic>;
   static void refresh(int conn) => _ask({'op': 'refresh', 'conn': conn});

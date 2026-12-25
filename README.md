@@ -65,7 +65,8 @@ Each update is checked against a key built into the app.
   **Or drawn first**: tables, fields and relations put on paper with the mouse
   or by taps, each with its properties beside it, kept as a file, and applied
   when they are right.
-- **Rows changed in place**: type over a cell, add or delete rows, look at
+- **Rows changed in place**: type over a cell, set it to `NULL`, add or delete
+  rows — a new one starts with what the query's `WHERE` asks for — look at
   the SQL, and all of it is saved or none.  Results are filtered and
   searched without asking the server again.
 - **Data moved**: CSV, Excel and JSON files imported, the types found out;

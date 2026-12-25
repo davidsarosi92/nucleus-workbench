@@ -2,6 +2,15 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## 0.5.2 — 2026-12-25
+
+- A new row starts with what the query's `WHERE` asks for: `city = 'Pécs'`
+  fills the city in.  Such a cell is marked, and changed like any other.
+- A cell's right-click menu: open, copy, paste, **Set to NULL** (⌘0), **Empty
+  text** (⌘⌫) and **As it was**, for all the cells that are selected.  On a
+  phone they are in the cell's sheet.
+- `ORDER` has a keyword's colour in the editor, as the others.
+
 ## 0.5.1 — 2026-12-25
 
 - **Test connection** in the form of a connection: whether what was given

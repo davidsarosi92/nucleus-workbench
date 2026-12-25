@@ -13,6 +13,8 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/edits.dart';
+import 'package:workbench/cells.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/assistant.dart';
 import 'package:workbench/compare.dart';
@@ -397,6 +399,30 @@ void main() {
       }
       app.show(app.open.firstWhere((w) => w.tour == null && w.tables.any((x) => x.name == 'customers')));
       await t.pump(const Duration(milliseconds: 300));
+      // A new row by the query's WHERE, and a cell's menu.
+      await t.run("SELECT id, name, city FROM customers WHERE city = 'Pécs' ORDER BY id LIMIT 6");
+      final fresh = t.workspace;
+      t.part.show(2);
+      await t.pump(const Duration(milliseconds: 300));
+      addRow(t.element(find.byType(DataGrid)), fresh);
+      final last = fresh.rowsOf(fresh.run);
+      fresh.setCell(fresh.run!, last, 0, '200001');
+      fresh.setCell(fresh.run!, last, 1, 'Kiss Anna');
+      fresh.setCells(fresh.run!, CellRange((1, 2), (1, 2)), Emptied.nothing);
+      fresh.setCells(fresh.run!, CellRange((2, 1), (2, 1)), Emptied.text);
+      await t.pump(const Duration(milliseconds: 600));
+      if (!small(t.element(find.byType(WorkspaceView)))) {
+        final on = t.element(find.byType(DataGrid));
+        final where = t.getTopLeft(find.byType(DataGrid)) + const Offset(700, 60);
+        showCellMenu(on, fresh, fresh.run!, where, (last, 2), CellRange((last, 2), (last, 2))).ignore();
+        await t.pump(const Duration(milliseconds: 500));
+      }
+      await shot('new-row');
+      if (!small(t.element(find.byType(WorkspaceView)))) {
+        Navigator.of(t.element(find.byType(DataGrid))).pop();
+        await t.pump(const Duration(milliseconds: 500));
+      }
+      fresh.discardEdits(fresh.run!);
       await t.run('SELECT id, name, city FROM customers ORDER BY id LIMIT 200');
       final changed = t.workspace;
       changed.toggleFilter(changed.run!);

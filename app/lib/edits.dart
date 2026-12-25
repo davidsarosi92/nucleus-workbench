@@ -4,6 +4,9 @@
 /// Changes to a result's rows that are not in the database yet.
 library;
 
+/// What cells are emptied to: `NULL`, a text of no letters, or not at all.
+enum Emptied { nothing, text, asWas }
+
 class Edits {
   /// [source]: what each column of the result is in the table; null: computed.
   Edits(this.table, this.source, this.rows);
@@ -15,6 +18,10 @@ class Edits {
   final _changed = <int, Map<int, String?>>{};
   final _deleted = <int>{};
   final _added = <Map<int, String?>>[];
+
+  /// Of the rows added, what is there by the query's WHERE and not by hand.
+  final _given = Map<Map<int, String?>, Set<int>>.identity();
+  bool isGiven(int row, int column) => isAdded(row) && (_given[_of(row)]?.contains(column) ?? false);
 
   /// Grows with each change.
   int revision = 0;
@@ -61,7 +68,9 @@ class Edits {
   bool has(int row, int column) => _of(row)?.containsKey(column) ?? false;
   String? value(int row, int column) => _of(row)?[column];
 
-  void set(int row, int column, String? value) {
+  void set(int row, int column, String? value) => step(() => _set(row, column, value));
+  void _set(int row, int column, String? value) {
+    _taken(row, column);
     final had = has(row, column), was = this.value(row, column);
     _put(row, column, value);
     _did(() => had ? _put(row, column, was) : _take(row, column));
@@ -70,11 +79,21 @@ class Edits {
 
   /// As it was, or for a new row its default.
   void unset(int row, int column) {
-    if (!has(row, column)) return;
+    if (has(row, column)) step(() => _unset(row, column));
+  }
+
+  void _unset(int row, int column) {
+    _taken(row, column);
     final was = value(row, column);
     _take(row, column);
     _did(() => _put(row, column, was));
     revision++;
+  }
+
+  /// It is the user's own from here on.
+  void _taken(int row, int column) {
+    final of = _given[_of(row)];
+    if (of != null && of.remove(column)) _did(() => of.add(column));
   }
 
   void _put(int row, int column, String? value) => (_of(row) ?? (_changed[row] = {}))[column] = value;
@@ -85,9 +104,11 @@ class Edits {
     if (of != null && of.isEmpty && !isAdded(row)) _changed.remove(row);
   }
 
-  /// The new row's number.
-  int add() {
-    _added.add({});
+  /// The new row's number; [given]: what it starts with.
+  int add([Map<int, String?> given = const {}]) {
+    final row = {...given};
+    if (row.isNotEmpty) _given[row] = {...row.keys};
+    _added.add(row);
     _did(_added.removeLast);
     revision++;
     return rows + _added.length - 1;

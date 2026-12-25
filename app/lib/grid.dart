@@ -37,6 +37,8 @@ class DataGrid extends StatefulWidget {
     this.onEdit,
     this.onChange,
     this.onDelete,
+    this.onEmpty,
+    this.onMenu,
     this.onCopy,
     this.onPaste,
     this.onDraw,
@@ -70,6 +72,12 @@ class DataGrid extends StatefulWidget {
 
   /// The delete key was pressed on rows.
   final void Function(CellRange)? onDelete;
+
+  /// Cells are to be NULL, or an empty text.
+  final void Function(CellRange, Emptied)? onEmpty;
+
+  /// The menu of what is selected is wanted at a place on the screen.
+  final void Function(Offset, int row, int column, CellRange)? onMenu;
 
   /// Several cells are to be copied; one alone is copied here.
   final void Function(CellRange)? onCopy;
@@ -268,6 +276,14 @@ class _DataGridState extends State<DataGrid> {
       widget.onUndo?.call();
       return KeyEventResult.handled;
     }
+    if (k == LogicalKeyboardKey.digit0 && command && widget.onEmpty != null) {
+      if (_range case final at?) widget.onEmpty!(at, Emptied.nothing);
+      return KeyEventResult.handled;
+    }
+    if ((k == LogicalKeyboardKey.delete || k == LogicalKeyboardKey.backspace) && command && widget.onEmpty != null) {
+      if (_range case final at?) widget.onEmpty!(at, Emptied.text);
+      return KeyEventResult.handled;
+    }
     if (k == LogicalKeyboardKey.keyC && command) {
       final range = _range;
       if (range != null && !range.single && widget.onCopy != null) {
@@ -450,8 +466,11 @@ class _DataGridState extends State<DataGrid> {
                 onSecondaryTapUp: (d) {
                   final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
                   if (cell == null) return;
-                  setState(() => _pick(cell));
-                  widget.onOpen(cell.$1, cell.$2);
+                  _focus.requestFocus();
+                  // On one of those selected: it is about all of them.
+                  if (!(_range?.has(cell.$1, cell.$2) ?? false)) setState(() => _pick(cell));
+                  if (widget.onMenu == null) return widget.onOpen(cell.$1, cell.$2);
+                  widget.onMenu!(d.globalPosition, cell.$1, cell.$2, _range!);
                 },
                 onLongPressStart: (d) {
                   final cell = (key.currentContext!.findRenderObject()! as _RenderGrid).cellAt(d.localPosition);
@@ -513,6 +532,12 @@ class _DataGridState extends State<DataGrid> {
                   _finish(keep: false);
                   _focus.requestFocus();
                 },
+                for (final (meta, control) in const [(true, false), (false, true)])
+                  SingleActivator(LogicalKeyboardKey.digit0, meta: meta, control: control): () {
+                    _finish(keep: false);
+                    _focus.requestFocus();
+                    if (_range case final at?) widget.onEmpty?.call(at, Emptied.nothing);
+                  },
                 const SingleActivator(LogicalKeyboardKey.tab): () => _next(0, 1),
                 const SingleActivator(LogicalKeyboardKey.tab, shift: true): () => _next(0, -1),
               },
@@ -920,6 +945,15 @@ class _RenderGrid extends RenderBox {
                 ? c.tertiaryContainer
                 : null;
             if (back != null) canvas.drawRect(Rect.fromLTWH(x, y, width, h), Paint()..color = back);
+            if (e.isGiven(r, i)) {
+              // By the query, not by hand: a corner turned down.
+              final corner = Path()
+                ..moveTo(x + width - 8, y)
+                ..lineTo(x + width, y)
+                ..lineTo(x + width, y + 8)
+                ..close();
+              canvas.drawPath(corner, Paint()..color = c.tertiary.withValues(alpha: 0.7));
+            }
           }
           if (_w.selected == (r, i)) {
             canvas.drawRect(Rect.fromLTWH(x, y, width, h), Paint()..color = c.primaryContainer);

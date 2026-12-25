@@ -904,6 +904,14 @@ class WorkspaceViewState extends State<WorkspaceView> {
             : w.cannotEdit(run);
         why == null ? w.toggleDeletedRows(run, rows) : say(context, tr('It cannot be deleted here: {0}', [why]));
       },
+      onEmpty: (at, to) {
+        w.focus(run);
+        emptyCells(context, w, run, at, to);
+      },
+      onMenu: (where, row, column, at) {
+        w.focus(run);
+        showCellMenu(context, w, run, where, (row, column), at);
+      },
       onCopy: (at) => copyCells(context, w, run, at),
       onPaste: (at) => pasteCells(context, w, run, at),
       onDraw: edits == null && w.cannotEdit(run) != null ? null : (from, to) => drawCells(context, w, run, from, to),

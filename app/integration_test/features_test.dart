@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'package:workbench/edits.dart';
+import 'package:flutter/gestures.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -519,6 +522,69 @@ void main() {
     await t.pumpAndSettle();
     app.close(w);
     await t.pump();
+  });
+
+  testWidgets('a new row as the query asks, NULL and an empty text', (t) async {
+    await t.pumpWidget(const WorkbenchApp());
+    await t.until('what is saved', () => t.app.trouble == null);
+    final w = t.app.scratch('W');
+    await t.run('CREATE TABLE people (id int PRIMARY KEY, name text, city text, active boolean, age int NOT NULL)');
+    await t.run("INSERT INTO people VALUES (1, 'Anna', 'Pécs', true, 30), (2, 'Béla', 'Pécs', true, 40)");
+    await t.until('the table', () => w.tables.isNotEmpty);
+    await t.run("SELECT * FROM people WHERE city = 'Pécs' AND active AND id > 0 ORDER BY id");
+    final run = w.run!;
+    final touch = small(t.element(find.byType(WorkspaceView)));
+
+    // The new row has what the query asks for, and it can be another.
+    addRow(t.element(find.byType(DataGrid)), w);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('Filled in from the query’s WHERE: city, active'), findsOneWidget);
+    final e = w.editsOf(run)!;
+    expect([for (var c = 0; c < 5; c++) e.has(2, c) ? e.value(2, c) : '-'], ['-', '-', 'Pécs', 'true', '-']);
+    expect([for (var c = 0; c < 5; c++) e.isGiven(2, c)], [false, false, true, true, false]);
+    w.setCell(run, 2, 2, 'Győr');
+    expect(e.isGiven(2, 2), isFalse);
+    w.undoEdit(run);
+    expect((e.value(2, 2), e.isGiven(2, 2)), ('Pécs', true));
+    w.setCell(run, 2, 0, '3');
+    w.setCell(run, 2, 4, '50');
+
+    // NULL and an empty text are two things.
+    CellRange cells(int top, int left, int bottom, int right) => CellRange((top, left), (bottom, right));
+    expect(w.setCells(run, cells(0, 1, 1, 1), Emptied.nothing), isNull);
+    expect((e.has(0, 1), e.value(0, 1), e.value(1, 1)), (true, null, null));
+    expect(w.setCells(run, cells(1, 1, 1, 1), Emptied.text), isNull);
+    expect(e.value(1, 1), '');
+    expect(w.setCells(run, cells(0, 4, 0, 4), Emptied.nothing), contains('age'));
+    expect(w.setCells(run, cells(0, 4, 0, 4), Emptied.text), contains('age'));
+    expect(e.has(0, 4), isFalse);
+    await t.pumpUntilSettled();
+    if (!touch) {
+      // By the mouse, and by the keys.
+      final at = t.getTopLeft(find.byType(DataGrid)) + const Offset(170, 44);
+      await t.tapAt(at, buttons: kSecondaryButton);
+      await t.pumpUntilSettled();
+      expect(find.text('Set to NULL'), findsOneWidget);
+      await t.tap(find.text('As it was'));
+      await t.pumpUntilSettled();
+      expect(e.has(0, 1), isFalse);
+      await t.tapAt(at);
+      await t.pump(const Duration(milliseconds: 400));
+      final key = Platform.isMacOS ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
+      await t.sendKeyDownEvent(key);
+      await t.sendKeyEvent(LogicalKeyboardKey.backspace);
+      expect(e.value(0, 1), '');
+      expect(e.isDeleted(0), isFalse);
+      await t.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await t.sendKeyUpEvent(key);
+      expect((e.has(0, 1), e.value(0, 1)), (true, null));
+    }
+    final script = (await w.editScript(run)).join('\n');
+    expect(script, contains('name = NULL WHERE id = 1'));
+    expect(script, contains("name = '' WHERE id = 2"));
+    expect(script, contains("'Pécs'"));
+    expect(await w.saveEdits(run), isNull);
+    await t.until('the new row', () => w.run != run && !w.running && w.rows == 3);
   });
 
   testWidgets('what the statements cost, on the server and from here', (t) async {

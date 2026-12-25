@@ -561,12 +561,15 @@ fn answer(q: &Value) -> Result<Value, String> {
             let at = (number("row")?, number("column")? as usize);
             json(&edit::related(db, &caps.syntax, &c.catalog(), text("sql")?, &set, at)?)
         }
-        "source" | "edit_script" | "edit_apply" => {
+        "source" | "given" | "edit_script" | "edit_apply" => {
             let (id, _) = run()?;
             let c = app().conns.get(&id).cloned().ok_or("the connection is closed")?;
             may_write(id)?;
             let set = shown(number("run")?).ok_or("no result")?;
             let caps = c.status().caps;
+            if text("op")? == "given" {
+                return Ok(json(&edit::given(text("sql")?, &caps.syntax, &c.catalog(), &set.columns)?));
+            }
             let of = edit::source(text("sql")?, &caps.syntax, &c.catalog(), &set.columns)?;
             if text("op")? == "source" {
                 return Ok(json(&of));

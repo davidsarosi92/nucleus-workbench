@@ -1210,6 +1210,54 @@ class Workspace extends ChangeNotifier {
   }
 
   void setCell(int r, int row, int column, String? value) => _edit(r, (e) => e.set(row, column, value));
+
+  /// Whether a column can have an empty text, which is not `NULL`.
+  bool textual(int r, int column) {
+    if (columnsOf(r)[column].numeric) return false;
+    final type = _editing(r).source[column]?['type_name'] as String? ?? '';
+    return RegExp(r'char|text|clob|string', caseSensitive: false).hasMatch(type);
+  }
+
+  /// Sets each cell of [at] that can be to `NULL`, to an empty text, or back
+  /// to what it was (in a new row: to its default). What is to be said of
+  /// it, if so.
+  String? setCells(int r, CellRange at, Emptied to) {
+    final why = cannotEdit(r);
+    if (why != null) return tr('It cannot be changed here: {0}', [why]);
+    if (at.rows > mostRows) return tr('At most {0} rows are changed at once.', [count(mostRows)]);
+    final names = <String>[];
+    _edit(r, (e) {
+      e.step(() {
+        for (var c = at.left; c <= at.right; c++) {
+          final can = switch (to) {
+            _ when !e.canChange(c) => false,
+            Emptied.nothing => e.source[c]!['nullable'] == true,
+            Emptied.text => textual(r, c),
+            Emptied.asWas => true,
+          };
+          if (!can) {
+            names.add(columnsOf(r)[c].name);
+            continue;
+          }
+          for (var row = at.top; row <= at.bottom; row++) {
+            if (e.isDeleted(row)) continue;
+            if (to == Emptied.asWas) {
+              e.unset(row, c);
+            } else {
+              e.set(row, c, to == Emptied.nothing ? null : '');
+            }
+          }
+        }
+      });
+    });
+    if (names.isEmpty) return null;
+    return switch (to) {
+      Emptied.nothing => tr('It cannot be NULL: {0}', [names.join(', ')]),
+      Emptied.text => tr('It holds no text: {0}', [names.join(', ')]),
+      Emptied.asWas => null,
+    };
+  }
+
   void toggleDeleted(int r, int row) => _edit(r, (e) => e.toggleDeleted(row));
 
   /// All of [rows] deleted, or, when they are already, none.
@@ -1398,7 +1446,8 @@ class Workspace extends ChangeNotifier {
   /// The new row's number.
   int addRow(int r) {
     late int at;
-    _edit(r, (e) => at = e.add());
+    final given = Core.given(r, results.firstWhere((x) => x.run == r).sql);
+    _edit(r, (e) => at = e.add(given));
     return at;
   }
 

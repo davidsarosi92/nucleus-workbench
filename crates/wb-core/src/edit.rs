@@ -217,6 +217,269 @@ fn origin<'a>(
     Ok((table, is))
 }
 
+/// What a new row must have to be among those `text` selects, by the result's
+/// column: what its WHERE says a column is.  Only what is certain (`a = 1`,
+/// `b IS NULL`, `c` alone, joined by AND), and never the whole key: that row
+/// is there already.
+pub fn given(
+    text: &str,
+    syntax: &Syntax,
+    catalog: &Catalog,
+    columns: &[ColumnInfo],
+) -> Result<Vec<(usize, Option<String>)>, String> {
+    let (table, is) = origin(text, syntax, catalog, columns, true)?;
+    let mut all: Vec<sql::Token> = Vec::new();
+    for t in sql::tokens_in(text, syntax).into_iter().filter(|t| t.kind != Kind::Comment) {
+        match all.last_mut() {
+            // `'it''s'` comes in two.
+            Some(l)
+                if l.kind == t.kind
+                    && l.span.end == t.span.start
+                    && matches!(t.kind, Kind::Text | Kind::Quoted) =>
+            {
+                l.span.end = t.span.end;
+            }
+            _ => all.push(t),
+        }
+    }
+    let mut depth = 0;
+    let mut from = None;
+    let mut to = all.len();
+    for (i, t) in all.iter().enumerate() {
+        match &text[t.span.clone()] {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            ";" if depth == 0 => to = to.min(i),
+            w if depth == 0 && t.kind == Kind::Word => {
+                let w = w.to_ascii_uppercase();
+                if from.is_none() && w == "WHERE" {
+                    from = Some(i + 1);
+                } else if from.is_some() && AFTER_TABLE.contains(&&*w) {
+                    to = to.min(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(from) = from else { return Ok(Vec::new()) };
+    let mut found = Vec::new();
+    Conditions { text, syntax, table }.read(&all[from..to.max(from)], &mut found);
+
+    let mut out: Vec<(&str, Option<String>)> = Vec::new();
+    let mut unclear: Vec<&str> = Vec::new();
+    for (name, v) in found {
+        match out.iter().find(|(n, _)| *n == name) {
+            Some((_, had)) if *had != v => unclear.push(name),
+            Some(_) => {}
+            None => out.push((name, v)),
+        }
+    }
+    out.retain(|(n, _)| !unclear.contains(n));
+    let key = |n: &str| table.columns.iter().any(|c| c.primary_key && c.name == n);
+    if table.columns.iter().filter(|c| c.primary_key).all(|c| out.iter().any(|(n, _)| *n == c.name)) {
+        out.retain(|(n, _)| !key(n));
+    }
+    Ok(out
+        .into_iter()
+        .filter_map(|(n, v)| Some((is.iter().position(|c| c.as_ref().is_some_and(|c| c.name == n))?, v)))
+        .collect())
+}
+
+struct Conditions<'a> {
+    text: &'a str,
+    syntax: &'a Syntax,
+    table: &'a Table,
+}
+
+impl<'a> Conditions<'a> {
+    fn part(&self, t: &sql::Token) -> &'a str {
+        &self.text[t.span.clone()]
+    }
+
+    fn word(&self, t: &sql::Token) -> String {
+        if t.kind == Kind::Word { self.part(t).to_ascii_uppercase() } else { String::new() }
+    }
+
+    /// Without the parentheses around all of it.
+    fn bare<'t>(&self, mut t: &'t [sql::Token]) -> &'t [sql::Token] {
+        while t.len() > 2 && self.part(&t[0]) == "(" {
+            let mut depth = 0;
+            let end = t.iter().position(|x| {
+                depth += match self.part(x) {
+                    "(" => 1,
+                    ")" => -1,
+                    _ => 0,
+                };
+                depth == 0
+            });
+            if end != Some(t.len() - 1) {
+                break;
+            }
+            t = &t[1..t.len() - 1];
+        }
+        t
+    }
+
+    fn read(&self, t: &[sql::Token], out: &mut Vec<(&'a str, Option<String>)>) {
+        let t = self.bare(t);
+        let mut depth = 0;
+        let mut between = false;
+        let mut ands = Vec::new();
+        for (i, x) in t.iter().enumerate() {
+            match self.part(x) {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                _ if depth > 0 => {}
+                _ => match &*self.word(x) {
+                    "OR" | "XOR" => return,
+                    "BETWEEN" => between = true,
+                    "AND" if between => between = false,
+                    "AND" => ands.push(i),
+                    _ => {}
+                },
+            }
+        }
+        if ands.is_empty() {
+            out.extend(self.one(t));
+            return;
+        }
+        let mut start = 0;
+        for end in ands.into_iter().chain([t.len()]) {
+            self.read(&t[start..end], out);
+            start = end + 1;
+        }
+    }
+
+    /// A single condition.
+    fn one(&self, t: &[sql::Token]) -> Option<(&'a str, Option<String>)> {
+        let yes = |v: bool| Some(if v { "true" } else { "false" }.to_string());
+        let logical = |c: &'a crate::driver::TableColumn| {
+            let ty = c.type_name.to_ascii_lowercase();
+            (ty.starts_with("bool") || ty == "bit" || ty == "bit(1)" || ty == "tinyint(1)")
+                .then_some(&*c.name)
+        };
+        if let Some(c) = self.column(t) {
+            return Some((logical(c)?, yes(true)));
+        }
+        if self.word(t.first()?) == "NOT" {
+            return Some((logical(self.column(self.bare(&t[1..]))?)?, yes(false)));
+        }
+        let mut depth = 0;
+        let at = t.iter().position(|x| {
+            depth += match self.part(x) {
+                "(" => 1,
+                ")" => -1,
+                _ => 0,
+            };
+            depth == 0 && (self.part(x) == "=" || matches!(&*self.word(x), "IS" | "IN"))
+        })?;
+        let (left, right) = (&t[..at], &t[at + 1..]);
+        match &*self.word(&t[at]) {
+            "IS" => {
+                let c = self.column(left)?;
+                match (right.len(), &*self.word(right.first()?)) {
+                    (1, "NULL") => Some((&c.name, None)),
+                    (1, "TRUE") => Some((logical(c)?, yes(true))),
+                    (1, "FALSE") => Some((logical(c)?, yes(false))),
+                    _ => None,
+                }
+            }
+            "IN" => Some((&self.column(left)?.name, Some(self.value(right)?))),
+            _ => match self.column(left) {
+                Some(c) => Some((&c.name, Some(self.value(right)?))),
+                None => Some((&self.column(right)?.name, Some(self.value(left)?))),
+            },
+        }
+    }
+
+    /// There is one table: what is before the dot can only be it.
+    fn column(&self, t: &[sql::Token]) -> Option<&'a crate::driver::TableColumn> {
+        let t = self.bare(t);
+        let named = |x: &sql::Token| matches!(x.kind, Kind::Word | Kind::Quoted);
+        let last = match t {
+            [x] if named(x) => x,
+            [o, dot, x] if named(o) && self.part(dot) == "." && named(x) => x,
+            _ => return None,
+        };
+        self.table.columns.iter().find(|c| match last.kind {
+            Kind::Quoted => unquoted(self.part(last)) == c.name,
+            _ => self.part(last).to_lowercase() == c.name.to_lowercase(),
+        })
+    }
+
+    /// A value written as it is; not one to be computed.
+    fn value(&self, t: &[sql::Token]) -> Option<String> {
+        let mut t = self.bare(t);
+        // `'x'::mood`
+        if let [rest @ .., a, b, ty] = t
+            && self.part(a) == ":"
+            && self.part(b) == ":"
+            && ty.kind == Kind::Word
+        {
+            t = self.bare(rest);
+        }
+        match t {
+            [x] => match (x.kind, &*self.word(x)) {
+                (Kind::Number, _) => Some(self.part(x).into()),
+                (Kind::Text, _) => self.plain(x),
+                (Kind::Quoted, _) if self.syntax.quotes.starts_with('`') && self.part(x).starts_with('"') => {
+                    self.plain(x)
+                }
+                (_, "TRUE") => Some("true".into()),
+                (_, "FALSE") => Some("false".into()),
+                _ => None,
+            },
+            [sign, x] if x.kind == Kind::Number && matches!(self.part(sign), "-" | "+") => {
+                Some(format!("{}{}", self.part(sign).trim_matches('+'), self.part(x)))
+            }
+            [w, x] if x.kind == Kind::Text => {
+                matches!(&*self.word(w), "DATE" | "TIME" | "TIMESTAMP" | "DATETIME" | "TIMESTAMPTZ" | "N")
+                    .then(|| self.plain(x))?
+            }
+            [cast, open, x, by, _, close]
+                if self.word(cast) == "CAST"
+                    && self.part(open) == "("
+                    && x.kind == Kind::Text
+                    && self.word(by) == "AS"
+                    && self.part(close) == ")" =>
+            {
+                self.plain(x)
+            }
+            _ => None,
+        }
+    }
+
+    /// A text without its quotes.
+    fn plain(&self, t: &sql::Token) -> Option<String> {
+        let s = self.part(t);
+        if s.starts_with('$') {
+            let tag = &s[..s.match_indices('$').nth(1)?.0 + 1];
+            return Some(s.strip_prefix(tag)?.strip_suffix(tag)?.into());
+        }
+        let quote = s.chars().next()?;
+        let mut from = s.get(1..)?.strip_suffix(quote)?.chars().peekable();
+        let mut out = String::new();
+        while let Some(c) = from.next() {
+            if c == '\\' && self.syntax.backslash {
+                match from.next()? {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    '0' => out.push('\0'),
+                    'b' | 'Z' => return None,
+                    c => out.push(c),
+                }
+            } else {
+                if c == quote {
+                    from.next_if_eq(&quote);
+                }
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+}
+
 /// Rows elsewhere that belong to a row of the result.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Related {
@@ -536,6 +799,78 @@ mod tests {
             let e = from(s, &["id"]).unwrap_err();
             assert!(e.contains(why), "{s}: {e}");
         }
+    }
+
+    #[test]
+    fn what_a_new_row_must_have() {
+        let c = |name: &str, ty: &str, key: bool| TableColumn {
+            name: name.into(),
+            type_name: ty.into(),
+            nullable: !key,
+            primary_key: key,
+        };
+        let table = |name: &str, columns| Table { schema: "public".into(), name: name.into(), columns };
+        let catalog = Catalog {
+            schema: "public".into(),
+            tables: vec![
+                table(
+                    "t",
+                    vec![
+                        c("id", "int", true),
+                        c("city", "text", false),
+                        c("active", "boolean", false),
+                        c("n", "int", false),
+                        c("day", "date", false),
+                    ],
+                ),
+                table("line", vec![c("a", "int", true), c("b", "int", true)]),
+            ],
+            ..Catalog::default()
+        };
+        let read = |syntax: &Syntax, table: &str, names: &[&str], rest: &str| {
+            let columns: Vec<_> = names
+                .iter()
+                .map(|n| ColumnInfo { name: (*n).into(), type_name: String::new(), numeric: false })
+                .collect();
+            given(&format!("SELECT * FROM {table} {rest}"), syntax, &catalog, &columns)
+                .unwrap()
+                .into_iter()
+                .map(|(i, v)| format!("{}={}", names[i], v.unwrap_or("NULL".into())))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let all = ["id", "city", "active", "n", "day"];
+        for (rest, is) in [
+            ("", ""),
+            ("WHERE city = 'Pécs'", "city=Pécs"),
+            ("x WHERE x.city = 'it''s' ORDER BY n = 5", "city=it's"),
+            ("WHERE 'a' = city AND active AND n = -5 LIMIT 3;", "city=a active=true n=-5"),
+            ("WHERE (n = (-5)) AND (NOT active AND city IS NULL)", "n=-5 active=false city=NULL"),
+            ("WHERE active IS TRUE AND city IN ('one')", "active=true city=one"),
+            ("WHERE day = DATE '2024-01-02' AND n = 1", "day=2024-01-02 n=1"),
+            ("WHERE day = CAST('2024-01-02' AS date)", "day=2024-01-02"),
+            ("WHERE city = 'x'::text AND active = false", "city=x active=false"),
+            ("WHERE city = $$it's$$", "city=it's"),
+            ("WHERE n BETWEEN 1 AND 5 AND city = 'a'", "city=a"),
+            // Not certain.
+            ("WHERE city = 'a' OR n = 1", ""),
+            ("WHERE n = 1 AND (city = 'a' OR city = 'b')", "n=1"),
+            ("WHERE n > 1 AND n >= 2 AND n <> 3 AND n != 4 AND city LIKE 'a%'", ""),
+            ("WHERE city IN ('a', 'b') AND n IN (SELECT a FROM line WHERE b = 2)", ""),
+            ("WHERE n = 1 AND n = 2 AND city = 'a'", "city=a"),
+            ("WHERE n = 1 + 1 AND lower(city) = 'a' AND city = upper('b')", ""),
+            ("WHERE city IS NOT NULL AND NOT n = 1 AND n AND city = NULL", ""),
+            ("WHERE EXISTS (SELECT 1 FROM line WHERE n = 5)", ""),
+            // The key: that row is there.
+            ("WHERE id = 5 AND city = 'a'", "city=a"),
+        ] {
+            assert_eq!(read(&Syntax::default(), "t", &all, rest), is, "{rest}");
+        }
+        assert_eq!(read(&Syntax::default(), "line", &["a", "b"], "WHERE a = 1"), "a=1");
+        assert_eq!(read(&Syntax::default(), "line", &["a", "b"], "WHERE a = 1 AND b = 2"), "");
+        let my = Db::Mysql.syntax();
+        assert_eq!(read(&my, "t", &all, r#"WHERE city = "a\\b\'c""#), "city=a\\b'c");
+        assert_eq!(read(&my, "t", &all, "WHERE `city` = 'x'"), "city=x");
     }
 
     #[test]

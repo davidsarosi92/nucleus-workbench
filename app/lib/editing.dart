@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'cells.dart';
 import 'core.dart';
+import 'edits.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
@@ -489,6 +490,28 @@ class _ValueSheetState extends State<ValueSheet> {
                       }),
                       child: Text(tr('Set to NULL')),
                     ),
+                  if (widget.w.textual(widget.run, widget.column))
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _null = false;
+                        _field.clear();
+                      }),
+                      child: Text(tr('Empty text')),
+                    ),
+                  if (widget.w.editsOf(widget.run)?.has(widget.row, widget.column) ?? false)
+                    TextButton(
+                      onPressed: () {
+                        widget.w.setCells(
+                          widget.run,
+                          CellRange((widget.row, widget.column), (widget.row, widget.column)),
+                          Emptied.asWas,
+                        );
+                        Navigator.pop(context);
+                      },
+                      child: Text(
+                        widget.row >= widget.w.rowsOf(widget.run) ? tr('Back to its default') : tr('As it was'),
+                      ),
+                    ),
                   TextButton(
                     onPressed: () async {
                       await pasteCells(
@@ -514,6 +537,74 @@ class _ValueSheetState extends State<ValueSheet> {
       ),
     );
   }
+}
+
+/// Cells to NULL, to an empty text, or back; and says which could not be.
+void emptyCells(BuildContext context, Workspace w, int run, CellRange at, Emptied to) {
+  if (w.setCells(run, at, to) case final why?) fail(context, why);
+}
+
+/// What can be done with the cells selected, at the mouse.
+Future<void> showCellMenu(
+  BuildContext context,
+  Workspace w,
+  int run,
+  Offset where,
+  (int, int) cell,
+  CellRange at,
+) async {
+  final screen = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final can = [
+    for (var c = at.left; c <= at.right; c++)
+      if (w.cannotEdit(run, c) == null) c,
+  ];
+  final e = w.editsOf(run);
+  final touched =
+      e != null &&
+      at.rows <= Workspace.mostRows &&
+      [for (var r = at.top; r <= at.bottom; r++) r].any((r) => can.any((c) => e.has(r, c)));
+  PopupMenuItem<VoidCallback> item(String text, VoidCallback? then, [String? keys]) => PopupMenuItem(
+    height: 36,
+    enabled: then != null,
+    value: then,
+    child: Row(
+      children: [
+        Expanded(child: Text(text)),
+        if (keys != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 24),
+            child: Text(keys, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.outline)),
+          ),
+      ],
+    ),
+  );
+  final mac = Theme.of(context).platform == TargetPlatform.macOS;
+  final command = mac ? '⌘' : 'Ctrl+';
+  void empty(Emptied to) => emptyCells(context, w, run, at, to);
+  final chosen = await showMenu<VoidCallback>(
+    context: context,
+    position: RelativeRect.fromSize(screen.globalToLocal(where) & Size.zero, screen.size),
+    items: [
+      item(tr('Open the value'), () => showValue(context, w, run, cell.$1, cell.$2), mac ? '⇧Enter' : 'Shift+Enter'),
+      item(tr('Copy'), () => copyCells(context, w, run, at), '${command}C'),
+      if (can.isNotEmpty) ...[
+        item(tr('Paste'), () => pasteCells(context, w, run, at), '${command}V'),
+        const PopupMenuDivider(),
+        item(
+          tr('Set to NULL'),
+          can.any((c) => w.nullable(run, c)) ? () => empty(Emptied.nothing) : null,
+          '${command}0',
+        ),
+        item(
+          tr('Empty text'),
+          can.any((c) => w.textual(run, c)) ? () => empty(Emptied.text) : null,
+          mac ? '⌘⌫' : 'Ctrl+Backspace',
+        ),
+        if (touched) item(e.isAdded(at.top) ? tr('Back to its default') : tr('As it was'), () => empty(Emptied.asWas)),
+      ],
+    ],
+  );
+  if (context.mounted) chosen?.call();
 }
 
 /// Several cells onto the clipboard, as spreadsheets take them.
@@ -563,5 +654,11 @@ void addRow(BuildContext context, Workspace w) {
   final run = w.run!;
   final why = w.cannotEdit(run);
   if (why != null) return fail(context, tr('No row can be added here: {0}', [why]));
-  w.addRow(run);
+  final row = w.addRow(run);
+  final e = w.editsOf(run)!, columns = w.columnsOf(run);
+  final given = [
+    for (var c = 0; c < columns.length; c++)
+      if (e.isGiven(row, c)) columns[c].name,
+  ];
+  if (given.isNotEmpty) say(context, tr('Filled in from the query’s WHERE: {0}', [given.join(', ')]));
 }

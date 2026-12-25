@@ -61,7 +61,7 @@
 | `session` | a thread for each connection, its queue, and the state that is read: phase, last sign of life, transaction |
 | `store` | a result under its budget; batches used least go to a spill file |
 | `sort` | a result in another order, runs merged from disk |
-| `filter`, `edit`, `guard` | rows of a result chosen; changed rows as statements, all or none; what writes, what is dangerous |
+| `filter`, `edit`, `guard` | rows of a result chosen; changed rows as statements, all or none, and what a new one must have by the query; what writes, what is dangerous |
 | `sql`, `colour`, `complete` | tokens and statements by dialect; what each word is, for the editor; suggestions |
 | `pretty` | SQL laid out; given back unchanged unless every token is still there |
 | `params` | `:name` in a statement, filled in as literals; queries as files; what is offered to be kept |
