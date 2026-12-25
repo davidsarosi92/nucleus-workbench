@@ -662,7 +662,8 @@ class NotebookPageState extends State<NotebookPage> {
             ],
           ),
           SizedBox(
-            height: (lines * 21.0 + 40).clamp(82.0, 360.0),
+            // For fingers the letters are larger, and a row of signs is below.
+            height: touch ? (lines * 26.0 + 84).clamp(136.0, 360.0) : (lines * 21.0 + 40).clamp(82.0, 360.0),
             child: SqlEditor(controller: c.text as SqlController, conn: w.conn, onRun: () => run(c), touch: touch),
           ),
           if (c.error != null || a != null)

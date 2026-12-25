@@ -87,6 +87,8 @@ through their makers' drivers.
 | ![A schema's diagram, one table's relations](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
 | ![A server's load, one session waiting for another](docs/screenshots/desktop-load.png) | ![Its sessions](docs/screenshots/desktop-who-waits.png) |
 | ![An AI agent's change waiting for a decision](docs/screenshots/desktop-agents.png) | ![Two schemas compared](docs/screenshots/desktop-compare.png) |
+| ![What the statements cost](docs/screenshots/desktop-statements.png) | ![A notebook: words, a statement and its chart](docs/screenshots/desktop-notebook.png) |
+| ![Rows alike, and what the index finds](docs/screenshots/desktop-alike.png) | ![A query asked for in words](docs/screenshots/desktop-ask-ai.png) |
 | ![A plan drawn](docs/screenshots/desktop-plan.png) | ![Dark](docs/screenshots/desktop-dark-server.png) |
 
 ## Databases

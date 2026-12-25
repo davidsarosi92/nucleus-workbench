@@ -231,6 +231,8 @@ be made in any other open database as well: there it stays.
 
 ### Notebooks
 
+![Words, a statement and its chart](screenshots/desktop-notebook.png)
+
 **New notebook…** (the File menu; ⋮ in a small window) is a page of words,
 statements and what they give, one under the other: a report that can be run
 again.  Click on words to write them; a statement has the editor's colours and
@@ -249,6 +251,8 @@ included, for someone without the database; what is
 [about people](#hidden-from-others) is left out of it if it is hidden.
 
 ### Rows alike
+
+![The nearest rows, and what the index finds of them](screenshots/desktop-alike.png)
 
 A table with a column of vectors (`vector`, `halfvec`) has **Rows alike…** in
 its menu, and so has the Query menu: the rows nearest to a row, to a vector, or
@@ -449,6 +453,8 @@ of its own, every two seconds while it is open.
   double-click a cell to see it whole.
 
 ### What statements cost
+
+![The statements that take the time](screenshots/desktop-statements.png)
 
 **Statements** on the page of the server shows where its time goes:
 
