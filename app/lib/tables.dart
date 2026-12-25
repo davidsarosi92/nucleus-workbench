@@ -13,6 +13,7 @@ import 'model.dart';
 import 'objects.dart';
 import 'server.dart';
 import 'past.dart';
+import 'similar.dart';
 import 'words.dart';
 import 'ui.dart';
 
@@ -322,6 +323,11 @@ class _TablesPanelState extends State<TablesPanel> {
                                       enabled: !w.running,
                                       value: () => showPast(context, w, t),
                                       child: Text(tr('As it was…')),
+                                    ),
+                                  if (w.hasVectors && t.columns.any((c) => isVector(c.type)))
+                                    PopupMenuItem(
+                                      value: () => SimilarPage.show(context, widget.app, w, t),
+                                      child: Text(tr('Rows alike…')),
                                     ),
                                   PopupMenuItem(
                                     value: () => DictionaryPage.show(context, w, table: t),

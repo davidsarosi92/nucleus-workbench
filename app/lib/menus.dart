@@ -30,6 +30,7 @@ import 'palette.dart';
 import 'queries.dart';
 import 'server.dart';
 import 'settings.dart';
+import 'similar.dart';
 import 'tour.dart';
 import 'watch.dart';
 import 'words.dart';
@@ -156,6 +157,7 @@ class Menus extends StatelessWidget {
           item(tr('Explain'), () => MoreMenu.explain(context, w!, measure: false), on: idle && w.canExplain),
           item(tr('Run and measure'), () => MoreMenu.explain(context, w!, measure: true), on: idle && w.canMeasure),
           item(tr('Examine'), () => MoreMenu.tell(context, w!.examine()), on: idle && w.canCheck),
+          item(tr('Rows alike…'), () => SimilarPage.show(context, app, w!), on: w?.hasVectors ?? false),
         ],
       ],
       'Schema': [

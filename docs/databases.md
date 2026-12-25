@@ -121,6 +121,7 @@ JDBC address begins:
 | `url`, `name`, `example` | how the address begins, what it is called, an example to show |
 | `syntax` | its quotes, whether `\` escapes, whether `#` begins a comment, whether it has blocks of statements, whether days are plain texts (`text_dates`), the words it lacks |
 | `explain`, `measure` | what goes before a statement to see its plan, and to run and measure it |
+| `vectors` | it orders rows by their vectors as pgvector does |
 | `system_schemas` | what is the database's own and not shown |
 | `reads_in_transaction`, `row_by_row` | what its driver needs to send rows as they come instead of all at once |
 | `session`, `kill` | how a statement is ended from another session, where the driver cannot |

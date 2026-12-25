@@ -35,6 +35,7 @@ import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/similar.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
@@ -88,7 +89,13 @@ void main() {
       'INSERT INTO a_table_with_a_very_long_name_for_a_narrow_panel SELECT i, i % 9 FROM generate_series(1, 20000) AS g(i)',
     );
     await t.until('the table', () => w.tables.isNotEmpty);
-    final table = w.tables.first;
+    await t.run('CREATE TABLE a_table_of_vectors (id int PRIMARY KEY, a_title_that_is_long text, v vector(2))');
+    await t.run(
+      "INSERT INTO a_table_of_vectors VALUES (1, 'one', '[1,0]'), (2, 'two', '[0,1]'), (3, 'three', '[1,1]')",
+    );
+    await t.until('its vectors', () => w.hasVectors);
+    final vectors = w.tables.firstWhere((t) => t.columns.any((c) => isVector(c.type)));
+    final table = w.tables.firstWhere((t) => t != vectors);
 
     final wrong = <String>{};
     var at = '';
@@ -416,6 +423,18 @@ void main() {
       await dialog(
         'why it failed',
         (c) => askAi(c, app, w, failed: (sql: 'SELECT nme FROM customers', error: 'there is no column nme')),
+      );
+      await dialog(
+        'rows alike',
+        (c) => SimilarPage.show(c, app, w, vectors),
+        then: () async {
+          final page = t.state<SimilarPageState>(find.byType(SimilarPage));
+          await t.until('a row to begin with', () => page.of.text.isNotEmpty);
+          await page.find();
+          expect(page.error, isNull);
+          await page.measure();
+          expect(page.error, isNull);
+        },
       );
       await dialog(
         'a notebook',

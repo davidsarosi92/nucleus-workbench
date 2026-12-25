@@ -1,7 +1,7 @@
 [
   {
     "url": "jdbc:postgresql:", "name": "PostgreSQL", "design": "postgres", "example": "jdbc:postgresql://host:5432/database",
-    "reads_in_transaction": true, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE"
+    "reads_in_transaction": true, "explain": "EXPLAIN", "measure": "EXPLAIN ANALYZE", "vectors": true
   },
   {
     "url": "jdbc:redshift:", "name": "Amazon Redshift", "example": "jdbc:redshift://host:5439/database",

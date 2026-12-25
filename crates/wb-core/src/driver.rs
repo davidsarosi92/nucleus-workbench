@@ -56,6 +56,10 @@ pub struct Caps {
     pub measure: Option<String>,
     /// What put before a query has it examined: findings and their fixes.
     pub check: Option<String>,
+    /// Rows can be ordered by how near their vectors are, as pgvector has it.
+    pub vectors: bool,
+    /// What lists the models that make a vector of a text.
+    pub models: Option<String>,
     /// Tables can be copied into it.
     pub receives: bool,
     /// Tables can be designed, by these rules.

@@ -37,6 +37,9 @@ pub struct Profile {
     pub explain: Option<String>,
     #[serde(default)]
     pub measure: Option<String>,
+    /// [`Caps::vectors`], once a table has such a column.
+    #[serde(default)]
+    pub vectors: bool,
     /// MySQL's way to stream. Its other, by cursors, gives a statement the
     /// answer to the one before it once a statement was interrupted
     /// (Connector/J 9.4).
@@ -90,6 +93,7 @@ pub struct Jdbc {
     number: Arc<AtomicU64>,
     explain: Option<String>,
     measure: Option<String>,
+    vectors: bool,
     /// What leads to the server.
     tunnel: Option<Tunnel>,
     types: HashMap<String, String>,
@@ -201,6 +205,7 @@ impl Jdbc {
             design: profile.design,
             explain: profile.explain,
             measure: profile.measure,
+            vectors: profile.vectors,
             tunnel: None,
         };
         let mut properties = profile.properties;
@@ -442,6 +447,7 @@ impl Session for Jdbc {
             receives: self.design.is_some(),
             explain: self.explain.clone(),
             measure: self.measure.clone(),
+            vectors: self.vectors,
             syntax: self.syntax.clone(),
             design: self.design.map(crate::design::Kind::rules),
             admin: self.design.map(|k| Arc::new(k.admin())),

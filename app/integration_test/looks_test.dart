@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/assistant.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
@@ -28,14 +30,18 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/notebook.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/similar.dart';
 import 'package:workbench/ui.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/status_bar.dart' show small;
+import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -808,6 +814,95 @@ void main() {
       Navigator.of(t.element(find.byType(CostsPage))).pop();
       await t.pump();
       await t.pump(const Duration(milliseconds: 500));
+      Future<void> settle() async {
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+      }
+
+      // A notebook: words, a chart and rows on one page.
+      NotebookPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await settle();
+      final book = t.state<NotebookPageState>(find.byType(NotebookPage));
+      book.cells[0].text.text = '# Where the clients are\n\nCounted from **clients**, whoever ordered at least once.\n\n- one bar is one city\n- run it again for today’s figures';
+      book.cells[1].text.text =
+          'SELECT city, count(*) AS clients\nFROM clients GROUP BY city ORDER BY clients DESC, city';
+      await book.runAll();
+      book.cells[1].plan = ChartPlan.guess(book.cells[1].answer!.columns);
+      await settle();
+      await shot('notebook');
+      book.cells.removeAt(0);
+      Navigator.of(t.element(find.byType(NotebookPage))).pop();
+      await settle();
+
+      // Rows alike, with an index and what it finds.
+      await t.run('CREATE TABLE songs (id int PRIMARY KEY, title text, mood vector(8))');
+      final chance = Random(7);
+      for (var from = 0; from < 3000; from += 500) {
+        await t.run(
+          'INSERT INTO songs VALUES ${[
+            for (var i = from + 1; i <= from + 500; i++) "($i, 'Song $i', '[${[for (var d = 0; d < 8; d++) (chance.nextDouble() * 2 - 1).toStringAsFixed(4)].join(',')}]')",
+          ].join(', ')}',
+        );
+      }
+      await t.run(
+        'CREATE INDEX songs_mood ON songs USING hnsw (mood vector_cosine_ops) WITH (m = 4, ef_construction = 16)',
+      );
+      await t.until('its vectors', () => w.hasVectors);
+      SimilarPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await settle();
+      final alike = t.state<SimilarPageState>(find.byType(SimilarPage));
+      await t.until('a row to begin with', () => alike.of.text.isNotEmpty);
+      await alike.find();
+      await alike.measure();
+      await settle();
+      await shot('alike');
+      Navigator.of(t.element(find.byType(SimilarPage))).pop();
+      await settle();
+
+      // An alert that has gone off, and one that waits.
+      for (final (name, sql, value) in [
+        ('Orders not sent for a day', 'SELECT 12 AS waiting', '10'),
+        ('Clients', 'SELECT count(*) AS clients FROM clients', '100'),
+      ]) {
+        app.watches.add(
+          Watch(
+            w: w,
+            name: name,
+            sql: sql,
+            column: sql.contains('waiting') ? 'waiting' : 'clients',
+            limit: Limit.above,
+            value: value,
+            every: const Duration(minutes: 5),
+          ),
+        );
+      }
+      await t.until('it goes off', () => app.watches.ringing.isNotEmpty);
+      WatchesPage.show(t.element(find.byType(WorkspaceView)), app).ignore();
+      await settle();
+      await shot('alerts');
+      Navigator.of(t.element(find.byType(WatchesPage))).pop();
+      await settle();
+      for (final x in [...app.watches.all]) {
+        app.watches.remove(x);
+      }
+      await settle();
+
+      // Asking an AI: what goes to it is told before it is sent.
+      await app.setAssistant(
+        const Assistant(on: true, address: 'http://localhost:11434', model: 'a-model-of-your-own'),
+      );
+      askAi(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await settle();
+      await t.enterText(
+        find.descendant(of: find.byType(AssistantForm), matching: find.byType(TextField)).first,
+        'Which cities have the most clients who ordered this month?',
+      );
+      await settle();
+      await shot('ask-ai');
+      Navigator.of(t.element(find.byType(AssistantForm))).pop();
+      await settle();
+      await app.setAssistant(const Assistant());
+      await settle();
       await t.run('SELECT nme FROM customers', phase: 'failed');
       await shot('error');
       t.part.show(0);

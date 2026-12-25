@@ -242,6 +242,20 @@ a notebook.  **Save as a page, with its results…** writes one HTML file, chart
 included, for someone without the database; what is
 [about people](#hidden-from-others) is left out of it if it is hidden.
 
+### Rows alike
+
+A table with a column of vectors (`vector`, `halfvec`) has **Rows alike…** in
+its menu, and so has the Query menu: the rows nearest to a row, to a vector, or
+— on nucleus, with a [model](https://github.com/davidsarosi92/nucleus) made —
+to a text.  It works on nucleus and on PostgreSQL with pgvector.
+
+An HNSW index is quick because it does not look at every row, so it can miss
+some.  The page says which index answered, how many of the truly nearest it
+found, and what both ways took.  **Measure the index** does that for 20 rows
+taken at random at every *reach* (`hnsw.ef_search`): where the line goes flat, a
+longer reach only costs time.  Without an index it offers the statement that
+makes one.  The search goes into the editor with **To the editor**.
+
 ### Hidden from others
 
 **View › Hide what is about people** shows `••••••` in the columns that are

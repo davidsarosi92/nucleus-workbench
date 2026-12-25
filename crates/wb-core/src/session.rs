@@ -54,7 +54,7 @@ struct RunState {
     error: Option<Failure>,
     started: Option<Instant>,
     first_row_ms: Option<u64>,
-    elapsed_ms: Option<u64>,
+    elapsed_us: Option<u64>,
     truncated: bool,
     /// Grows when a live result changed; what came and went then.
     changes: (u64, u64, u64),
@@ -83,6 +83,7 @@ pub struct RunStatus {
     pub error: Option<Failure>,
     pub first_row_ms: Option<u64>,
     pub elapsed_ms: u64,
+    pub elapsed_us: u64,
     /// Since the last sign of life.
     pub silent_ms: u64,
     pub stalled: bool,
@@ -108,7 +109,7 @@ impl Run {
                 error: None,
                 started: None,
                 first_row_ms: None,
-                elapsed_ms: None,
+                elapsed_us: None,
                 truncated: false,
                 changes: (0, 0, 0),
             }),
@@ -130,6 +131,8 @@ impl Run {
         let s = lock(&self.state);
         let silent =
             (self.born.elapsed().as_millis() as u64).saturating_sub(self.beat.load(Ordering::Relaxed));
+        let elapsed_us =
+            s.elapsed_us.unwrap_or_else(|| s.started.map_or(0, |t| t.elapsed().as_micros() as u64));
         let working = matches!(s.phase, Phase::Waiting | Phase::Receiving | Phase::Live);
         RunStatus {
             phase: s.phase,
@@ -137,9 +140,8 @@ impl Run {
             count: s.count,
             error: s.error.clone(),
             first_row_ms: s.first_row_ms,
-            elapsed_ms: s
-                .elapsed_ms
-                .unwrap_or_else(|| s.started.map_or(0, |t| t.elapsed().as_millis() as u64)),
+            elapsed_ms: elapsed_us / 1000,
+            elapsed_us,
             silent_ms: if working { silent } else { 0 },
             stalled: working && silent > STALLED_MS,
             cancelling: self.cancel.load(Ordering::Relaxed) && !s.phase.over(),
@@ -177,7 +179,7 @@ impl Run {
         s.command = done.command;
         s.count = done.count;
         s.error = error;
-        s.elapsed_ms = Some(s.started.map_or(0, |t| t.elapsed().as_millis() as u64));
+        s.elapsed_us = Some(s.started.map_or(0, |t| t.elapsed().as_micros() as u64));
     }
 }
 

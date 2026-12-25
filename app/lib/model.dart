@@ -30,6 +30,8 @@ final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 
 /// Vendors' drivers run in Java, which phones have not.
 final bool hasDrivers = !(Platform.isAndroid || Platform.isIOS);
 
+bool isVector(String type) => RegExp(r'^(vector|halfvec)\b', caseSensitive: false).hasMatch(type);
+
 class DbTable {
   DbTable(Map<String, dynamic> j)
     : schema = j['schema'] as String,
@@ -1549,6 +1551,8 @@ class Workspace extends ChangeNotifier {
   bool get canExplain => _caps['explain'] != null;
   bool get canMeasure => _caps['measure'] != null;
   bool get canCheck => _caps['check'] != null;
+  bool get hasVectors => _caps['vectors'] == true && tables.any((t) => t.columns.any((c) => isVector(c.type)));
+  String? get modelsBy => _caps['models'] as String?;
   bool get canLive => _caps['live'] == true;
   bool get canPast => _caps['as_of'] == true;
   bool get canReceive => _caps['receives'] == true;

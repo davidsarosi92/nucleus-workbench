@@ -55,6 +55,8 @@ through their makers' drivers.
 - **Results as charts**, in a click, saved as SVG or PNG.
 - **One query over several databases**: results and files become tables of a
   scratch nucleus, joined there.
+- **Vectors**: the rows most alike, and how many of the truly nearest an index
+  finds at each setting — nucleus and pgvector.
 - **Notebooks**: words, statements, rows and charts on one page, kept as
   Markdown that git can compare.
 - **Alerts**: a query asked again and again tells when a value crosses a

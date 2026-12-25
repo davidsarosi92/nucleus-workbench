@@ -27,6 +27,7 @@ import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/notebook.dart';
+import 'package:workbench/similar.dart';
 import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
@@ -2765,6 +2766,70 @@ SELECT 1
     await t.until('its chart', () => find.byType(Chart).evaluate().isNotEmpty);
     await t.until('all of it', () => find.text('Run all').evaluate().isNotEmpty);
     Navigator.of(t.element(find.byType(NotebookPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+  });
+
+  test('how many of the nearest were found', () {
+    expect(recall([1, 2, 3], [1, 2, 3]), 1);
+    expect(recall([1, 2, 3], [1, 3, 4]), closeTo(2 / 3, 1e-9));
+    // As far as each other: either is right.
+    expect(recall([1, 2, 2], [1, 2, 2.0000000001]), 1);
+    // Fewer than were asked for are not made up for.
+    expect(recall([1, 2, 3, 4], [1, 2]), 0.5);
+    expect(recall([], []), 1);
+  });
+
+  testWidgets('rows alike, and what an index finds of them', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('Vectors');
+    await t.pump();
+    await t.run('CREATE TABLE things (id int PRIMARY KEY, title text, v vector(4))');
+    // On a circle: the nearest of one are its neighbours.
+    await t.run(
+      "INSERT INTO things SELECT g, 'thing ' || g, ('[' || cos(g / 100.0) || ',' || sin(g / 100.0) || ',0,0]')::vector FROM generate_series(1, 600) g",
+    );
+    await t.until('its vectors', () => w.hasVectors);
+    SimilarPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    final page = t.state<SimilarPageState>(find.byType(SimilarPage));
+    await t.until('a row to begin with', () => page.of.text.isNotEmpty);
+    page.of.text = '300';
+    await page.find();
+    await t.pump();
+    expect(page.error, isNull);
+    expect(page.index, '');
+    expect(page.found, 1);
+    expect({for (final r in page.answer!.rows.take(4)) r.first}, {'299', '301', '298', '302'});
+    expect(find.text('thing 299'), findsOneWidget);
+
+    // With an index, it is told which, and how well it does.
+    final conn = await Core.slow({'op': 'beside', 'conn': w.conn, 'temp': Directory.systemTemp.path}) as int;
+    await Core.slow({'op': 'ask', 'conn': conn, 'sql': page.search.index});
+    Core.disconnect(conn);
+    await page.find();
+    await t.pump();
+    expect(page.index, isNotEmpty);
+    expect(page.found, greaterThan(0.8));
+    await page.measure();
+    await t.pump();
+    expect(page.error, isNull);
+    expect([for (final r in page.reached) r.ef], [10, 20, 40, 80, 160, 320, null]);
+    expect(page.reached[5].found, greaterThan(0.95));
+
+    // What is typed is a value, never a part of the statement.
+    page.of.text = "1' OR '1'='1";
+    await page.find();
+    await t.pump();
+    expect(page.error, isNotNull);
+    page.by = 'vector';
+    page.of.text = "[1,0,0,0]' --";
+    await page.find();
+    await t.pump();
+    expect(page.error, contains('A vector looks like'));
+    Navigator.of(t.element(find.byType(SimilarPage))).pop();
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
   });

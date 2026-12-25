@@ -136,7 +136,7 @@ class _PaletteState extends State<Palette> {
   final _scroll = ScrollController();
   late List<Found> _found = found(widget.all, '');
   int _at = 0;
-  static const _high = 44.0;
+  double get _high => MediaQuery.textScalerOf(context).scale(44);
 
   @override
   void dispose() {

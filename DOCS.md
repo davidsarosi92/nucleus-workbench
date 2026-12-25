@@ -113,7 +113,8 @@ and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
 queries, each over a session beside its page's; `assistant.dart` is the only
 one that talks to an AI, over Claude's Messages API; what it may tell of a
-database is written by `known::told` in the core.  `notebook.dart` reads and writes Markdown;
+database is written by `known::told` in the core.  `similar.dart` searches vectors, where `Caps::vectors` says so.
+`notebook.dart` reads and writes Markdown;
 its statements and the alerts' go by the core's `cell`, which runs only what
 reads.  `core.dart` is the only one that talks to the core.
 

@@ -775,7 +775,8 @@ fn answer(q: &Value) -> Result<Value, String> {
             } else {
                 Vec::new()
             };
-            json!({ "columns": columns, "rows": rows, "more": more, "hidden": hidden })
+            let us = r.status().elapsed_us;
+            json!({ "columns": columns, "rows": rows, "more": more, "hidden": hidden, "us": us })
         }
         "admin_script" => {
             let change: admin::Change =
