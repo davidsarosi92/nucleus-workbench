@@ -285,10 +285,9 @@ Future<void> showConnectionForm(
   context: context,
   builder: (_) => Dialog(
     insetPadding: const EdgeInsets.all(16),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 560),
-      child: ConnectionForm(app, edit: edit, again: again),
-    ),
+    // Wider than the others, for its four buttons in one line.
+    constraints: const BoxConstraints(minWidth: 280, maxWidth: 620),
+    child: ConnectionForm(app, edit: edit, again: again),
   ),
 );
 
@@ -874,7 +873,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
               const SizedBox(height: 8),
               Wrap(
                 alignment: WrapAlignment.end,
-                spacing: 8,
+                spacing: 4,
                 runSpacing: 8,
                 children: [
                   cancelButton(context),

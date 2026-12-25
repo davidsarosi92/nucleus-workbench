@@ -278,6 +278,18 @@ void main() {
           find.descendant(of: find.byType(ConnectionForm), matching: find.byType(Scrollable)).first,
         );
         if (whole) expect(scroll.position.maxScrollExtent, 0, reason: 'all is seen in $size, other: $other');
+        if (size.width >= 800) {
+          // In one line, on systems with wider letters too.
+          t.platformDispatcher.textScaleFactorTestValue = 1.12;
+          await t.pump(const Duration(milliseconds: 100));
+          expect(
+            t.getCenter(find.text('Cancel')).dy,
+            moreOrLessEquals(t.getCenter(find.text('Save and connect')).dy, epsilon: 2),
+            reason: 'the buttons in one line in $size',
+          );
+          t.platformDispatcher.clearTextScaleFactorTestValue();
+          await t.pump(const Duration(milliseconds: 100));
+        }
       }
       Navigator.pop(t.element(find.byType(ConnectionForm)));
       await t.pump(const Duration(milliseconds: 400));
