@@ -96,7 +96,7 @@ pub fn dangers(text: &str, syntax: &Syntax) -> Vec<Danger> {
 }
 
 /// Has the server itself refuse to write in this session, where it can.
-/// (nucleus 0.4.8 takes it and does not mind it yet: its issue #71.)
+/// (nucleus minds it since 0.4.9; an older server takes it and does not.)
 pub fn protect(s: &mut dyn Session) -> Result<(), Failure> {
     let sql = match s.caps().design.map(|d| d.kind) {
         Some(Db::Nucleus | Db::Postgres) => "SET default_transaction_read_only = on",

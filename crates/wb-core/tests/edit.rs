@@ -180,3 +180,27 @@ fn others() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// The engine itself refuses to write where a connection is only to read,
+/// also what is made in a transaction of its own; and reads as before.
+#[test]
+fn nucleus_only_reads() {
+    let open = || Nucleus::shared(":memory:only-reads", "cache=16MB", None).unwrap();
+    let mut s = open();
+    run(&mut s, "CREATE TABLE t (id int PRIMARY KEY)").unwrap();
+    let mut r = open();
+    guard::protect(&mut r).unwrap();
+    for sql in [
+        "INSERT INTO t VALUES (1)",
+        "CREATE TABLE wb_not (id int)",
+        "DROP TABLE t",
+        "CREATE BRANCH not_this",
+        "CREATE INDEX CONCURRENTLY t_i ON t (id)",
+    ] {
+        let e = run(&mut r, sql).unwrap_err().to_lowercase();
+        assert!(e.contains("read") && e.contains("only"), "{sql}: {e}");
+    }
+    run(&mut r, "SELECT * FROM t").unwrap();
+    assert!(r.catalog().unwrap().tables.iter().any(|t| t.name == "t"));
+    run(&mut s, "INSERT INTO t VALUES (1)").unwrap();
+}

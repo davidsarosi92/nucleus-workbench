@@ -10,10 +10,11 @@ a button that could not work is not there.
 
 Built in, over nucleus's own protocol (`ncp`), with TLS and client
 certificates; or as an engine inside the app, for a scratch database or a
-folder.  Made for nucleus 0.4.8, whose engine is the one inside.  Older
-servers can be connected to, but there Stop takes effect only once rows
-arrive, and of other sessions only who is connected is shown, not what they
-run.  Tables as they were need a server run with `--history`.
+folder.  Made for nucleus 0.4.9, whose engine is the one inside.  Older
+servers can be connected to.  Before 0.4.9 the server does not itself refuse
+to write on a connection set to only read, so there only the workbench's own
+check does; before 0.4.8 Stop takes effect only once rows arrive, and of other
+sessions only who is connected is shown, not what they run.  Tables as they were need a server run with `--history`.
 
 ## Others, through JDBC
 
