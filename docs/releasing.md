@@ -41,6 +41,11 @@ without the version as well, for the website's links
 (`latest/nucleus-workbench-windows-x86_64.msi`); and the two scripts at the top.
 The app and the scripts ask it first, and GitHub if it does not answer.
 
+Last, the website is told: it then shows the new version and this version's
+documentation (`docs/guide.md`, `databases.md`, `ai-agents.md` and the
+changelog, from the tag).  Without `WEB_DISPATCH_TOKEN` it finds them on its
+own daily run.
+
 ## How the app trusts an update
 
 `update.json` holds a text and its Ed25519 signature.  The text names the
@@ -64,6 +69,10 @@ only; the values are nowhere else in the repository or its logs.
 | `UPDATE_KEY` | the private key above, PEM; a copy is with the maintainer |
 | `SPACES_KEY`, `SPACES_SECRET` | a key of the workbench's own storage alone |
 | `SPACES_BUCKET`, `SPACES_REGION`, `SPACES_URL` | variables, not secret |
+
+Outside that environment, a secret of the repository: `WEB_DISPATCH_TOKEN`, a
+fine-grained token of `davidsarosi92/nucleus-web` alone, *Actions: write*.  It
+starts the website's workflow and cannot push.
 
 ## Not signed by Apple or Microsoft
 
