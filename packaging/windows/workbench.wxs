@@ -26,7 +26,6 @@
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/davidsarosi92/nucleus-workbench" />
     <Property Id="ARPHELPLINK" Value="https://github.com/davidsarosi92/nucleus-workbench/issues" />
     <Property Id="ARPURLUPDATEINFO" Value="https://github.com/davidsarosi92/nucleus-workbench/releases" />
-    <Property Id="ARPNOMODIFY" Value="1" />
 
     <Icon Id="workbench.ico" SourceFile="$(sys.SOURCEFILEDIR)..\..\app\windows\runner\resources\app_icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="workbench.ico" />
