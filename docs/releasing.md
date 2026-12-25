@@ -36,7 +36,9 @@ changed: what is wrong with it is put right by the next one.
 
 They go to GitHub's release, and from there to the download server,
 `https://download.workbench.nucleusdb.org` (DigitalOcean Spaces):
-`releases/v…/`, never changed; `latest/`; and the two scripts at the top.
+`releases/v…/`, never changed; `latest/`, where the packages are by a name
+without the version as well, for the website's links
+(`latest/nucleus-workbench-windows-x86_64.msi`); and the two scripts at the top.
 The app and the scripts ask it first, and GitHub if it does not answer.
 
 ## How the app trusts an update

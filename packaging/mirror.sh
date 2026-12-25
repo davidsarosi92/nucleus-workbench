@@ -7,7 +7,9 @@
 #
 #   releases/<tag>/…           the release's files; never changed again
 #   latest/…                   the newest release's (none with a suffix, as
-#                              v1.0.0-rc.1), the older ones' removed
+#                              v1.0.0-rc.1), the older ones' removed; the
+#                              packages by a name without the version too,
+#                              which a website can always link to
 #   install.sh, install.ps1    the newest release's
 #
 #   bash packaging/mirror.sh <dist dir> <bucket> <endpoint URL> <tag>
@@ -33,8 +35,18 @@ s3() {
 s3 cp "$dist/" "s3://$bucket/releases/$tag/" --recursive --acl public-read \
   --cache-control "public, max-age=31536000, immutable"
 case $tag in *-*) echo "$tag has a suffix: latest/ is kept"; exit 0 ;; esac
+latest=$(mktemp -d)
+trap 'rm -r "$latest"' EXIT
+cp "$dist"/* "$latest/"
+v=${tag#v}
+for f in "$latest"/nucleus-workbench[-_]"$v"[-_]*; do
+  n=$(basename "$f")
+  # nucleus-workbench_0.5.0_amd64.deb: nucleus-workbench_amd64.deb
+  n=${n/[-_]$v/}
+  cp "$f" "$latest/${n/workbench-1./workbench.}"
+done
 # update.json last: what it names is there by then.
-s3 sync "$dist/" "s3://$bucket/latest/" --delete --exclude update.json --acl public-read \
+s3 sync "$latest/" "s3://$bucket/latest/" --delete --exclude update.json --acl public-read \
   --cache-control "public, max-age=300"
 # As text, which irm hands to iex as a string.
 for f in install.sh install.ps1; do

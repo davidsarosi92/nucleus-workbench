@@ -124,6 +124,8 @@ void main() {
           // Those that can be scrolled to are in reach; the rest must be seen.
           for (final e in find.byWidgetPredicate((x) => x is ButtonStyleButton || x is IconButton).evaluate()) {
             if (Scrollable.maybeOf(e) != null) continue;
+            // A page beneath the one that is looked at slides away while that comes.
+            if (ModalRoute.of(e)?.isCurrent == false) continue;
             final box = e.renderObject! as RenderBox;
             final r = box.localToGlobal(Offset.zero) & box.size;
             if (window.expandToInclude(r) != window) {
