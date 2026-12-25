@@ -2646,7 +2646,7 @@ void main() {
     await t.reach(find.text('Stop').last);
     expect(find.text('Stopped.'), findsOneWidget);
     hold.complete();
-    await t.tap(find.text('Close').last);
+    await t.tap(find.text('Cancel').last);
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     await app.setAssistant(const Assistant());
