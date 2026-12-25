@@ -6,18 +6,20 @@
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use arrow_array::cast::AsArray;
 use arrow_array::types::*;
-use arrow_array::{Array, RecordBatch};
-use arrow_schema::{DataType, TimeUnit};
+use arrow_array::{Array, ArrayRef, RecordBatch, StringArray};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use encoding_rs::Encoding;
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook, Worksheet, XlsxError};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::format;
+use crate::known::Cloak;
 use crate::sort::Progress;
 use crate::store::{ColumnInfo, ResultSet};
 
@@ -62,6 +64,8 @@ pub struct Options {
     pub create: bool,
     /// Which columns, in this order; `None`: all as they are.
     pub columns: Option<Vec<usize>>,
+    /// Columns whose values are not told, by their place in the result.
+    pub hide: Vec<usize>,
 }
 
 impl Default for Options {
@@ -81,6 +85,7 @@ impl Default for Options {
             dialect: crate::design::Kind::Postgres,
             create: true,
             columns: None,
+            hide: Vec::new(),
         }
     }
 }
@@ -265,11 +270,13 @@ struct View<'a> {
     set: &'a ResultSet,
     columns: Vec<ColumnInfo>,
     only: Option<&'a [usize]>,
+    hide: Vec<bool>,
+    cloak: Cloak,
 }
 
 impl<'a> View<'a> {
-    fn new(set: &'a ResultSet, only: Option<&'a [usize]>) -> Result<Self, String> {
-        let columns = match only {
+    fn new(set: &'a ResultSet, only: Option<&'a [usize]>, hide: &[usize]) -> Result<Self, String> {
+        let mut columns = match only {
             None => set.columns.clone(),
             Some([]) => return Err("no column is chosen".into()),
             Some(o) => o
@@ -277,14 +284,43 @@ impl<'a> View<'a> {
                 .map(|&i| set.columns.get(i).cloned().ok_or("the result has other columns now"))
                 .collect::<Result<_, _>>()?,
         };
-        Ok(Self { set, columns, only })
+        let hide: Vec<bool> = (0..columns.len()).map(|i| hide.contains(&only.map_or(i, |o| o[i]))).collect();
+        for (c, _) in columns.iter_mut().zip(&hide).filter(|(_, h)| **h) {
+            (c.type_name, c.numeric) = ("text".into(), false);
+        }
+        Ok(Self { set, columns, only, hide, cloak: Cloak::default() })
     }
 
     fn batch(&self, at: usize) -> Result<Option<RecordBatch>, String> {
-        match (self.set.batch(at).map_err(|e| e.to_string())?, self.only) {
-            (Some(b), Some(o)) => b.project(o).map(Some).map_err(|e| e.to_string()),
-            (b, _) => Ok(b),
+        let b = match (self.set.batch(at).map_err(|e| e.to_string())?, self.only) {
+            (Some(b), Some(o)) => b.project(o).map_err(|e| e.to_string())?,
+            (Some(b), None) => b,
+            (None, _) => return Ok(None),
+        };
+        if !self.hide.contains(&true) {
+            return Ok(Some(b));
         }
+        let mut cell = String::new();
+        let mut fields = Vec::new();
+        let mut arrays: Vec<ArrayRef> = Vec::new();
+        for (i, hidden) in self.hide.iter().enumerate() {
+            let a = b.column(i);
+            if !hidden {
+                fields.push(b.schema().field(i).clone());
+                arrays.push(Arc::clone(a));
+                continue;
+            }
+            let told = (0..a.len()).map(|r| {
+                (!a.is_null(r)).then(|| {
+                    cell.clear();
+                    format::cell(&mut cell, a, r, usize::MAX);
+                    self.cloak.cell(&cell)
+                })
+            });
+            arrays.push(Arc::new(told.collect::<StringArray>()));
+            fields.push(Field::new(b.schema().field(i).name(), DataType::Utf8, true));
+        }
+        RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).map(Some).map_err(|e| e.to_string())
     }
 }
 
@@ -547,7 +583,7 @@ fn xlsx(set: &View, o: &Options, path: &Path, p: &Progress) -> Result<Written, S
 /// Writes `set` to `path`: first beside it, so a file is there whole or as
 /// it was before.
 pub fn export(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result<Written, String> {
-    let set = &View::new(set, o.columns.as_deref())?;
+    let set = &View::new(set, o.columns.as_deref(), &o.hide)?;
     p.of.store(set.set.usage().rows, Relaxed);
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}.part", std::process::id()));
@@ -575,14 +611,15 @@ pub fn export(set: &ResultSet, o: &Options, path: &Path, p: &Progress) -> Result
 
 /// The result for the clipboard, as spreadsheets take it: tabs between
 /// values. Refused, not cut, when over `most` bytes.
-pub fn text(set: &ResultSet, header: bool, most: usize) -> Result<String, String> {
+pub fn text(set: &ResultSet, header: bool, hide: &[usize], most: usize) -> Result<String, String> {
+    let set = &View::new(set, None, hide)?;
     let o = Options { header, separator: "\t".into(), ..Options::default() };
     let s = Separated::new(&o)?;
     let (mut out, mut cell, mut at) = (String::new(), String::new(), 0);
     if header {
         s.header(&mut out, &set.columns);
     }
-    while let Some(b) = set.batch(at).map_err(|e| e.to_string())? {
+    while let Some(b) = set.batch(at)? {
         at += 1;
         for r in 0..b.num_rows() {
             s.row(&mut out, &b, r, &set.columns, &mut cell);
@@ -696,6 +733,20 @@ mod tests {
     }
 
     #[test]
+    fn hidden_values() {
+        // The id and the name, whatever place they are given.
+        let o = Options { hide: vec![0, 1], columns: Some(vec![2, 1, 0]), ..Options::default() };
+        for kind in [Kind::Csv, Kind::Json, Kind::Xlsx, Kind::Sql] {
+            let (_, b) = file("hidden", &Options { kind, table: "t".into(), ..o.clone() });
+            let t = String::from_utf8_lossy(&b);
+            assert!(kind == Kind::Xlsx || t.contains("‹hidden ") && t.contains("1234.50"), "{t}");
+            assert!(!t.contains("kicsi") && !t.contains("9007199254740993"), "{t}");
+        }
+        let t = text(&set(), false, &[1], 1 << 20).unwrap();
+        assert!(t.starts_with("1\t‹hidden ") && !t.contains("kicsi"), "{t}");
+    }
+
+    #[test]
     fn some_columns_in_another_order() {
         let of = |kind, columns: &[usize]| Options {
             kind,
@@ -767,9 +818,9 @@ mod tests {
 
     #[test]
     fn the_clipboard() {
-        let t = text(&set(), false, 1 << 20).unwrap();
+        let t = text(&set(), false, &[], 1 << 20).unwrap();
         assert!(t.starts_with("1\t\"Őz; \"\"kicsi\"\"\nés €\"\t1234.50\t"));
-        assert!(text(&set(), true, 1 << 20).unwrap().starts_with("id\tnév\t"));
-        assert!(text(&set(), true, 10).unwrap_err().contains("clipboard"));
+        assert!(text(&set(), true, &[], 1 << 20).unwrap().starts_with("id\tnév\t"));
+        assert!(text(&set(), true, &[], 10).unwrap_err().contains("clipboard"));
     }
 }

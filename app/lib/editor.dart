@@ -252,11 +252,21 @@ class SqlController extends TextEditingController {
 /// The SQL editor with its suggestions: a list under the text for a
 /// keyboard, a row of chips above the soft keyboard for a thumb.
 class SqlEditor extends StatefulWidget {
-  const SqlEditor({super.key, required this.controller, required this.conn, required this.onRun, this.touch = false});
+  const SqlEditor({
+    super.key,
+    required this.controller,
+    required this.conn,
+    required this.onRun,
+    this.run,
+    this.touch = false,
+  });
 
   final SqlController controller;
   final int? conn;
   final VoidCallback onRun;
+
+  /// The last thing run: another one puts the suggestions away.
+  final int? run;
   final bool touch;
 
   @override
@@ -278,6 +288,12 @@ class _SqlEditorState extends State<SqlEditor> {
     super.initState();
     _last = widget.controller.text;
     widget.controller.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(SqlEditor old) {
+    super.didUpdateWidget(old);
+    if (old.run != widget.run && !widget.touch) _items = const [];
   }
 
   @override

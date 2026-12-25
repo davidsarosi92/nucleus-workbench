@@ -61,12 +61,15 @@ class ResultColumn {
 
 /// Rows of a result, as text; the texts are made when asked for.
 class RowWindow {
-  RowWindow(this.first, Uint8List bytes)
-    : _bytes = bytes,
+  RowWindow(this.first, Uint8List bytes, [bool Function(int column)? veiled])
+    : _veiled = veiled ?? _none,
+      _bytes = bytes,
       _data = ByteData.sublistView(bytes),
       rows = ByteData.sublistView(bytes).getUint32(0, Endian.little),
       columns = ByteData.sublistView(bytes).getUint32(4, Endian.little);
 
+  static bool _none(int column) => false;
+  final bool Function(int column) _veiled;
   final int first;
   final Uint8List _bytes;
   final ByteData _data;
@@ -76,10 +79,11 @@ class RowWindow {
   int get _offsets => 8 + ((rows * columns + 3) & ~3);
   int _flags(int row, int column) => _bytes[8 + row * columns + column];
   bool isNull(int row, int column) => _flags(row, column) & 1 != 0;
-  bool isCut(int row, int column) => _flags(row, column) & 2 != 0;
+  bool isCut(int row, int column) => !_veiled(column) && _flags(row, column) & 2 != 0;
   bool isMissing(int row, int column) => _flags(row, column) & 4 != 0;
 
   String text(int row, int column) {
+    if (_veiled(column)) return Core.veil;
     final i = row * columns + column;
     final base = _offsets + (rows * columns + 1) * 4;
     final from = base + _data.getUint32(_offsets + i * 4, Endian.little);
@@ -101,6 +105,14 @@ class CompletionItem {
 }
 
 abstract final class Core {
+  /// Shown instead of what is about people.
+  static const veil = '••••••';
+
+  /// The results of which something is not shown, and which columns; null:
+  /// not known yet, so none is.
+  static final veiled = <int, Set<int>?>{};
+  static bool isVeiled(int run, int column) => veiled.containsKey(run) && (veiled[run]?.contains(column) ?? true);
+
   /// Another folder than the user's own, passwords kept in memory: for tests.
   static void init({required String data}) => _ask({'op': 'init', 'data': data, 'forgetful': true});
 
@@ -178,8 +190,9 @@ abstract final class Core {
   static void forget(int run) => _ask({'op': 'forget', 'run': run});
 
   /// A value whole; `null` for NULL. May read the disk.
-  static Future<String?> value(int run, int row, int column) =>
-      Isolate.run(() => _ask({'op': 'value', 'run': run, 'row': row, 'column': column}) as String?);
+  static Future<String?> value(int run, int row, int column) => isVeiled(run, column)
+      ? Future.value(veil)
+      : Isolate.run(() => _ask({'op': 'value', 'run': run, 'row': row, 'column': column}) as String?);
 
   static ({int from, List<CompletionItem> items}) complete(int conn, String sql, int caret) {
     final a = _ask({'op': 'complete', 'conn': conn, 'sql': sql, 'caret': caret}) as Map<String, dynamic>;
@@ -216,7 +229,11 @@ abstract final class Core {
     final a = _window(run, first, count, c, columns.length, length);
     if (a == nullptr) return null;
     try {
-      return RowWindow(first, Uint8List.fromList(a.asTypedList(length.value)));
+      return RowWindow(
+        first,
+        Uint8List.fromList(a.asTypedList(length.value)),
+        veiled.containsKey(run) ? (c) => isVeiled(run, columns[c]) : null,
+      );
     } finally {
       _free(a, length.value);
     }

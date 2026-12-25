@@ -20,6 +20,7 @@ import 'words.dart';
 import 'ui.dart';
 
 part 'backup.dart';
+part 'gather.dart';
 part 'import.dart';
 
 const _sql = [
@@ -228,3 +229,27 @@ Future<Map<String, dynamic>?> _work(
 }
 
 Future<void> _tell(BuildContext context, String title, String text) => showTold(context, title, text);
+
+/// Asks where, and writes what [make] gives: `svg` or `png`.
+Future<void> savePicture(
+  BuildContext context,
+  AppState app,
+  String title,
+  String kind,
+  Future<List<int>> Function() make,
+) async {
+  final place = await getSaveLocation(
+    initialDirectory: app.export.folder,
+    suggestedName: '${title.replaceAll(RegExp(r'[<>:"/\\|?*]+'), '-')}.$kind',
+    acceptedTypeGroups: [
+      XTypeGroup(label: kind.toUpperCase(), extensions: [kind]),
+    ],
+  );
+  if (place == null) return;
+  try {
+    await File(place.path).writeAsBytes(await make());
+    if (context.mounted) say(context, tr('Saved: {0}', [place.path]));
+  } on FileSystemException catch (e) {
+    if (context.mounted) fail(context, tr('It could not be saved: {0}', [e.message]));
+  }
+}

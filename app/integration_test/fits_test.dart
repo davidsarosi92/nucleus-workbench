@@ -15,20 +15,25 @@ import 'package:workbench/agents.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
+import 'package:workbench/costs.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
+import 'package:workbench/migrations.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/tour.dart';
+import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -370,7 +375,57 @@ void main() {
       await asked;
       await app.agents.turn(false);
       await dialog('as it was', (c) => showPast(c, w, table));
+      await dialog('what the data means', (c) => DictionaryPage.show(c, w, table: table));
+      await dialog(
+        'anything found',
+        (c) => showPalette(c, app),
+        then: () => t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'a'),
+      );
+      await dialog('what the statements cost', (c) => CostsPage.show(c, app, w));
+      await dialog(
+        'a statement and its cost',
+        (c) => CostsPage.show(c, app, w),
+        then: () async {
+          final page = t.state<CostsViewState>(find.byType(CostsView));
+          await t.until('its figures', () => page.shown.isNotEmpty);
+          page.tell(page.shown.first, page.shown).ignore();
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 400));
+        },
+      );
+      // The page under it.
+      Navigator.of(t.element(find.byType(Home, skipOffstage: false)), rootNavigator: true).pop();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.run('SELECT c AS a_column_with_quite_a_long_name, count(*) AS n FROM ${table.sql} GROUP BY c ORDER BY c');
+      w.toggleChart(w.run!);
+      t.part.show(2);
+      await look('a chart of a result');
+      w.toggleChart(w.run!);
+      await t.run('SELECT * FROM ${table.sql}');
+      await dialog('joined with others', (c) => showGather(c, app, w));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
+      await t.enterText(find.byWidgetPredicate((x) => x is TextField && x.controller == w.sql), 'SELECT 1 AS one');
+      await dialog(
+        'a new alert',
+        (c) => askWatch(c, app, w),
+        then: () => t.until('what it gives', () => find.byType(DropdownButtonFormField<Limit>).evaluate().isNotEmpty),
+      );
+      final watch = Watch(
+        w: w,
+        name: 'Orders that nobody has looked at for days',
+        sql: 'SELECT 5 AS n',
+        column: 'n',
+        limit: Limit.above,
+        value: '2',
+      );
+      app.watches.add(watch);
+      await t.until('it rings', () => watch.rings);
+      await look('an alert');
+      await dialog('alerts', (c) => WatchesPage.show(c, app));
+      app.watches.remove(watch);
+      await dialog('migrations', (c) => MigrationsPage.show(c, app, w));
+      await dialog('a migration saved', (c) => saveMigration(c, w, 'SELECT 1', down: () async => ''));
       await dialog(
         'copied',
         (c) => showMigrate(c, app, w),

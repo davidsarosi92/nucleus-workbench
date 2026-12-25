@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'design.dart';
+import 'export.dart' show hasFiles;
+import 'migrations.dart';
 import 'model.dart';
 import 'words.dart';
 import 'ui.dart';
@@ -107,6 +109,20 @@ class ComparePageState extends State<ComparePage> {
       'only': ?only?.toList(),
     });
     found = r as Json;
+  }
+
+  /// The statements that undo what is chosen.
+  Future<String> _back() async {
+    final r = await Core.slow({
+      'op': 'compare',
+      'plan': false,
+      'conn': to.w.conn,
+      'from': _to,
+      'to': _from,
+      'only': chosen.toList(),
+    }) as Json;
+    final all = ((r['script'] as Json)['statements'] as List).cast<String>();
+    return all.isEmpty ? '' : '${all.join(';\n\n')};';
   }
 
   Future<void> choose(String name, bool on) async {
@@ -247,6 +263,11 @@ class ComparePageState extends State<ComparePage> {
                     widget.app.page(to.w, sql, schema: to.schema);
                     Navigator.pop(context);
                   }),
+                if (hasFiles)
+                  OtherButton(
+                    tr('Save as a migration…'),
+                    busy ? null : () => saveMigration(context, to.w, sql, down: widget.plan == null ? _back : null),
+                  ),
                 MainButton(tr('Apply…'), busy || to.w.readOnly ? null : apply),
               ],
             ),

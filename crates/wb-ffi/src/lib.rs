@@ -14,19 +14,19 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use wb_core::driver::{Failure, Session, Target};
+use wb_core::driver::{Failure, Session, TableColumn, Target};
 use wb_core::export::{self, Options};
 use wb_core::gate::{self, Gate};
 use wb_core::home::{Entry, Forgetful, Home, Keychain, Saved, Vault};
 use wb_core::library::Library;
-use wb_core::migrate;
 use wb_core::session::{Conn, Limits, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::ResultSet;
 use wb_core::{
-    admin, colour, compare, complete, design, diagram, edit, filter, guard, import, objects, params, pretty,
-    script, sql, tunnel,
+    admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
+    pretty, script, sql, stats, tunnel,
 };
+use wb_core::{migrate, migrations};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
 
@@ -199,6 +199,9 @@ impl gate::Host for ForAgents {
     }
     fn queries(&self) -> Result<Vec<params::Query>, String> {
         home()?.queries()
+    }
+    fn notes(&self, place: &str) -> Vec<known::Note> {
+        home().and_then(|h| h.notes(place)).unwrap_or_default()
     }
     fn log(&self, e: Entry) {
         log(e);
@@ -548,8 +551,9 @@ fn answer(q: &Value) -> Result<Value, String> {
             let path = PathBuf::from(text("path")?);
             json(&job(number("job")?, |p| import::look(&path, &options, p))?)
         }
-        "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" | "import" => {
-            if matches!(text("op")?, "run_file" | "restore" | "import") {
+        "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" | "import"
+        | "keep" | "migrations" | "migrations_apply" | "migrations_have" | "migrations_back" => {
+            if !matches!(text("op")?, "backup" | "backup_tables" | "look_backup" | "losing" | "migrations") {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -566,6 +570,25 @@ fn answer(q: &Value) -> Result<Value, String> {
             if text("op")? == "run_file" {
                 let go_on = q["go_on"] == true;
                 let r = job(number("job")?, |p| script::run(&mut *s, kind, &path, go_on, p));
+                return Ok(json(&r.map_err(|e| e.message)?));
+            }
+            if text("op")? == "keep" {
+                let set = shown(number("run")?).ok_or("no result")?;
+                let table = text("table")?.to_string();
+                let r = job(number("job")?, |p| wb_core::gather::keep(&set, &mut *s, &table, p));
+                return Ok(json(&r.map_err(|e| e.message)?));
+            }
+            if let Some(what) = text("op")?.strip_prefix("migrations") {
+                let kind = kind.ok_or("migrations are not for this database yet")?;
+                if what.is_empty() {
+                    return Ok(json(&migrations::look(&mut *s, &path).map_err(|e| e.message)?));
+                }
+                let names: Vec<String> = given!("names");
+                let r = match what {
+                    "_apply" => migrations::apply(&mut *s, kind, &path, &names),
+                    "_have" => migrations::have(&mut *s, kind, &path, &names),
+                    _ => migrations::back(&mut *s, kind, &path, names.first().ok_or("which one?")?),
+                };
                 return Ok(json(&r.map_err(|e| e.message)?));
             }
             let kind = kind.ok_or("this database cannot be backed up here yet")?;
@@ -595,6 +618,10 @@ fn answer(q: &Value) -> Result<Value, String> {
                     json(&script::losing(&mut *s, kind, &path, &tables).map_err(|e| e.message)?)
                 }
             }
+        }
+        "migration" => {
+            let down = q["down"].as_str().unwrap_or_default();
+            json!(migrations::write(&PathBuf::from(text("path")?), text("title")?, text("sql")?, down)?)
         }
         "open_sql" => json(&script::open(&PathBuf::from(text("path")?))?),
         "whose_backup" => json!(script::about(&PathBuf::from(text("path")?)).map(|a| a.kind)),
@@ -720,6 +747,9 @@ fn answer(q: &Value) -> Result<Value, String> {
                 Some(role) => kind_of(&c)?.grants(role),
                 None => text("sql")?.to_string(),
             };
+            if q["reads"] == true && !only_reads(&c, &sql) {
+                return Err("only a statement that reads can be watched".into());
+            }
             let (columns, rows) = ask(&c, &sql, 5000)?;
             json!({ "columns": columns, "rows": rows })
         }
@@ -770,7 +800,8 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         "copy" => {
             let set = shown(number("run")?).ok_or("no result")?;
-            json!(export::text(&set, q["header"].as_bool() == Some(true), 32 << 20)?)
+            let hide: Vec<usize> = serde_json::from_value(q["hide"].clone()).unwrap_or_default();
+            json!(export::text(&set, q["header"].as_bool() == Some(true), &hide, 32 << 20)?)
         }
         "setting" => home()?.setting(text("name")?)?.unwrap_or_default(),
         "set_setting" => {
@@ -797,6 +828,38 @@ fn answer(q: &Value) -> Result<Value, String> {
             Value::Null
         }
         "entries" => json(&home()?.entries(text("search")?, number("most")? as i64)?),
+        "notes" => json(&home()?.notes(&known::place(&q["target"]))?),
+        "note" => {
+            let n: known::Note = serde_json::from_value(q["note"].clone()).map_err(|e| e.to_string())?;
+            home()?.note(&known::place(&q["target"]), &n)?;
+            Value::Null
+        }
+        // Which columns of each table are about people, by its place in the catalog.
+        "private" => {
+            let (c, notes) = (conn()?.catalog(), home()?.notes(&known::place(&q["target"]))?);
+            json!(
+                c.tables
+                    .iter()
+                    .map(|t| {
+                        let is = |x: &&TableColumn| known::is_private(&notes, &c, t, &x.name);
+                        t.columns.iter().filter(is).map(|x| &x.name).collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>()
+            )
+        }
+        // The columns of an answer that are not to be seen by others.
+        "hidden" => {
+            let c = conn()?;
+            let notes = home()?.notes(&known::place(&q["target"]))?;
+            let veil = known::Veil::new(text("sql")?, &c.status().caps.syntax, &c.catalog(), &notes);
+            let columns: Vec<(String, bool)> =
+                serde_json::from_value(q["columns"].clone()).map_err(|e| e.to_string())?;
+            json!(columns.iter().map(|(n, number)| veil.hides(n, *number)).collect::<Vec<_>>())
+        }
+        "own_costs" => {
+            let syntax = conn().map(|c| c.status().caps.syntax).unwrap_or_default();
+            json(&stats::costs(&home()?.entries("", 5000)?, q["connection"].as_str(), &syntax))
+        }
         "queries" => json(&home()?.queries()?),
         "save_query" => {
             let query = serde_json::from_value(q["query"].clone()).map_err(|e| e.to_string())?;

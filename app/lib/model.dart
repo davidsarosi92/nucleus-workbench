@@ -11,7 +11,9 @@ import 'package:flutter/services.dart' show TextEditingValue, TextSelection;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'agents.dart';
+import 'watch.dart';
 import 'core.dart';
+import 'result_chart.dart' show ChartPlan;
 import 'editor.dart';
 import 'cells.dart';
 import 'edits.dart';
@@ -47,6 +49,39 @@ class DbTable {
 
   /// As nucleus wants a name written.
   static String quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
+}
+
+/// What the user noted of a table, or of a column of it.
+class Note {
+  Note({this.schema = '', required this.table, this.column = '', this.text = '', this.private});
+  Note.of(Map<String, dynamic> j)
+    : schema = j['schema'] as String,
+      table = j['table'] as String,
+      column = j['column'] as String,
+      text = j['text'] as String,
+      private = j['private'] as bool?;
+  final String schema;
+  final String table;
+
+  /// Empty: the table itself.
+  final String column;
+  final String text;
+
+  /// Null: as its name says.
+  final bool? private;
+
+  Map<String, Object?> get json => {
+    'schema': schema,
+    'table': table,
+    'column': column,
+    'text': text,
+    'private': private,
+  };
+
+  bool of(DbTable t, String column, String current) =>
+      table.toLowerCase() == t.name.toLowerCase() &&
+      this.column.toLowerCase() == column.toLowerCase() &&
+      (schema.isEmpty || schema.toLowerCase() == (t.schema.isEmpty ? current : t.schema).toLowerCase());
 }
 
 /// A connection the user keeps.
@@ -298,6 +333,19 @@ class AppState extends ChangeNotifier {
     await Core.slow({'op': 'set_setting', 'name': 'declined', 'value': _declined});
   }
 
+  /// Whether what is about people is hidden on the screen, in copies and in
+  /// quick exports: for showing it to others.
+  bool veil = false;
+
+  Future<void> setVeil(bool on) async {
+    veil = on;
+    for (final w in open) {
+      w.veilResults();
+    }
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'veil', 'value': on});
+  }
+
   /// How results are exported unless said otherwise.
   ExportOptions export = const ExportOptions({});
 
@@ -352,6 +400,7 @@ class AppState extends ChangeNotifier {
 
   /// The gate for AI agents.
   late final agents = Agents(this);
+  late final watches = Watches(this);
 
   /// Statements that touch every row, or drop something, are asked about.
   bool asks = true;
@@ -378,6 +427,7 @@ class AppState extends ChangeNotifier {
       final o = await Core.slow({'op': 'setting', 'name': 'offers'});
       final d = await Core.slow({'op': 'setting', 'name': 'declined'});
       final r = await Core.slow({'op': 'setting', 'name': 'runs_all'});
+      veil = await Core.slow({'op': 'setting', 'name': 'veil'}) == true;
       final k = await Core.slow({'op': 'setting', 'name': 'asks'});
       final p = await Core.slow({'op': 'setting', 'name': 'keeps_pages'});
       if (_disposed) return;
@@ -560,6 +610,7 @@ class AppState extends ChangeNotifier {
     active?.wake();
     notifyListeners();
     touch();
+    watches.closed(w);
     // After the frame that stops showing it.
     scheduleMicrotask(w.dispose);
   }
@@ -569,6 +620,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _keeping?.cancel();
     agents.dispose();
+    watches.dispose();
     for (final w in open) {
       w.dispose();
     }
@@ -611,6 +663,9 @@ class Workspace extends ChangeNotifier {
 
   /// `production`, `test`, `development`, or null.
   final String? mark;
+
+  /// A nucleus in this computer's memory, gone with its page.
+  bool get inMemory => _target?['driver'] == 'local' && '${_target!['path']}'.startsWith(':memory:');
 
   static Object? _setting(AppState app, Map<String, Object?>? target, String? saved, String name) =>
       (target ?? app.saved.where((c) => c.id == saved).firstOrNull?.target)?[name];
@@ -852,6 +907,21 @@ class Workspace extends ChangeNotifier {
   /// The results over which the filter's bar is.
   final filtering = <int>{};
 
+  /// How the results are drawn that are looked at as a chart; null: there is
+  /// nothing in one that could be.
+  final _charts = <int, ChartPlan?>{};
+  bool isChart(int? r) => _charts.containsKey(r);
+  ChartPlan? chartOf(int r) => _charts[r];
+
+  void toggleChart(int r) {
+    if (isChart(r)) {
+      _charts.remove(r);
+    } else {
+      _charts[r] = ChartPlan.guess(columnsOf(r));
+    }
+    notifyListeners();
+  }
+
   void toggleFilter(int r) {
     if (!filtering.remove(r)) {
       filtering.add(r);
@@ -926,6 +996,7 @@ class Workspace extends ChangeNotifier {
 
   void _forget(int r) {
     Core.forget(r);
+    Core.veiled.remove(r);
     pinned.remove(r);
     ended.remove(r);
     _orders.remove(r);
@@ -935,7 +1006,84 @@ class Workspace extends ChangeNotifier {
     _shown.remove(r);
     _filters.remove(r);
     filtering.remove(r);
+    _charts.remove(r);
     _edits.remove(r);
+  }
+
+  /// What the user noted of its tables and columns.
+  List<Note> notes = [];
+
+  /// The columns about people, by the table as it is written.
+  Map<String, Set<String>> private = {};
+
+  String? noteOf(DbTable t, [String column = '']) {
+    final n = notes.where((n) => n.of(t, column, schema)).firstOrNull?.text ?? '';
+    return n.isEmpty ? null : n;
+  }
+
+  Future<void> readNotes() async {
+    try {
+      final of = tables;
+      final n = await Core.slow({'op': 'notes', 'target': target ?? const {}}) as List;
+      final p = await Core.slow({'op': 'private', 'conn': conn, 'target': target ?? const {}}) as List;
+      if (_disposed || !identical(of, tables) || p.length != of.length) return;
+      notes = [for (final j in n) Note.of(j as Map<String, dynamic>)];
+      private = {for (final (i, t) in of.indexed) t.sql: (p[i] as List).cast<String>().toSet()};
+      veilResults();
+      notifyListeners();
+    } on CoreError catch (e) {
+      _app.fail?.call(e.message);
+    }
+  }
+
+  Future<void> note(Note n) async {
+    await Core.slow({'op': 'note', 'target': target ?? const {}, 'note': n.json});
+    await readNotes();
+  }
+
+  /// Which columns of a result are about people.
+  Future<Set<int>> hiddenOf(int r) async {
+    final c = columnsOf(r);
+    final h = await Core.slow({
+      'op': 'hidden',
+      'conn': conn,
+      'target': target ?? const {},
+      'sql': r == run ? _sql : results.where((x) => x.run == r).firstOrNull?.sql ?? _sql,
+      'columns': [
+        for (final x in c) [x.name, x.numeric],
+      ],
+    }) as List;
+    return {
+      for (final (i, x) in h.indexed)
+        if (x == true) i,
+    };
+  }
+
+  Future<void> _veil(int r) async {
+    if (!_app.veil) return;
+    // Until it is known, nothing is shown.
+    Core.veiled.putIfAbsent(r, () => null);
+    try {
+      final h = await hiddenOf(r);
+      if (_disposed || !_app.veil || !Core.veiled.containsKey(r)) return;
+      Core.veiled[r] = h;
+      _changedRows(r);
+      notifyListeners();
+    } on CoreError catch (e) {
+      _app.fail?.call(e.message);
+    }
+  }
+
+  void veilResults() {
+    for (final r in {?run, ...results.map((x) => x.run)}) {
+      if (_app.veil) {
+        unawaited(_veil(r));
+      } else {
+        Core.veiled.remove(r);
+        _changedRows(r);
+      }
+    }
+    notifyListeners();
   }
 
   final _edits = <int, Edits>{};
@@ -954,6 +1102,7 @@ class Workspace extends ChangeNotifier {
   /// column, whether rows can be added.
   String? cannotEdit(int r, [int? column]) {
     if (!_free) return tr('something is still at work.');
+    if (Core.veiled.containsKey(r)) return tr('what is about people is hidden now.');
     try {
       final e = _editing(r);
       if (e.isEmpty) _edits.remove(r);
@@ -1312,17 +1461,34 @@ class Workspace extends ChangeNotifier {
 
   /// Writes the result, in the order shown.
   /// [only]: these columns, in this order; else all.
-  Future<String?> exportTo(String path, ExportOptions o, void Function(Map<String, dynamic>) done, {List<int>? only}) =>
-      _work(tr('Exporting'), (job) async {
-        final options = {...o.core, 'columns': only};
-        if (options['dialect'] == '') options['dialect'] = design?['kind'] ?? 'postgres';
-        if ((options['table'] as String).trim().isEmpty) options['table'] = resultTable ?? 'result';
-        final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': options, 'path': path});
-        done(r as Map<String, dynamic>);
-      });
+  Future<String?> exportTo(
+    String path,
+    ExportOptions o,
+    void Function(Map<String, dynamic>) done, {
+    List<int>? only,
+    bool? hide,
+  }) => _work(tr('Exporting'), (job) async {
+    final hidden = hide ?? _app.veil ? await hiddenOf(run!) : const <int>{};
+    final options = {
+      ...o.core,
+      'columns': only,
+      'hide': [...hidden],
+    };
+    if (options['dialect'] == '') options['dialect'] = design?['kind'] ?? 'postgres';
+    if ((options['table'] as String).trim().isEmpty) options['table'] = resultTable ?? 'result';
+    final r = await Core.slow({'op': 'export', 'job': job, 'run': run, 'options': options, 'path': path});
+    done(r as Map<String, dynamic>);
+  });
 
-  Future<String> copyText({required bool header}) async =>
-      await Core.slow({'op': 'copy', 'run': run, 'header': header}) as String;
+  Future<String> copyText({required bool header}) async {
+    final r = run!, hidden = _app.veil ? await hiddenOf(r) : const <int>{};
+    return await Core.slow({
+      'op': 'copy',
+      'run': r,
+      'header': header,
+      'hide': [...hidden],
+    }) as String;
+  }
 
   /// One at a time; why it could not be done, if so.
   Future<String?> _work(String what, Future<void> Function(int job) f) async {
@@ -1537,6 +1703,13 @@ class Workspace extends ChangeNotifier {
   /// How those of [results] that are over ended, and with how many rows.
   final ended = <int, ({String phase, int rows})>{};
 
+  /// The statement at the cursor with its parameters' values in it; null:
+  /// there is none, or some are not given.
+  String? chosenFilled() => switch (_chosen()) {
+    final s? => _fill(s),
+    null => null,
+  };
+
   String? _chosen() {
     final s = sql.selection;
     if (s.isValid && !s.isCollapsed) return s.textInside(sql.text);
@@ -1600,6 +1773,7 @@ class Workspace extends ChangeNotifier {
       status = Core.status(r);
       if (columns.isEmpty && status!['columns'] is List) {
         columns = _columns[r] = [for (final j in status!['columns'] as List) ResultColumn(j as Map<String, dynamic>)];
+        unawaited(_veil(r));
       }
       final change = (status!['changes'] as List)[0] as int;
       if (change != _change) {
@@ -1622,6 +1796,7 @@ class Workspace extends ChangeNotifier {
           ),
       ];
       _readParams(); // their types are known by the columns
+      unawaited(readNotes());
       schemas = (c['schemas'] as List).cast<String>();
       schema = c['schema'] as String;
       branches = (c['branches'] as List).cast<String>();

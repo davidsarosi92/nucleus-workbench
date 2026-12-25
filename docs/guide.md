@@ -156,6 +156,54 @@ separator, quotes — and which columns, dragged into the order you want.
 As SQL it writes `INSERT`s in the words of the database you choose, with
 the list of columns or without, and a `CREATE TABLE` first if you want one.
 
+### As a chart
+
+The chart button above the grid, or ⌘⇧G, draws the result: bars, a line or
+dots, guessed from its columns.  Above it you choose what goes along, which
+figures are drawn, what splits them, and whether rows of the same place are
+added up, averaged or counted.  The pointer tells the values.  What does not
+fit — more than 20 000 rows, more names than there is room for — is said
+under the chart, not left out in silence.  It is saved as SVG or PNG; the
+rows are a click away as they were.
+
+### Alerts
+
+**Alert when a value changes…** (the Query menu) asks the statement at the
+cursor again and again, every five seconds to every hour, and tells when a
+value of its first row, or the number of its rows, goes above or below a
+limit, is or is not something, or changes at all.  A bar appears over
+whatever page you are on, and on macOS and Linux a notification of the
+system's; it is in the log too.  It is told once, and again only after it was
+over.  A query that cannot be asked any more is told as well.
+
+**Alerts…** (the View menu, or the bell beside the tabs) lists them.  Each
+works over a session of its own, on any database, only with statements that
+read, and **only while the workbench runs and its page is open**: for what has
+to be watched at night use a server's own monitoring.  They come back with
+their pages at the next start, and watch once the page is turned to.
+
+### Joined with others
+
+**Join it with others…** (the Results menu, or the two circles above the
+grid) makes a table of the result in a scratch database of the built-in
+nucleus.  Do it with results of as many databases as you like, or
+**Import rows from a file…** there, and one query reads them all: orders from
+PostgreSQL with customers from Oracle and a price list from Excel.  The
+`JOIN` is begun for you.
+
+The table is a copy, as the result was at that moment, with its filter and
+order; a scratch database is in memory and goes with its page.  The table can
+be made in any other open database as well: there it stays.
+
+### Hidden from others
+
+**View › Hide what is about people** shows `••••••` in the columns that are
+about people, for when others see your screen; copies and quick exports hide
+them too, and nothing can be changed in such a result meanwhile.  **Export…**
+has a tick of its own for it.  In a file equal values stay equal
+(`‹hidden 3fa2c1›`), so it can still be counted and joined.  Which columns:
+[below](#what-the-data-means).
+
 ### Finding rows
 
 The funnel over the grid (⇧⌘F) shows only the rows that fit: a text in any
@@ -226,6 +274,8 @@ columns.  A cell that cannot be changed says why when it is opened.
   open one of the same kind of database — and the statements that would make
   it alike.  You tick the tables; one that would be dropped is not ticked by
   itself.  Rows, views and functions are not compared.
+- **Migrations…** keeps changes of the schema as files:
+  [below](#migrations).
 - **As it was…** shows a table at an earlier time, or restores it into a new
   one (a nucleus that keeps its history).
 - **Copy tables to another database…** makes them there in that database's
@@ -234,6 +284,42 @@ columns.  A cell that cannot be changed says why when it is opened.
   What the other database has no equal for is named in the report: such an
   index, default or check is left out, never guessed at.  Views, functions
   and triggers are not taken.
+
+### Migrations
+
+What changed on one database has to reach the others.  **Compare with another
+schema…** shows the difference, and **Save as a migration…** there writes it
+into a folder, best one that git keeps: `20261225010530_orders.sql`, and with
+it, if you like, `20261225010530_orders.down.sql`, the way back.  Any SQL on a
+page can be saved as one too.
+
+**Migrations…** (the Schema menu) shows which of the folder's files the
+database has, and applies those that wait, in order, to the first that fails.
+On nucleus, PostgreSQL and SQL Server each is there whole or not at all; on
+MySQL, MariaDB and Oracle what ran before an error stays, and you are told how
+much.  Its ⋮ menu has more: apply only this one; **the database has it
+already**, for where it was made; take the last one back.
+
+The database keeps the list in a table, `workbench_migrations`, with a hash of
+each file: one that was changed after it was applied is marked, so is one
+whose file is gone, and one that came in later than others that are applied.
+Files other tools wrote are read as well (`.sql`, `.up.sql`, `.down.sql`), but
+not which of them those tools have applied.
+
+### What the data means
+
+**What the data means…** (the Schema menu, or a table's ⋮) is a dictionary:
+write what a table or a column is — “status 3: cancelled” — and it is there
+as you point at it among the tables.  [AI agents](ai-agents.md) are told it,
+which makes their queries far better.
+
+There too is which columns are **about people**: names, e-mail addresses,
+phone numbers, birthdays and the like, known by the column's name in six
+languages.  A click on **About people** has the last word; hold it to leave
+it to the name again.
+
+It is kept on this computer, by the database's address, not in the database:
+all your connections to it share it, whatever the user.
 
 ### A schema drawn
 
@@ -284,14 +370,37 @@ of its own, every two seconds while it is open.
   long.  Stop its statement, or end the session: its transaction is undone.
   Where sessions wait for a lock, the one that holds them up is named, with
   a button to end it.
+- **Statements**: [what they cost](#what-statements-cost).
 - **Users and roles**: made, changed, dropped; members of roles; rights on
   a table or on all of a schema's, given and taken back.  The SQL is shown
   before it runs, the password in it is not, there or in the log.
-- **Below them**, what each database has of its own: statements by the time
-  they took, tables and their size, indexes not used, locks, the last
+- **Below them**, what each database has of its own: tables and their size, indexes not used, locks, the last
   deadlock, settings; of nucleus the audit log, access rules, tokens, row
   security, branches, replication, the cluster.  Tap a head to sort,
   double-click a cell to see it whole.
+
+### What statements cost
+
+**Statements** on the page of the server shows where its time goes:
+
+- **the dearest** as bars: by the time in all, the time of one run, how often
+  they run, the rows they read, or how often they fail;
+- **many or slow**: each a dot, to the right the more it runs, above the
+  slower it is, the larger the more it takes in all;
+- **worth a look**: what stands out, in words — one that takes most of the
+  time, reads far more rows than it gives, was once far slower than it
+  usually is, fails, or runs so often that it may be run row by row;
+- **From now on** counts only what runs from that moment, and draws the
+  work of each second: press it, do what is slow, and see what it was.
+
+A tap on a statement tells all of it and opens it on a page, to explain or
+examine.  The figures are the server's own.  PostgreSQL has them with the
+extension `pg_stat_statements`, MySQL and MariaDB with `performance_schema`
+on; SQL Server and Oracle know them only of statements they still keep.
+What a server does not count is left empty.
+
+**What the statements cost** at the log shows the same of what you ran from
+here, on any database, by the workbench's own log.
 
 A deadlock needs no help: the server finds it and gives up one of the
 transactions.  nucleus has none: of two that write the same row one fails
@@ -376,6 +485,7 @@ Good to know:
 | | |
 |---|---|
 | ⌘Enter | Run |
+| ⌘K | find anything: a table, a query, a page, a connection, or what a menu does |
 | ⌘⇧R | Run all |
 | Ctrl Space | suggestions |
 | ⌘N, ⌘T, ⌘W | new connection, another page, close the page |
@@ -387,6 +497,7 @@ Good to know:
 | ⌘F | find and replace in the editor |
 | ⌘⇧L | lay out the SQL |
 | ⌘⇧F | find in the result |
+| ⌘⇧G | the result as a chart |
 | ⇧Enter | the cell's whole value, and where it leads |
 | Enter or F2, Delete, Esc | in the grid: change the cell, delete the row, leave it as it was |
 | ⇧ arrows, ⌘C, ⌘V, ⌘Z | in the grid: select, copy, paste cells, take back |

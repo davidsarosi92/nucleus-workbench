@@ -26,6 +26,8 @@ It is on computers, not on phones.
    | **Asks to change** | that, and they may ask you for changes |
 
    A connection that only reads for you only reads for them.
+   **Hide what is about people** is on for each until you turn it off:
+   [below](#what-is-about-people).
 4. Copy the way to connect from **Connect one**: a command for Claude Code, or
    the settings most others take.  The key is in what is copied, and shown
    nowhere.
@@ -70,6 +72,28 @@ whose agent leaves is withdrawn.
 **On nucleus** an agent may make a branch and work there without asking: your
 database does not change.  Its branches are listed on the page; open one, or
 compare its tables with the database's and take over what you like.
+
+**What you wrote** under [What the data means](guide.md#what-the-data-means)
+is told with the tables: say there what a status or an odd name stands for.
+
+## What is about people
+
+An agent gets `‹hidden 3fa2c1›` in place of names, e-mail addresses, phone
+numbers and the like; `describe_tables` says which columns those are.  Equal
+values are equal, until the workbench is closed, so it can count, group and
+join by them.
+
+- A column is hidden by its name, or because you said so.  In a query that
+  touches one, whatever is not plainly another column is hidden as well: a
+  new name, a function of it, a number made of a private number.
+- E-mail addresses and phone numbers are taken out of other texts too, and
+  out of error messages.
+- What an approved change gives back is hidden the same way.
+
+It keeps such data from being shown by accident.  It is **not a wall**: an
+agent that sets out to can ask whether a name begins with A, and a column
+named `x17` with names in it has to be marked by you.  Where that matters,
+let agents in with a database user that has no right to those columns.
 
 All of it is in the log too, under the connection's and the agent's name.
 

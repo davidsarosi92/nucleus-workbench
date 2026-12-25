@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'dictionary.dart';
 import 'diagram.dart';
 import 'export.dart';
 import 'files.dart';
@@ -226,12 +227,25 @@ class _TablesPanelState extends State<TablesPanel> {
                           children: [
                             SizedBox(width: 20, child: col.key ? Icon(Icons.key, size: 12, color: c.outline) : null),
                             Expanded(
-                              child: Text(
-                                col.name,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: size),
+                              child: _Meant(
+                                w.noteOf(t, col.name),
+                                Text(
+                                  col.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: size),
+                                ),
                               ),
                             ),
+                            if (w.private[t.sql]?.contains(col.name) ?? false)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                                child: Icon(
+                                  Icons.visibility_off_outlined,
+                                  size: 12,
+                                  color: c.outline,
+                                  semanticLabel: tr('About people'),
+                                ),
+                              ),
                             Text(
                               col.type,
                               style: TextStyle(fontSize: size - 2, color: c.outline),
@@ -253,10 +267,13 @@ class _TablesPanelState extends State<TablesPanel> {
                             Icon(Icons.table_chart_outlined, size: touch ? 18 : 14, color: c.primary),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                t.schema.isEmpty ? t.name : '${t.schema}.${t.name}',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: size),
+                              child: _Meant(
+                                w.noteOf(t),
+                                Text(
+                                  t.schema.isEmpty ? t.name : '${t.schema}.${t.name}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: size),
+                                ),
                               ),
                             ),
                             IconButton(
@@ -307,6 +324,10 @@ class _TablesPanelState extends State<TablesPanel> {
                                       child: Text(tr('As it was…')),
                                     ),
                                   PopupMenuItem(
+                                    value: () => DictionaryPage.show(context, w, table: t),
+                                    child: Text(tr('What it means…')),
+                                  ),
+                                  PopupMenuItem(
                                     value: () => showMigrate(context, widget.app, w, table: t),
                                     child: Text(tr('Copy to another database…')),
                                   ),
@@ -323,4 +344,19 @@ class _TablesPanelState extends State<TablesPanel> {
       ],
     );
   }
+}
+
+/// With what was noted of it, if something was.
+class _Meant extends StatelessWidget {
+  const _Meant(this.note, this.child);
+  final String? note;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => note == null
+      ? child
+      : Tooltip(
+          message: note,
+          child: Align(alignment: Alignment.centerLeft, child: child),
+        );
 }

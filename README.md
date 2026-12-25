@@ -30,7 +30,8 @@ through their makers' drivers.
   next with.
 - **Views, functions, procedures and triggers** opened, changed and made;
   a row's relations followed; **two schemas compared**, and one made like the
-  other.
+  other, at once or as **migrations** kept in git, with each database
+  knowing which it has.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
   by the column's type.  A statement that comes back with other values is
   offered to be kept.  They are shared as plain `.sql` files.
@@ -49,11 +50,20 @@ through their makers' drivers.
   any two of the databases below, with what stands on them; backups.
 - **The server looked after**: its load as it changes, who is connected and
   what they run, who holds up whom and the way out, users, roles and
-  rights, and each database's own statistics.
+  rights.  **What its statements cost**, drawn, with what stands out said in
+  words.
+- **Results as charts**, in a click, saved as SVG or PNG.
+- **One query over several databases**: results and files become tables of a
+  scratch nucleus, joined there.
+- **Alerts**: a query asked again and again tells when a value crosses a
+  limit.
+- **Anything found by a few letters**: ⌘K.
 - **AI agents let in, on your terms**: Claude Code, Cursor and others reach
   the connections you choose [through the workbench](docs/ai-agents.md).  They see
   no password; what would change something waits for you, with its SQL and
-  the rows it finds.  On nucleus they work on a branch of their own.
+  the rows it finds.  **Names, e-mail addresses and the like are hidden from
+  them**, and they are told what you wrote of your tables.  On nucleus they
+  work on a branch of their own.
 - **Nucleus's own**: live queries, tables as they were, branches, plans
   drawn, queries examined with fixes proposed, and a guided tour.
 - **Safe**: passwords in the system's keychain, TLS with client

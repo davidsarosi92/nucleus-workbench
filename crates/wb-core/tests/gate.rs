@@ -18,6 +18,7 @@ use wb_core::driver::{Done, Failure, Flow, Session, Sink, Target};
 use wb_core::gate::{Gate, Host};
 use wb_core::home::{Entry, Saved};
 use wb_core::jdbc::Jdbc;
+use wb_core::known::Note;
 use wb_core::library::Library;
 use wb_core::params::Query;
 use wb_core::session::Limits;
@@ -25,6 +26,7 @@ use wb_core::store::ColumnInfo;
 
 #[derive(Default)]
 struct App {
+    notes: Mutex<Vec<Note>>,
     all: Mutex<Vec<Saved>>,
     /// Databases that are not opened by their target alone.
     others: HashMap<String, (PathBuf, [String; 4])>,
@@ -56,6 +58,9 @@ impl Host for App {
             ..Query::default()
         };
         Ok(vec![q("for all", ""), q("its own", "a"), q("another's", "b")])
+    }
+    fn notes(&self, _: &str) -> Vec<Note> {
+        self.notes.lock().unwrap().clone()
     }
     fn log(&self, e: Entry) {
         self.log.lock().unwrap().push(e);
@@ -276,9 +281,12 @@ fn what_an_agent_may() {
         saved(
             "a",
             "Shop",
-            local("shop", json!({"agents": "ask", "mark": "production", "password": "hidden"})),
+            local(
+                "shop",
+                json!({"agents": "ask", "mark": "production", "password": "hidden", "agents_private": true}),
+            ),
         ),
-        saved("b", "Books", local("shop", json!({"agents": "read"}))),
+        saved("b", "Books", local("shop", json!({"agents": "read", "agents_private": true}))),
         saved("c", "Private", local("shop", json!({}))),
     ];
     // One database for all three, there while this session is.
@@ -444,6 +452,71 @@ fn what_an_agent_may() {
 }
 
 /// On databases behind a driver: reads that cannot write, changes approved.
+#[test]
+fn what_is_about_people() {
+    let app = Arc::new(App::default());
+    let t = local("people", json!({"agents": "ask"}));
+    let mut own =
+        wb_core::connect(&serde_json::from_value(t.clone()).unwrap(), &std::env::temp_dir()).unwrap();
+    for sql in [
+        "CREATE TABLE customers (id int PRIMARY KEY, name text, email text UNIQUE, city text, remark text)",
+        "INSERT INTO customers VALUES (1, 'Anna Kiss', 'anna@example.com', 'Pécs', 'call +36 30 123 4567'), \
+         (2, 'Béla Nagy', 'bela@example.com', 'Pécs', NULL)",
+    ] {
+        done(&mut *own, sql).unwrap();
+    }
+    *app.all.lock().unwrap() = vec![saved("a", "Shop", t.clone())];
+    let note = |column: &str, text: &str, private| Note {
+        table: "customers".into(),
+        column: column.into(),
+        text: text.into(),
+        private,
+        ..Note::default()
+    };
+    *app.notes.lock().unwrap() =
+        vec![note("", "Whoever bought once", None), note("city", "where it is sent to", None)];
+    let g = opened(&app, "people");
+    let agent = Agent::new(&g);
+    let told = agent.tool("describe_tables", json!({"connection": "a", "tables": ["customers"]})).unwrap();
+    assert!(told.contains("customers -- Whoever bought once\n"), "{told}");
+    assert!(told.contains("city text -- where it is sent to\n"), "{told}");
+    assert!(told.contains("email text (hidden from you)\n"), "{told}");
+    let query = |sql: &str| agent.tool("query", json!({"connection": "a", "sql": sql})).unwrap();
+    for sql in [
+        "SELECT * FROM customers ORDER BY id",
+        "SELECT email AS city FROM customers",
+        "WITH x AS (SELECT name AS n, email AS e FROM customers) SELECT n || e FROM x",
+        "SELECT remark FROM customers",
+    ] {
+        let r = query(sql);
+        assert!(!["Anna", "anna@", "Béla", "4567"].iter().any(|w| r.contains(w)), "{sql}: {r}");
+        assert!(r.contains("‹hidden "), "{sql}: {r}");
+    }
+    let r = query("SELECT * FROM customers ORDER BY id");
+    assert!(r.contains("Pécs") && r.contains("\"hidden\":\"name, email"), "{r}");
+    // Equal ones are equal, from one question to the next.
+    assert_eq!(
+        query("SELECT name FROM customers WHERE id = 1"),
+        query("SELECT name FROM customers WHERE city = 'Pécs' AND id < 2")
+    );
+    assert!(query("SELECT city, count(*) FROM customers GROUP BY city").contains("[\"Pécs\",2]"));
+    // What a change gives back, and what an error says.
+    let sql = "UPDATE customers SET city = 'Baja' WHERE id = 1 RETURNING *";
+    let r = decided(&g, &agent, json!({"connection": "a", "sql": sql, "why": "x"}), true, "").1.unwrap();
+    assert!(r.contains("Baja") && !r.contains("Anna"), "{r}");
+    let sql = "INSERT INTO customers VALUES (3, 'C', 'anna@example.com', 'x', 'y')";
+    let r = decided(&g, &agent, json!({"connection": "a", "sql": sql, "why": "x"}), true, "").1.unwrap_err();
+    assert!(r.contains("duplicate"), "{r}");
+    // The user's word on a column, and on all of them.
+    app.notes.lock().unwrap().push(note("name", "", Some(false)));
+    let r = query("SELECT * FROM customers WHERE id = 1");
+    assert!(r.contains("Anna Kiss") && !r.contains("anna@"), "{r}");
+    let mut open = t;
+    open["agents_private"] = true.into();
+    *app.all.lock().unwrap() = vec![saved("a", "Shop", open)];
+    assert!(query("SELECT * FROM customers").contains("anna@example.com"));
+}
+
 #[test]
 fn others() {
     let Ok(all) = std::env::var("WORKBENCH_TEST_DESIGN") else { return };

@@ -3,6 +3,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'costs.dart';
 import 'model.dart';
 import 'status_bar.dart';
 import 'words.dart';
@@ -78,6 +79,13 @@ class _LogPanelState extends State<LogPanel> {
                   selected: _here,
                   onSelected: (v) => setState(() => _here = v),
                 ),
+              IconButton(
+                tooltip: tr('What the statements cost'),
+                icon: const Icon(Icons.query_stats, size: 18),
+                onPressed: widget.app.active == null
+                    ? null
+                    : () => CostsPage.show(context, widget.app, widget.app.active!),
+              ),
               IconButton(
                 tooltip: tr('Clear the log'),
                 icon: const Icon(Icons.delete_outline, size: 18),

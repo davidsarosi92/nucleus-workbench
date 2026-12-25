@@ -50,6 +50,8 @@ pub struct Admin {
     /// See [`ROLES`].
     pub roles: &'static str,
     pub role: RoleRules,
+    /// See [`COSTS`]: what the statements cost, the dearest first.
+    pub costs: List,
     pub lists: Vec<List>,
     /// What it does about deadlocks.
     pub deadlocks: &'static str,
@@ -89,6 +91,21 @@ pub const ACTIVITY: [&str; 12] = [
     "blocked_by",
     "own",
     "statement",
+];
+
+/// The columns of what the statements cost; what a server does not count is
+/// NULL.
+pub const COSTS: [&str; 10] = [
+    "query",
+    "user_name",
+    "calls",
+    "errors",
+    "mean_ms",
+    "max_ms",
+    "total_ms",
+    "rows_read",
+    "rows_returned",
+    "last_call",
 ];
 
 /// The columns of the roles' list.
@@ -137,12 +154,33 @@ const fn unit(m: Measure, unit: &'static str) -> Measure {
     Measure { unit, ..m }
 }
 
+const NUCLEUS_COSTS: List = List {
+    name: "Statements",
+    about: "Since the server was started, constants left out.",
+    sql: "SELECT query, user_name, calls, errors, mean_ms, max_ms, total_ms, rows_read, rows_returned, CAST(last_call AS text) AS last_call FROM nc_catalog.statements ORDER BY nc_catalog.statements.total_ms DESC LIMIT 1000",
+};
+const POSTGRES_COSTS: List = List {
+    name: "Statements",
+    about: "Since the statistics began, constants left out. The server has to have the extension pg_stat_statements.",
+    sql: "SELECT query, pg_get_userbyid(userid)::text AS user_name, calls, NULL::bigint AS errors, mean_exec_time AS mean_ms, max_exec_time AS max_ms, total_exec_time AS total_ms, NULL::bigint AS rows_read, rows AS rows_returned, NULL::text AS last_call FROM pg_stat_statements WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY total_exec_time DESC LIMIT 1000",
+};
+const MYSQL_COSTS: List = List {
+    name: "Statements",
+    about: "Since the server was started, constants left out. The server has to run with performance_schema.",
+    sql: "SELECT DIGEST_TEXT AS query, CAST(NULL AS CHAR) AS user_name, COUNT_STAR AS calls, SUM_ERRORS AS errors, AVG_TIMER_WAIT / 1e9 AS mean_ms, MAX_TIMER_WAIT / 1e9 AS max_ms, SUM_TIMER_WAIT / 1e9 AS total_ms, SUM_ROWS_EXAMINED AS rows_read, SUM_ROWS_SENT AS rows_returned, CAST(LAST_SEEN AS CHAR) AS last_call FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST_TEXT IS NOT NULL ORDER BY SUM_TIMER_WAIT DESC LIMIT 1000",
+};
+const SQLSERVER_COSTS: List = List {
+    name: "Statements",
+    about: "Of the statements whose plans the server still keeps.",
+    sql: "SELECT TOP 1000 SUBSTRING(t.text, q.statement_start_offset / 2 + 1, (CASE WHEN q.statement_end_offset = -1 THEN DATALENGTH(t.text) ELSE q.statement_end_offset END - q.statement_start_offset) / 2 + 1) AS query, CAST(NULL AS varchar(1)) AS user_name, q.execution_count AS calls, CAST(NULL AS bigint) AS errors, q.total_elapsed_time / 1000.0 / q.execution_count AS mean_ms, q.max_elapsed_time / 1000.0 AS max_ms, q.total_elapsed_time / 1000.0 AS total_ms, CAST(NULL AS bigint) AS rows_read, q.total_rows AS rows_returned, CONVERT(varchar(30), q.last_execution_time, 120) AS last_call FROM sys.dm_exec_query_stats q CROSS APPLY sys.dm_exec_sql_text(q.sql_handle) t ORDER BY q.total_elapsed_time DESC",
+};
+const ORACLE_COSTS: List = List {
+    name: "Statements",
+    about: "Of the statements still in the shared pool, the server's own left out.",
+    sql: "SELECT sql_text AS query, parsing_schema_name AS user_name, executions AS calls, CAST(NULL AS NUMBER) AS errors, elapsed_time / 1000 / GREATEST(executions, 1) AS mean_ms, CAST(NULL AS NUMBER) AS max_ms, elapsed_time / 1000 AS total_ms, CAST(NULL AS NUMBER) AS rows_read, rows_processed AS rows_returned, TO_CHAR(last_active_time, 'YYYY-MM-DD HH24:MI:SS') AS last_call FROM v$sqlarea WHERE parsing_schema_name <> 'SYS' ORDER BY elapsed_time DESC FETCH FIRST 1000 ROWS ONLY",
+};
+
 const NUCLEUS_LISTS: &[List] = &[
-    List {
-        name: "Statements",
-        about: "What took the most time since it was started, constants left out.",
-        sql: "SELECT query, user_name, calls, errors, round(mean_ms::numeric, 2) AS mean_ms, round(max_ms::numeric, 2) AS max_ms, round(total_ms::numeric, 1) AS total_ms, rows_read, rows_returned, last_call FROM nc_catalog.statements ORDER BY nc_catalog.statements.total_ms DESC LIMIT 500",
-    },
     List {
         name: "Indexes it would like",
         about: "Statements read many rows for want of these.",
@@ -203,11 +241,6 @@ const POSTGRES_LISTS: &[List] = &[
         sql: "SELECT s.schemaname AS schema, s.relname AS \"table\", s.indexrelname AS index, pg_size_pretty(pg_relation_size(s.indexrelid)) AS size FROM pg_stat_user_indexes s JOIN pg_index i ON i.indexrelid = s.indexrelid WHERE s.idx_scan = 0 AND NOT i.indisunique ORDER BY pg_relation_size(s.indexrelid) DESC LIMIT 1000",
     },
     List {
-        name: "Statements",
-        about: "What took the most time. The server has to have the extension pg_stat_statements.",
-        sql: "SELECT query, calls, round(mean_exec_time::numeric, 2) AS mean_ms, round(max_exec_time::numeric, 2) AS max_ms, round(total_exec_time::numeric, 1) AS total_ms, rows FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 500",
-    },
-    List {
         name: "Locks",
         about: "Those on tables and transactions, the ones waited for first.",
         sql: "SELECT l.pid, a.usename AS \"user\", l.locktype AS kind, l.relation::regclass::text AS \"table\", l.mode, l.granted, left(a.query, 300) AS statement FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.pid <> pg_backend_pid() AND l.locktype IN ('relation', 'tuple', 'transactionid', 'advisory') ORDER BY l.granted, l.pid LIMIT 2000",
@@ -244,11 +277,6 @@ const MYSQL_SETTINGS: List = List { name: "Settings", about: "Of the server.", s
 const MYSQL_LISTS: &[List] = &[
     MYSQL_TABLES,
     List {
-        name: "Statements",
-        about: "What took the most time, constants left out.",
-        sql: "SELECT DIGEST_TEXT AS query, SCHEMA_NAME AS `schema`, COUNT_STAR AS calls, ROUND(AVG_TIMER_WAIT / 1e9, 2) AS mean_ms, ROUND(MAX_TIMER_WAIT / 1e9, 2) AS max_ms, ROUND(SUM_TIMER_WAIT / 1e9, 1) AS total_ms, SUM_ROWS_EXAMINED AS rows_read, SUM_ROWS_SENT AS rows_sent, SUM_ERRORS AS errors, LAST_SEEN AS last_call FROM performance_schema.events_statements_summary_by_digest ORDER BY SUM_TIMER_WAIT DESC LIMIT 500",
-    },
-    List {
         name: "Locks",
         about: "Rows waited for, and who has them.",
         sql: "SELECT waiting_pid, waiting_query, blocking_pid, blocking_query, locked_table, locked_index, wait_age_secs FROM sys.innodb_lock_waits",
@@ -275,11 +303,6 @@ const SQLSERVER_LISTS: &[List] = &[
         sql: "SELECT s.name AS [schema], t.name AS [table], SUM(CASE WHEN p.index_id IN (0, 1) THEN p.row_count END) AS [rows], CAST(SUM(p.reserved_page_count) / 128.0 AS decimal(18, 1)) AS size_mb FROM sys.dm_db_partition_stats p JOIN sys.tables t ON t.object_id = p.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id GROUP BY s.name, t.name ORDER BY SUM(p.reserved_page_count) DESC",
     },
     List {
-        name: "Statements",
-        about: "What took the most time, of those whose plans are kept.",
-        sql: "SELECT TOP 300 t.text AS query, q.execution_count AS calls, q.total_elapsed_time / 1000.0 / q.execution_count AS mean_ms, q.max_elapsed_time / 1000.0 AS max_ms, q.total_elapsed_time / 1000.0 AS total_ms, q.total_logical_reads AS pages_read, q.last_execution_time AS last_call FROM sys.dm_exec_query_stats q CROSS APPLY sys.dm_exec_sql_text(q.sql_handle) t ORDER BY q.total_elapsed_time DESC",
-    },
-    List {
         name: "Last deadlocks",
         about: "The server's own record of them, as XML: double-click one to read it whole.",
         sql: "SELECT TOP 50 x.e.value('@timestamp', 'datetime2') AS at, CAST(x.e.query('.') AS nvarchar(max)) AS report FROM (SELECT CAST(t.target_data AS xml) AS d FROM sys.dm_xe_session_targets t JOIN sys.dm_xe_sessions s ON s.address = t.event_session_address WHERE s.name = 'system_health' AND t.target_name = 'ring_buffer') r CROSS APPLY r.d.nodes('RingBufferTarget/event[@name=\"xml_deadlock_report\"]') AS x(e) ORDER BY 1 DESC",
@@ -292,11 +315,6 @@ const SQLSERVER_LISTS: &[List] = &[
 ];
 
 const ORACLE_LISTS: &[List] = &[
-    List {
-        name: "Statements",
-        about: "What took the most time, of those still in the shared pool.",
-        sql: "SELECT sql_text, executions, ROUND(elapsed_time / 1000 / GREATEST(executions, 1), 2) AS mean_ms, ROUND(elapsed_time / 1000, 1) AS total_ms, buffer_gets, disk_reads, rows_processed FROM v$sqlarea ORDER BY elapsed_time DESC FETCH FIRST 300 ROWS ONLY",
-    },
     List {
         name: "Tablespaces",
         about: "The room they take.",
@@ -368,6 +386,7 @@ impl Kind {
                 end: false,
                 roles: "SELECT r.name, r.login, r.superuser, r.createrole, false AS createdb, r.connection_limit, CAST(r.valid_until AS text) AS valid_until, (SELECT string_agg(m.role, ', ' ORDER BY m.role) FROM nc_catalog.role_members m WHERE m.member = r.name) AS member_of, false AS built_in, r.login AS account FROM nc_catalog.roles r ORDER BY r.name",
                 role,
+                costs: NUCLEUS_COSTS,
                 lists: NUCLEUS_LISTS.to_vec(),
                 deadlocks: "nucleus has no deadlocks: a transaction never waits for another's lock. Of two that write the same row one fails with 40001 and can be run again; how often that happens is under Conflicts.",
             },
@@ -396,6 +415,7 @@ impl Kind {
                 end: true,
                 roles: "SELECT r.rolname::text AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolcreaterole AS createrole, r.rolcreatedb AS createdb, nullif(r.rolconnlimit, -1) AS connection_limit, r.rolvaliduntil::text AS valid_until, (SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid) AS member_of, r.rolname LIKE 'pg\\_%' AS built_in, r.rolcanlogin AS account FROM pg_roles r ORDER BY 9, 1",
                 role,
+                costs: POSTGRES_COSTS,
                 lists: POSTGRES_LISTS.to_vec(),
                 deadlocks: HOLDS,
             },
@@ -438,6 +458,7 @@ impl Kind {
                         "SELECT CONCAT(u.User, '@', u.Host) AS name, u.account_locked = 'N' AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(CONCAT(e.FROM_USER, '@', e.FROM_HOST) SEPARATOR ', ') FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host) AS member_of, u.User IN ('mysql.sys', 'mysql.session', 'mysql.infoschema') AS built_in, 1 = 1 AS account FROM mysql.user u ORDER BY built_in, name"
                     },
                     role,
+                    costs: MYSQL_COSTS,
                     lists: if maria { MARIADB_LISTS } else { MYSQL_LISTS }.to_vec(),
                     deadlocks: HOLDS,
                 }
@@ -462,6 +483,7 @@ impl Kind {
                 end: true,
                 roles: "SELECT p.name, CAST(CASE WHEN p.type = 'R' THEN 0 WHEN l.is_disabled = 1 THEN 0 ELSE 1 END AS bit) AS login, CAST(COALESCE(IS_SRVROLEMEMBER('sysadmin', l.name), 0) AS bit) AS superuser, CAST(0 AS bit) AS createrole, CAST(0 AS bit) AS createdb, CAST(NULL AS int) AS connection_limit, CAST(NULL AS varchar(40)) AS valid_until, (SELECT STRING_AGG(CAST(g.name AS nvarchar(max)), ', ') FROM sys.database_role_members m JOIN sys.database_principals g ON g.principal_id = m.role_principal_id WHERE m.member_principal_id = p.principal_id) AS member_of, CAST(CASE WHEN p.is_fixed_role = 1 OR p.principal_id < 5 THEN 1 ELSE 0 END AS bit) AS built_in, CAST(CASE WHEN p.type = 'R' THEN 0 ELSE 1 END AS bit) AS account FROM sys.database_principals p LEFT JOIN sys.server_principals l ON l.sid = p.sid WHERE p.type IN ('S', 'U', 'G', 'R', 'E', 'X') ORDER BY built_in, p.name",
                 role,
+                costs: SQLSERVER_COSTS,
                 lists: SQLSERVER_LISTS.to_vec(),
                 deadlocks: HOLDS,
             },
@@ -486,6 +508,7 @@ impl Kind {
                 end: true,
                 roles: "SELECT u.username AS name, CASE WHEN u.account_status LIKE '%LOCKED%' THEN 0 ELSE 1 END AS login, (SELECT COUNT(*) FROM dba_role_privs p WHERE p.grantee = u.username AND p.granted_role = 'DBA') AS superuser, 0 AS createrole, 0 AS createdb, CAST(NULL AS NUMBER) AS connection_limit, TO_CHAR(u.expiry_date, 'YYYY-MM-DD') AS valid_until, (SELECT LISTAGG(p.granted_role, ', ') WITHIN GROUP (ORDER BY p.granted_role) FROM dba_role_privs p WHERE p.grantee = u.username) AS member_of, CASE WHEN u.oracle_maintained = 'Y' THEN 1 ELSE 0 END AS built_in, 1 AS account FROM dba_users u UNION ALL SELECT r.role, 0, 0, 0, 0, NULL, NULL, NULL, CASE WHEN r.oracle_maintained = 'Y' THEN 1 ELSE 0 END, 0 FROM dba_roles r ORDER BY 9, 1",
                 role,
+                costs: ORACLE_COSTS,
                 lists: ORACLE_LISTS.to_vec(),
                 deadlocks: HOLDS,
             },

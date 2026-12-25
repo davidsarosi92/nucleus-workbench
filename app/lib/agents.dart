@@ -256,7 +256,15 @@ class AgentsPage extends StatelessWidget {
       'read' => 'read',
       _ => 'none',
     };
-    return ListTile(
+    Future<void> keep(Map<String, Object?> target) async {
+      try {
+        await app.save(id: c.id, name: c.name, favourite: c.favourite, target: target);
+      } on CoreError catch (e) {
+        if (context.mounted) fail(context, e.message);
+      }
+    }
+
+    final row = ListTile(
       contentPadding: EdgeInsets.zero,
       leading: DbMark(c.target, size: 24),
       title: Row(
@@ -277,19 +285,28 @@ class AgentsPage extends StatelessWidget {
           DropdownMenuItem(value: 'read', child: Text(tr('May read'))),
           if (!only) DropdownMenuItem(value: 'ask', child: Text(tr('Asks to change'))),
         ],
-        onChanged: (v) async {
-          try {
-            await app.save(
-              id: c.id,
-              name: c.name,
-              favourite: c.favourite,
-              target: {...c.target, 'agents': v}..removeWhere((k, x) => k == 'agents' && x == 'none'),
-            );
-          } on CoreError catch (e) {
-            if (context.mounted) fail(context, e.message);
-          }
-        },
+        onChanged: (v) => keep({...c.target, 'agents': v}..removeWhere((k, x) => k == 'agents' && x == 'none')),
       ),
+    );
+    if (has == 'none') return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        CheckboxListTile(
+          contentPadding: const EdgeInsets.only(left: 40),
+          controlAffinity: ListTileControlAffinity.leading,
+          dense: true,
+          title: Text(tr('Hide what is about people')),
+          subtitle: Text(
+            tr('Names, e-mail addresses, phone numbers and the like. Which columns: under “What the data means”.'),
+          ),
+          value: c.target['agents_private'] != true,
+          onChanged: (v) => keep(
+            {...c.target, 'agents_private': v != true}..removeWhere((k, x) => k == 'agents_private' && x == false),
+          ),
+        ),
+      ],
     );
   }
 

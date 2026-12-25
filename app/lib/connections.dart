@@ -391,6 +391,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
             if (_readOnly) 'read_only': true,
             // Set on the page of agents.
             'agents': ?_t['agents'],
+            'agents_private': ?_t['agents_private'],
           };
   }
 

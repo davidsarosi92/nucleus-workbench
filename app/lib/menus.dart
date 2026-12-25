@@ -15,17 +15,21 @@ import 'export.dart';
 import 'files.dart';
 import 'main.dart';
 import 'migrate.dart';
+import 'migrations.dart';
 import 'compare.dart';
 import 'design.dart';
+import 'dictionary.dart';
 import 'diagram.dart';
 import 'closing.dart';
 import 'agents.dart';
 import 'model.dart';
 import 'objects.dart';
+import 'palette.dart';
 import 'queries.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'tour.dart';
+import 'watch.dart';
 import 'words.dart';
 
 typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});
@@ -37,6 +41,23 @@ class Menus extends StatelessWidget {
 
   static SingleActivator _keys(LogicalKeyboardKey k, {bool shift = false}) =>
       SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS, shift: shift);
+
+  /// Whatever can be done now, with the menu it is in.
+  static List<({String menu, String label, VoidCallback run, SingleActivator? keys})> commands(
+    BuildContext context,
+    AppState app,
+  ) {
+    final m = Menus(app, child: const SizedBox());
+    return [
+      for (final e in {
+        ...m._menus(context, app.active),
+        'Workbench': [m._own(context)],
+      }.entries)
+        for (final i in e.value.expand((g) => g))
+          if (i.run case final run? when i.label != tr('Find anything…'))
+            (menu: e.key, label: i.label.replaceFirst('✓ ', ''), run: run, keys: i.keys),
+    ];
+  }
 
   /// The app's own: on macOS in the menu of its name, as is usual there.
   List<_Item> _own(BuildContext context) => [
@@ -98,6 +119,7 @@ class Menus extends StatelessWidget {
           item(tr('Run'), () => w!.executeEditor(), on: idle),
           item(tr('Run all'), () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
           item(tr('Keep up to date'), () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
+          item(tr('Alert when a value changes…'), () => askWatch(context, app, w!), on: idle),
           item(tr('Stop'), () => w!.stop(), on: w != null && (w.running || w.job != null)),
         ],
         [
@@ -138,7 +160,9 @@ class Menus extends StatelessWidget {
           ),
           item(tr('Design a diagram…'), () => DesignerPage.show(context, app, w!), on: w?.design != null),
           item(tr('Compare with another schema…'), () => ComparePage.show(context, app, w!), on: w?.design != null),
+          if (hasFiles) item(tr('Migrations…'), () => MigrationsPage.show(context, app, w!), on: w?.design != null),
           item(tr('New table…'), () => DesignPage.show(context, app, w!), on: w?.design != null),
+          item(tr('What the data means…'), () => DictionaryPage.show(context, w!), on: w != null),
         ],
         [
           for (final what in ['schema', 'database'])
@@ -169,6 +193,7 @@ class Menus extends StatelessWidget {
         ],
       ],
       'View': [
+        [item(tr('Find anything…'), () => showPalette(context, app), keys: _keys(LogicalKeyboardKey.keyK))],
         [
           for (final (m, name) in [
             (ThemeMode.system, tr('As the system')),
@@ -177,6 +202,13 @@ class Menus extends StatelessWidget {
           ])
             item(themeMode.value == m ? '✓ $name' : name, () => app.setTheme(m)),
         ],
+        [
+          item(
+            app.veil ? '✓ ${tr('Hide what is about people')}' : tr('Hide what is about people'),
+            () => app.setVeil(!app.veil),
+          ),
+        ],
+        [item(tr('Alerts…'), () => WatchesPage.show(context, app))],
         [item(tr('Tour of nucleus'), () => Tour.start(app))],
       ],
       'Result': [
@@ -196,11 +228,18 @@ class Menus extends StatelessWidget {
         ],
         [
           item(
+            w != null && w.isChart(w.run) ? tr('Show it as rows') : tr('Show it as a chart'),
+            () => w!.toggleChart(w.run!),
+            on: result,
+            keys: _keys(LogicalKeyboardKey.keyG, shift: true),
+          ),
+          item(
             tr('Find in the result'),
             () => w!.toggleFilter(w.run!),
             on: result,
             keys: _keys(LogicalKeyboardKey.keyF, shift: true),
           ),
+          item(tr('Join it with others…'), () => showGather(context, app, w!), on: result),
           item(tr('Add a row'), () => addRow(context, w!), on: result),
           item(
             tr('Look over and save the changes…'),

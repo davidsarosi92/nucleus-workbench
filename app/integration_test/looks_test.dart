@@ -17,6 +17,8 @@ import 'package:workbench/agents.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/costs.dart';
+import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
@@ -26,6 +28,7 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/palette.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
@@ -180,7 +183,9 @@ void main() {
         ('Webshop (éles)', true, {'driver': 'nucleus', 'host': 'db.example.com', 'port': 20035, 'user': 'reader'}),
         ('Webshop (teszt)', false, {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 20035, 'user': 'nucleus'}),
       ]) {
-        if (!t.app.saved.any((c) => c.name == n)) await t.app.save(name: n, favourite: favourite, target: target);
+        // Asked of the core: the app may not have read them yet.
+        final kept = Core.ask({'op': 'saved'}) as List;
+        if (!kept.any((c) => (c as Map)['name'] == n)) await t.app.save(name: n, favourite: favourite, target: target);
       }
       if (shots.isNotEmpty) await t.app.setExport(t.app.export.having('folder', '/Users/me/Exports'));
       themeMode.value = ThemeMode.light;
@@ -339,6 +344,20 @@ void main() {
         await t.pump();
         await t.until('the tables', () => find.byType(CircularProgressIndicator).evaluate().isEmpty);
         await shot('server-tables');
+        looked.go('Statements');
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        await t.until('their figures', () => t.state<CostsViewState>(find.byType(CostsView)).shown.isNotEmpty);
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('statements');
+        final costs = t.state<CostsViewState>(find.byType(CostsView));
+        costs.tell(costs.shown.first, costs.shown).ignore();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('statement');
+        Navigator.of(t.element(find.byType(AlertDialog))).pop();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
         expect(await looked.server.onSession('end_session', looked.server.holding.first), isNull);
         await t.until('the other to go on', () => !waits.running);
         expect(waits.phase, 'done');
@@ -731,6 +750,64 @@ void main() {
       await shot('colours-dark');
       themeMode.value = ThemeMode.light;
       await t.pump();
+      // A result as a chart, light and dark.
+      await t.run(
+        "SELECT ('{Jan,Feb,Mar,Apr,May,Jun}'::text[])[m] AS month, region, "
+        "1200 + 310 * m + (r * 7919 + m * 4001) % 900 AS revenue "
+        "FROM generate_series(1, 6) AS a(m), (VALUES (1, 'North'), (2, 'South'), (3, 'West')) AS b(r, region) ORDER BY m, r",
+      );
+      w.toggleChart(w.run!);
+      t.part.show(2);
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('chart');
+      themeMode.value = ThemeMode.dark;
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await shot('chart-dark');
+      themeMode.value = ThemeMode.light;
+      await t.pump();
+      // What the data means, and the same hidden on the screen.
+      await t.run("CREATE TABLE clients (id int PRIMARY KEY, name text, email text, phone text, city text)");
+      await t.run(
+        "INSERT INTO clients SELECT i, 'Client ' || i, 'client' || i || '@example.com', '+36 30 555 ' || 1000 + i, "
+        "('{Pécs,Győr,Szeged}'::text[])[1 + i % 3] FROM generate_series(1, 40) AS g(i)",
+      );
+      w.reconnect();
+      await t.until('the new table', () => w.private['clients'] != null);
+      await w.note(Note(table: 'clients', text: 'Whoever ordered at least once'));
+      await w.note(Note(table: 'clients', column: 'city', text: 'Where the last parcel went'));
+      final clients = w.tables.firstWhere((x) => x.name == 'clients');
+      DictionaryPage.show(t.element(find.byType(WorkspaceView)), w, table: clients).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('dictionary');
+      Navigator.of(t.element(find.byType(DictionaryPage))).pop();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.run('SELECT * FROM clients');
+      await app.setVeil(true);
+      await t.until('what is hidden', () => Core.veiled[w.run] != null);
+      t.part.show(2);
+      await shot('hidden');
+      await app.setVeil(false);
+      showPalette(t.element(find.byType(WorkspaceView)), app).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'ord');
+      await t.pump(const Duration(milliseconds: 400));
+      await shot('palette');
+      Navigator.of(t.element(find.byType(Palette))).pop();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      CostsPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      await t.until('the figures', () => t.state<CostsViewState>(find.byType(CostsView)).shown.isNotEmpty);
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('statements-own');
+      Navigator.of(t.element(find.byType(CostsPage))).pop();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
       await t.run('SELECT nme FROM customers', phase: 'failed');
       await shot('error');
       t.part.show(0);

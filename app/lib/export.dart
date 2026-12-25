@@ -37,9 +37,16 @@ String freeName(String folder, Workspace w, String kind) {
   return path;
 }
 
-Future<void> _write(BuildContext context, Workspace w, String path, ExportOptions o, {List<int>? only}) async {
+Future<void> _write(
+  BuildContext context,
+  Workspace w,
+  String path,
+  ExportOptions o, {
+  List<int>? only,
+  bool? hide,
+}) async {
   Map<String, dynamic>? r;
-  final why = await w.exportTo(path, o, (x) => r = x, only: only);
+  final why = await w.exportTo(path, o, (x) => r = x, only: only, hide: hide);
   if (!context.mounted) return;
   if (why != null) return fail(context, tr('Not exported: {0}', [why]));
   if (r case final r?) {
@@ -92,6 +99,15 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
   var o = app.export;
   final columns = ChosenColumns(w.columns.length);
   final run = w.run;
+  final Set<int> people;
+  try {
+    people = await w.hiddenOf(run!);
+  } on CoreError catch (e) {
+    if (context.mounted) fail(context, e.message);
+    return;
+  }
+  if (!context.mounted) return;
+  var hide = app.veil;
   final yes = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -101,7 +117,23 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
           width: MediaQuery.sizeOf(context).width < 900 ? 420 : 780,
           child: LayoutBuilder(
             builder: (context, box) {
-              final form = ExportForm(o, (n) => set(() => o = n));
+              final form = Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ExportForm(o, (n) => set(() => o = n)),
+                  if (people.isNotEmpty)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      dense: true,
+                      title: Text(tr('Hide what is about people')),
+                      subtitle: Text([for (final i in people) w.columns[i].name].join(', ')),
+                      value: hide,
+                      onChanged: (v) => set(() => hide = v!),
+                    ),
+                ],
+              );
               // Beside the form where there is room: under it they are not in sight.
               if (box.maxWidth > 700) {
                 return Row(
@@ -137,7 +169,7 @@ Future<void> showExport(BuildContext context, AppState app, Workspace w) async {
   );
   if (place == null || !context.mounted) return;
   if (w.run != run) return fail(context, tr('Not exported: the page shows another result now.'));
-  await _write(context, w, place.path, o, only: columns.only);
+  await _write(context, w, place.path, o, only: columns.only, hide: hide);
 }
 
 /// The options that matter for the kind chosen.

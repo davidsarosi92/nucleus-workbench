@@ -12,13 +12,16 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/cells.dart';
+import 'package:workbench/chart.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/costs.dart';
 import 'package:workbench/editor.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
+import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
@@ -26,14 +29,18 @@ import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
+import 'package:workbench/migrations.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/plan.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/result_chart.dart';
 import 'package:workbench/results.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
 import 'package:workbench/ui.dart' show Wrong;
 
@@ -398,6 +405,202 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Drop'));
     await t.until('it is gone', () => w.tables.length == 1);
+    await t.pumpAndSettle();
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('what the statements cost, on the server and from here', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Costly');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE goods (id int PRIMARY KEY, price int)');
+    await t.run('INSERT INTO goods SELECT i, i FROM generate_series(1, 5000) AS g(i)');
+    for (var i = 1; i <= 6; i++) {
+      await t.run('SELECT count(*) FROM goods WHERE price > $i');
+    }
+    unawaited(ServerPage.show(t.element(find.byType(Home)), app, w));
+    await t.pumpUntilSettled();
+    final page = t.state<ServerPageState>(find.byType(ServerPage));
+    await t.until('the server', () => page.server.admin != null);
+    page.go('Statements');
+    await t.pump();
+    final costs = t.state<CostsViewState>(find.byType(CostsView));
+    bool isCount(Cost c) => c.query.startsWith('SELECT count(*) FROM goods');
+    await t.until('the figures', () => costs.shown.any(isCount));
+    final counted = costs.shown.singleWhere(isCount);
+    expect(counted.calls, 6);
+    expect(counted.total, greaterThan(0));
+    expect(costs.shown.any((c) => c.query.contains('nc_catalog')), isFalse, reason: 'its own questions are left out');
+    expect(find.byType(Chart), findsNWidgets(2));
+    // Of the now only what is run from now on.
+    costs.setLive(true);
+    await t.pump();
+    expect(costs.shown, isEmpty);
+    w.execute('SELECT count(*) FROM goods WHERE price > 7');
+    await t.until('what was run since', () => costs.shown.any(isCount));
+    expect(costs.shown.singleWhere(isCount).calls, 1);
+    costs.setLive(false);
+    // As this program counts them, with each run.
+    await t.pump();
+    await t.reach(find.text('Run from here'));
+    await t.until('the own figures', () => !costs.ofServer && costs.shown.any(isCount));
+    final own = costs.shown.singleWhere(isCount);
+    expect((own.calls, own.runs.length, own.errors), (7, 7, 0));
+    await t.pump();
+    Navigator.of(t.element(find.byType(ServerPage))).pop();
+    await t.pumpAndSettle();
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('what is remarkable about a statement', (t) async {
+    await start(t);
+    final slow = Cost(query: 'a', calls: 10, total: 9000, max: 900, read: 5e6, returned: 10, errors: 0);
+    final many = Cost(query: 'b', calls: 50000, total: 500, max: 300, errors: 9000);
+    final fine = Cost(query: 'c', calls: 10, total: 50, max: 9, read: 10, returned: 10);
+    final all = [slow, many, fine];
+    expect(remarks(slow, all).join(), allOf(contains('94%'), contains('500K rows for each')));
+    expect(
+      remarks(many, all).join(),
+      allOf(contains('Once it took'), contains('18% of its runs'), contains('row by row')),
+    );
+    expect(remarks(fine, all), isEmpty);
+    // Counted anew since: all of it is new.
+    expect(Cost(query: 'a', calls: 3, total: 30).since(slow).calls, 3);
+    expect(Cost(query: 'a', calls: 12, total: 9500).since(slow).total, 500);
+  });
+
+  testWidgets('a result as a chart, by its columns, and into files', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Drawn');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('''
+      SELECT * FROM (VALUES ('Pécs', 'a', 3), ('Pécs', 'b', 4), ('Győr', 'a', 5), ('Vác & <co>', NULL, NULL))
+      AS v(city, kind, sold)''');
+    w.toggleChart(w.run!);
+    await t.pump();
+    final page = t.state<ResultChartState>(find.byType(ResultChart));
+    expect(page.plan!.json, {
+      'kind': 'bars',
+      'along': 0,
+      'values': [2],
+      'split': null,
+      'together': 'sum',
+    });
+    ChartSpec drawn() => t.widget<Chart>(find.byType(Chart)).spec;
+    expect(drawn().labels, ['Pécs', 'Győr', 'Vác & <co>']);
+    expect(drawn().series.single.values, [7, 5, null]);
+    page.change((p) => p.together = Together.count);
+    await t.pump();
+    expect(drawn().series.single.values, [2, 1, 1]);
+    page.change((p) {
+      p.together = Together.sum;
+      p.kind = ChartKind.columns;
+      p.split = 1;
+    });
+    await t.pump();
+    expect([for (final s in drawn().series) s.name], ['a', 'b', 'NULL']);
+    expect(drawn().series[1].values, [4, null, null]);
+    for (final k in ChartKind.values.take(3)) {
+      page.change((p) => p.kind = k);
+      await t.pump();
+      final svg = chartSvg(drawn(), const Size(800, 500));
+      expect(svg, contains('Vác &amp; &lt;co&gt;'));
+      expect((await t.runAsync(() => chartPng(drawn(), const Size(300, 200))))!.sublist(1, 4), 'PNG'.codeUnits);
+    }
+    w.toggleChart(w.run!);
+    await t.pump();
+    expect(find.byType(DataGrid), findsOneWidget);
+    // Two numbers are related, a time is followed.
+    await t.run('SELECT i * 0.5 AS x, i * i AS y FROM generate_series(1, 50) AS g(i)');
+    w.toggleChart(w.run!);
+    await t.pump();
+    expect(drawn().kind, ChartKind.dots);
+    expect(drawn().xs!.last, 25);
+    await t.run("SELECT DATE '2026-01-01' + i AS day, i AS id, i % 7 AS visits FROM generate_series(1, 90) AS g(i)");
+    w.toggleChart(w.run!);
+    await t.pump();
+    expect((drawn().kind, drawn().series.single.name, drawn().labels.length), (ChartKind.line, 'visits', 90));
+    await t.run("SELECT 'only words' AS a");
+    w.toggleChart(w.run!);
+    await t.pump();
+    expect(drawn().series.single.values, [1]);
+    app.close(w);
+    await t.pump();
+  });
+
+  testWidgets('what the data means, and what is about people', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('S');
+    await t.run("CREATE TABLE clients (id int PRIMARY KEY, name text, email text, city text)");
+    await t.run("INSERT INTO clients VALUES (1, 'Anna Kiss', 'anna@example.com', 'Pécs')");
+    w.reconnect();
+    await t.until('recognised by their names', () => w.private['clients']?.length == 2);
+    expect(w.private['clients'], {'name', 'email'});
+    unawaited(DictionaryPage.show(t.element(find.byType(Scaffold).first), w, table: w.tables.single));
+    await t.until('the page', () => find.byType(DictionaryPage).evaluate().isNotEmpty);
+    await t.pumpAndSettle();
+    final fields = find.descendant(of: find.byType(DictionaryPage), matching: find.byType(TextField));
+    await t.enterText(fields.at(1), 'Whoever bought once');
+    await t.enterText(fields.at(5), 'where it is sent to');
+    // The name may be seen, the city not.
+    final chips = find.byType(FilterChip);
+    await t.reach(chips.at(1));
+    await t.until('the name let out', () => !w.private['clients']!.contains('name'));
+    await t.reach(chips.at(3));
+    await t.until('the city kept', () => w.private['clients']!.contains('city'));
+    Navigator.pop(t.element(find.byType(DictionaryPage)));
+    await t.pumpAndSettle();
+    await t.until('the note', () => w.noteOf(w.tables.single, 'city') == 'where it is sent to');
+    expect(w.noteOf(w.tables.single), 'Whoever bought once');
+
+    // On the screen, for showing it to others.
+    await t.run('SELECT * FROM clients');
+    String seen(int c) => Core.window(w.run!, 0, 1, [0, 1, 2, 3])!.text(0, c);
+    expect(seen(2), 'anna@example.com');
+    await app.setVeil(true);
+    await t.until('hidden', () => Core.veiled[w.run]?.length == 2);
+    expect([for (var c = 0; c < 4; c++) seen(c)], ['1', 'Anna Kiss', Core.veil, Core.veil]);
+    expect(await Core.value(w.run!, 0, 2), Core.veil);
+    expect(w.cannotEdit(w.run!, 1), isNotNull);
+    final copied = await w.copyText(header: false);
+    expect(copied, allOf(contains('Anna Kiss'), contains('‹hidden '), isNot(contains('anna@'))));
+    // Under another name, and in a result that comes later.
+    await t.run('SELECT upper(email) AS x, id FROM clients');
+    await t.until('known', () => Core.veiled[w.run] != null);
+    expect(Core.veiled[w.run], {0});
+    await app.setVeil(false);
+    expect(Core.window(w.run!, 0, 1, [0])!.text(0, 0), 'ANNA@EXAMPLE.COM');
+  });
+
+  testWidgets('anything found by a few letters', (t) async {
+    await start(t);
+    expect(answers('order_customers', 'ocu'), isNotNull);
+    expect(answers('Élő lekérdezés', 'elo lek'), greaterThan(600));
+    expect(answers('customers', 'xyz'), isNull);
+    expect(answers('orders', 'ord'), greaterThan(answers('old orders', 'ord')!));
+    final app = t.app, w = app.scratch('Found');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE order_customers (id int PRIMARY KEY)');
+    await t.run('CREATE TABLE goods (id int PRIMARY KEY)');
+    await t.until('the tables', () => w.tables.length == 2);
+    unawaited(showPalette(t.element(find.byType(Home)), app));
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'ocu');
+    await t.pump();
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    await t.until('its rows', () => !w.running && w.hasResult && w.columns.single.name == 'id');
+    expect(find.byType(Palette), findsNothing);
+    unawaited(showPalette(t.element(find.byType(Home)), app));
+    await t.pumpAndSettle();
+    await t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'settings');
+    await t.pump();
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    Navigator.of(t.element(find.byType(SettingsPage))).pop();
     await t.pumpAndSettle();
     app.close(w);
     await t.pump();
@@ -2116,5 +2319,209 @@ void main() {
     expect(find.text('Run'), findsOneWidget);
     t.app.close(w);
     await t.pumpUntilSettled();
+  });
+
+  testWidgets('results of two databases in one query', (t) async {
+    await start(t);
+    final app = t.app;
+    final shop = app.scratch('Shop');
+    await t.pump();
+    await t.run(
+      "CREATE TABLE customers AS SELECT i AS id, 'Customer ' || i AS name FROM generate_series(1, 50) AS g(i)",
+    );
+    await t.run('SELECT * FROM customers');
+    final (run, names) = (shop.run!, [for (final c in shop.columns) c.name]);
+    showGather(t.element(find.byType(WorkspaceView)), app, shop).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    // It is called after the table it comes from; the place is a new one.
+    expect(find.widgetWithText(TextField, 'customers'), findsWidgets);
+    await t.tap(find.text('Make the table'));
+    await t.until('the new page', () => app.active != shop && app.active!.sql.text.isNotEmpty);
+    final joined = app.active!;
+    expect(joined.inMemory, isTrue);
+    expect(joined.sql.text, 'SELECT *\nFROM customers');
+    await t.until('its table', () => joined.tables.any((x) => x.name == 'customers'));
+
+    app.show(shop);
+    await t.pump();
+    await t.run('SELECT i AS nr, 1 + i % 50 AS id, i * 10 AS total FROM generate_series(1, 200) AS g(i)');
+    await gather(
+      t.element(find.byType(WorkspaceView)),
+      app,
+      shop.run!,
+      [for (final c in shop.columns) c.name],
+      joined,
+      'orders',
+    );
+    expect(app.active, joined);
+    expect(joined.sql.text, 'SELECT *\nFROM customers\nJOIN orders ON orders.id = customers.id');
+    await t.run(joined.sql.text);
+    expect(joined.rows, 200);
+    // What is there is not replaced.
+    unawaited(gather(t.element(find.byType(WorkspaceView)), app, run, names, joined, 'orders'));
+    await t.until('why not', () => find.text('Not done').evaluate().isNotEmpty);
+    await t.tap(find.text('Close'));
+    await t.pump();
+    await t.run('SELECT count(*) FROM orders');
+    expect(Core.window(joined.run!, 0, 1, [0])!.text(0, 0), '200');
+  });
+
+  testWidgets('migrations written, applied and taken back', (t) async {
+    await start(t);
+    final dir = Directory.systemTemp.createTempSync('wb-migrations');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final app = t.app;
+    final test = app.scratch('Test');
+    await t.pump();
+    await t.run('CREATE TABLE a (id int PRIMARY KEY)');
+    final dev = app.scratch('Dev');
+    await t.pump();
+    await t.run('CREATE TABLE a (id int PRIMARY KEY, note text)');
+    await t.run('CREATE TABLE b (id int PRIMARY KEY)');
+
+    // What is new on one, as a file.
+    ComparePage.show(t.element(find.byType(WorkspaceView)), app, test, like: dev).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final page = t.state<ComparePageState>(find.byType(ComparePage));
+    await page.compare();
+    await t.pump();
+    await t.tap(find.text('Save as a migration…'));
+    await t.until('the form', () => find.byType(MigrationForm).evaluate().isNotEmpty);
+    t.state<MigrationFormState>(find.byType(MigrationForm)).folder = dir.path;
+    await t.enterText(find.descendant(of: find.byType(MigrationForm), matching: find.byType(TextField)), 'Notes and b');
+    await t.pump();
+    await t.tap(find.text('Save'));
+    await t.until('the files', () => dir.listSync().length == 2);
+    await t.pump(const Duration(milliseconds: 500));
+    final files = [for (final f in dir.listSync()) f.path]..sort();
+    expect(files.last, endsWith('_notes_and_b.sql'));
+    expect(files.first, endsWith('_notes_and_b.down.sql'));
+    Navigator.of(t.element(find.byType(ComparePage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+
+    Future<MigrationsPageState> on(Workspace w) async {
+      MigrationsPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final s = t.state<MigrationsPageState>(find.byType(MigrationsPage));
+      await t.until('its folder', () => s.all != null && !s.busy);
+      if (s.folder == null) await s.choose(dir.path);
+      return s;
+    }
+
+    Future<void> agree(String button) async {
+      await t.until('the question', () => find.byType(AlertDialog).evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 300));
+      await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(button)));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+    }
+
+    // The folder is remembered for the database it was saved for.
+    var s = await on(test);
+    expect(s.folder, dir.path);
+    expect(s.waiting.length, 1);
+    await t.tap(find.text('Apply 1…'));
+    await agree('Apply');
+    await t.until('it is applied', () => !s.busy && s.waiting.isEmpty);
+    expect(s.all!.single['state'], 'applied');
+    await t.until('its table', () => test.tables.any((x) => x.name == 'b'));
+    s.back(s.all!.single).ignore();
+    await agree('Take back');
+    await t.until('it is taken back', () => !s.busy && s.waiting.length == 1);
+    await t.until('no table', () => !test.tables.any((x) => x.name == 'b'));
+    Navigator.of(t.element(find.byType(MigrationsPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+
+    // Where it was made it is only noted.
+    s = await on(dev);
+    s.have(s.waiting.single).ignore();
+    await agree('Note it');
+    await t.until('it is noted', () => !s.busy && s.waiting.isEmpty);
+    Navigator.of(t.element(find.byType(MigrationsPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+  });
+
+  test('when a watched value is worth telling', () {
+    expect(Watch.met(Limit.above, null, '100.5', '100'), isTrue);
+    expect(Watch.met(Limit.above, null, '100', '100'), isFalse);
+    expect(Watch.met(Limit.above, null, 'NULL', '1'), isFalse);
+    expect(Watch.met(Limit.below, null, '9', '10'), isTrue); // as numbers, not as texts
+    expect(Watch.met(Limit.equal, null, '1.0', '1'), isTrue);
+    expect(Watch.met(Limit.equal, null, 'down', 'down'), isTrue);
+    expect(Watch.met(Limit.other, null, 'ok', 'ok'), isFalse);
+    expect(Watch.met(Limit.changed, null, '1', ''), isFalse); // the first is no change
+    expect(Watch.met(Limit.changed, '1', '2', ''), isTrue);
+  });
+
+  testWidgets('an alert when a value crosses a limit', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('Shop');
+    await t.pump();
+    await t.run('CREATE TABLE open_orders (id int PRIMARY KEY)');
+    await t.enterText(
+      find.byWidgetPredicate((x) => x is TextField && x.controller == w.sql),
+      'DELETE FROM open_orders',
+    );
+    askWatch(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    // Only what reads is watched.
+    await t.until('why not', () => find.textContaining('only a statement that reads').evaluate().isNotEmpty);
+    await t.tap(find.text('Cancel'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+
+    await t.run('SELECT count(*) AS n FROM open_orders');
+    askWatch(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.until('what it gives', () => find.text('now 0').evaluate().isNotEmpty);
+    await t.enterText(find.widgetWithText(TextField, 'Limit'), 'x');
+    await t.pump();
+    expect(find.text('It has to be a number.'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Limit'), '2');
+    await t.pump();
+    await t.tap(find.text('Watch it'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(app.watches.all.single.what, 'n is above 2');
+    app.watches.remove(app.watches.all.single);
+
+    // The same, asked more often than a person would.
+    final x = Watch(
+      w: w,
+      name: 'Too many',
+      sql: 'SELECT count(*) AS n FROM open_orders',
+      column: 'n',
+      limit: Limit.above,
+      value: '2',
+      every: const Duration(milliseconds: 100),
+    );
+    app.watches.add(x);
+    await t.until('its first look', () => x.last == '0');
+    expect(app.watches.ringing, isEmpty);
+    await t.run('INSERT INTO open_orders VALUES (1), (2), (3)');
+    await t.until('the bar', () => find.textContaining('Too many · n is above 2: 3').evaluate().isNotEmpty);
+    await t.tap(find.text('Seen'));
+    await t.pump(const Duration(milliseconds: 500));
+    // Told once while it is so, and again when it is so anew.
+    expect(app.watches.ringing, isEmpty);
+    expect(x.since, isNotNull);
+    await t.run('DELETE FROM open_orders');
+    await t.until('it is over', () => x.since == null);
+    await t.run('INSERT INTO open_orders VALUES (1), (2), (3)');
+    await t.until('it rings again', () => x.rings);
+    // What cannot be asked any more says so.
+    app.watches.seen(x);
+    await t.run('DROP TABLE open_orders');
+    await t.until('that it cannot be', () => x.rings && x.error != null);
+    await t.run('CREATE TABLE open_orders (id int PRIMARY KEY)');
+    await t.until('it can again', () => x.error == null && x.last == '0');
+    app.close(w);
+    await t.pump();
+    expect(app.watches.all, isEmpty);
   });
 }

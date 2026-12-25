@@ -22,7 +22,8 @@ The first preview is being made.  In it so far:
 - views, functions, procedures, triggers and what else a database has:
   listed, opened as SQL, made and dropped;
 - the rows a value refers to, and those that refer to it, one click away;
-- two schemas compared, and the statements that make them alike;
+- two schemas compared, and the statements that make them alike; migrations as
+  files for git, applied, noted and taken back;
 - queries kept, with parameters asked for in a form, and offered when a
   statement comes back with other values;
 - results of any size under a memory budget; sorting, filtering; rows
@@ -38,6 +39,15 @@ The first preview is being made.  In it so far:
   relation's name, kind, direction and rules beside it;
 - the server looked after: load, sessions, locks, users, roles and rights,
   and each database's own statistics;
+- where a server's time goes: its statements by what they cost, drawn, with
+  what stands out said in words, or only from now on; the same of your own;
+- anything found by a few letters (⌘K): tables, queries, connections, what the
+  menus do;
+- a result as a chart, saved as SVG or PNG;
+- results of several databases, and files, joined in one query;
+- alerts when a value of a query crosses a limit;
+- a dictionary of what tables and columns mean, and which are about people:
+  those are hidden from agents, and on the screen and in exports if wanted;
 - AI agents let in through an MCP server of the workbench's own: they read
   what you let them, and ask you for changes;
 - tables copied between any two of the six databases, with their indexes,

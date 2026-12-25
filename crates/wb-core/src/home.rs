@@ -13,6 +13,7 @@ use nucleus_client::Value;
 use serde::{Deserialize, Serialize};
 
 use crate::driver::Failure;
+use crate::known::Note;
 use crate::nucleus::Nucleus;
 use crate::params::Query;
 use crate::store::lock;
@@ -143,6 +144,9 @@ impl Home {
              row_count bigint NOT NULL, ms bigint NOT NULL)",
             "CREATE TABLE IF NOT EXISTS queries (id text PRIMARY KEY, name text NOT NULL, tags text NOT NULL, \
              connection text NOT NULL, sql text NOT NULL, params text NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS notes (place text NOT NULL, schema_name text NOT NULL, \
+             table_name text NOT NULL, column_name text NOT NULL, note text NOT NULL, private boolean, \
+             PRIMARY KEY (place, schema_name, table_name, column_name))",
             "CREATE TABLE IF NOT EXISTS settings (name text PRIMARY KEY, value text NOT NULL)",
         ] {
             db.client().execute(sql, &[]).map_err(why)?;
@@ -334,6 +338,53 @@ impl Home {
         lock(&self.db)
             .client()
             .execute("DELETE FROM queries WHERE id = $1", &[Value::Text(id.into())])
+            .map(|_| ())
+            .map_err(why)
+    }
+
+    /// What is noted of a database: see [`crate::known::place`].
+    pub fn notes(&self, place: &str) -> Result<Vec<Note>, String> {
+        let rows = lock(&self.db)
+            .client()
+            .rows(
+                "SELECT schema_name, table_name, column_name, note, private FROM notes WHERE place = $1 \
+                 ORDER BY schema_name, table_name, column_name",
+                &[Value::Text(place.into())],
+            )
+            .map_err(why)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Note {
+                schema: r[0].to_string(),
+                table: r[1].to_string(),
+                column: r[2].to_string(),
+                text: r[3].to_string(),
+                private: if let Value::Bool(b) = r[4] { Some(b) } else { None },
+            })
+            .collect())
+    }
+
+    /// Notes it, instead of what was; one that says nothing is taken away.
+    pub fn note(&self, place: &str, n: &Note) -> Result<(), String> {
+        let text = |s: &str| Value::Text(s.into());
+        let key = [text(place), text(&n.schema), text(&n.table), text(&n.column)];
+        let mut db = lock(&self.db);
+        db.client()
+            .execute(
+                "DELETE FROM notes WHERE place = $1 AND schema_name = $2 AND table_name = $3 AND column_name = $4",
+                &key,
+            )
+            .map_err(why)?;
+        if n.text.trim().is_empty() && n.private.is_none() {
+            return Ok(());
+        }
+        let [a, b, c, d] = key;
+        let private = n.private.map_or(Value::Null, Value::Bool);
+        db.client()
+            .execute(
+                "INSERT INTO notes VALUES ($1, $2, $3, $4, $5, $6)",
+                &[a, b, c, d, text(n.text.trim()), private],
+            )
             .map(|_| ())
             .map_err(why)
     }

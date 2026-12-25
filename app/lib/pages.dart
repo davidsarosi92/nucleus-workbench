@@ -238,6 +238,7 @@ extension KeptPage on Workspace {
       if (s.isValid) 'at': [s.baseOffset, s.extentOffset],
       if (f != null) ...{'file': f.path, 'crlf': f.crlf, if (edited) 'was': f.text},
       'query': ?query?.id,
+      'watches': [for (final x in _app.watches.of(this)) x.json],
       'params': [
         for (final p in _given.values)
           if (p.said) p.json,
@@ -264,6 +265,9 @@ extension KeptPage on Workspace {
       query = _app.queries.where((q) => q.id == id).firstOrNull;
     }
     if (p['schema'] case final String s) chooseSchema(s);
+    for (final x in p['watches'] as List? ?? const []) {
+      _app.watches.add(Watch.from(this, (x as Map).cast()));
+    }
   }
 
   /// Connects, if it was only put there at the start.

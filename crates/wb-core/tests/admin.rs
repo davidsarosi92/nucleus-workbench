@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use wb_core::admin::{ACTIVITY, Change, GRANTS, ROLES, TELLS, statements};
+use wb_core::admin::{ACTIVITY, COSTS, Change, GRANTS, ROLES, TELLS, statements};
 use wb_core::design::Kind;
 use wb_core::driver::*;
 use wb_core::format;
@@ -71,11 +71,19 @@ fn looked_after(s: &mut dyn Session, kind: Kind) {
     let sessions = ask(s, a.activity);
     assert_eq!(sessions.names, ACTIVITY, "{kind:?}");
     for l in &a.lists {
-        // Needs an extension the server may not have.
-        if kind == Kind::Postgres && l.name == "Statements" {
-            continue;
-        }
         ask(s, l.sql);
+    }
+    // Needs an extension the server may not have.
+    let has = kind != Kind::Postgres
+        || !ask(s, "SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'").rows.is_empty();
+    if has {
+        let costs = ask(s, a.costs.sql);
+        assert_eq!(costs.names, COSTS, "{kind:?}");
+        // MariaDB does not count them unless it is told to.
+        if kind != Kind::Mariadb {
+            assert!(!costs.rows.is_empty(), "{kind:?}");
+            assert!(costs.rows.iter().all(|r| r[2].parse::<f64>().is_ok() && r[6].parse::<f64>().is_ok()));
+        }
     }
 
     let (role, user) = match kind {

@@ -13,6 +13,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'costs.dart';
 import 'design.dart' show Json;
 import 'model.dart';
 import 'roles.dart';
@@ -242,6 +243,7 @@ class ServerPageState extends State<ServerPage> {
     'Load' => LoadView(server, onSessions: () => go(word('Sessions'))),
     'Sessions' => SessionsView(server),
     'Users and roles' => RolesView(server),
+    'Statements' => CostsView(server.app, server.w, server: server),
     _ => ServerList(server, server.lists.firstWhere((l) => l['name'] == part), key: ValueKey(part)),
   };
 
@@ -275,6 +277,7 @@ class ServerPageState extends State<ServerPage> {
               Icons.people_outline,
               mark: stuck == 0 ? null : Badge(label: Text('$stuck'), backgroundColor: c.error),
             ),
+            entry(word('Statements'), Icons.query_stats),
             entry(word('Users and roles'), Icons.key_outlined),
             const Divider(),
             for (final l in server.lists) entry(l['name'] as String, Icons.table_rows_outlined),

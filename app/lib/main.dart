@@ -22,15 +22,19 @@ import 'log_panel.dart';
 import 'marks.dart';
 import 'menus.dart';
 import 'migrate.dart';
+import 'migrations.dart';
 import 'model.dart';
 import 'plan.dart';
 import 'queries.dart';
+import 'palette.dart';
+import 'result_chart.dart';
 import 'results.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
 import 'tour.dart';
+import 'watch.dart';
 import 'words.dart';
 import 'ui.dart';
 
@@ -226,6 +230,7 @@ class HomeState extends State<Home> {
               children: [
                 if (!touch) _Tabs(app),
                 AgentsBar(app),
+                WatchesBar(app),
                 Expanded(
                   // All kept, so each is found as it was left.
                   child: IndexedStack(
@@ -378,6 +383,11 @@ class MoreMenu extends StatelessWidget {
       ),
       PopupMenuItem(
         enabled: w.hasResult && w.job == null,
+        value: () => w.toggleChart(w.run!),
+        child: Text(w.isChart(w.run) ? tr('Show it as rows') : tr('Show it as a chart')),
+      ),
+      PopupMenuItem(
+        enabled: w.hasResult && w.job == null,
         value: () => w.toggleFilter(w.run!),
         child: Text(tr('Find in the result')),
       ),
@@ -396,6 +406,8 @@ class MoreMenu extends StatelessWidget {
       if (w.design != null) PopupMenuItem(value: () => DesignPage.show(context, app, w), child: Text(tr('New table…'))),
       if (w.design != null)
         PopupMenuItem(value: () => ComparePage.show(context, app, w), child: Text(tr('Compare with another schema…'))),
+      if (hasFiles && w.design != null)
+        PopupMenuItem(value: () => MigrationsPage.show(context, app, w), child: Text(tr('Migrations…'))),
       PopupMenuItem(value: () => showMigrate(context, app, w), child: Text(tr('Copy tables to another database…'))),
       if (hasFiles) ...[
         const PopupMenuDivider(),
@@ -530,10 +542,24 @@ class _ResultButtons extends StatelessWidget {
         ),
         button(tr('Export…'), tr('Choose how and where'), () => showExport(context, app, w)),
         IconButton(
+          tooltip: tr('Join it with others: as a table of a scratch database'),
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.join_inner, size: 17),
+          onPressed: on ? () => showGather(context, app, w) : null,
+        ),
+        IconButton(
           tooltip: tr('Add a row'),
           visualDensity: VisualDensity.compact,
           icon: const Icon(Icons.playlist_add, size: 17),
           onPressed: on ? () => addRow(context, w) : null,
+        ),
+        IconButton(
+          tooltip: w.isChart(w.run) ? tr('Show it as rows') : tr('Show it as a chart'),
+          visualDensity: VisualDensity.compact,
+          isSelected: w.isChart(w.run),
+          icon: const Icon(Icons.insert_chart_outlined, size: 16),
+          selectedIcon: const Icon(Icons.insert_chart, size: 16),
+          onPressed: on ? () => w.toggleChart(w.run!) : null,
         ),
         IconButton(
           tooltip: tr('Find in the result, show only some rows'),
@@ -633,6 +659,12 @@ class _Tabs extends StatelessWidget {
             ),
           ),
           // The app's, not a page's: beside the tabs, on every one of them.
+          IconButton(
+            tooltip: tr('Find anything'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.search, size: 18),
+            onPressed: () => showPalette(context, app),
+          ),
           if (hasAgents)
             IconButton(
               tooltip: tr('AI agents'),
@@ -640,6 +672,17 @@ class _Tabs extends StatelessWidget {
               icon: const Icon(Icons.smart_toy_outlined, size: 18),
               onPressed: () => AgentsPage.show(context, app),
             ),
+          ListenableBuilder(
+            listenable: app.watches,
+            builder: (context, _) => app.watches.all.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: tr('Alerts'),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.notifications_none, size: 18),
+                    onPressed: () => WatchesPage.show(context, app),
+                  ),
+          ),
           IconButton(
             tooltip: tr('Settings'),
             visualDensity: VisualDensity.compact,
@@ -723,7 +766,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
               // A form on a phone: over what it is for, away from the keyboard.
               if (touch && w.params.isNotEmpty) ParamsForm(w, most: box.maxHeight * 0.55, touch: true),
               Expanded(
-                child: SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, touch: touch),
+                child: SqlEditor(controller: w.sql, conn: w.conn, onRun: w.executeEditor, run: w.run, touch: touch),
               ),
               if (!touch && w.params.isNotEmpty) ParamsForm(w, most: box.maxHeight * 0.55, touch: false),
             ],
@@ -815,6 +858,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
           for (var r = 0; r < all.rows; r++) [for (var c = 0; c < 4; c++) all.text(r, c)],
       ], onUse: (sql) => _use(sql, touch));
     }
+    if (w.isChart(run)) return ResultChart(widget.app, w, run, key: ValueKey(('chart', run)));
     final all = [for (var i = 0; i < columns.length; i++) i];
     final edits = w.editsOf(run);
     final grid = DataGrid(

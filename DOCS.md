@@ -62,11 +62,15 @@
 | `export`, `format` | CSV, Excel, JSON, `INSERT`s, the clipboard; how values are written |
 | `import` | CSV, Excel and JSON read row by row, types guessed, into a table |
 | `gate`, `place` | AI agents: an MCP server on `127.0.0.1`, both of its protocol's eras; its tools, the changes that wait for the user; where its port and key are written |
+| `known` | what the user noted of a database; which columns are about people, and what of an answer is therefore hidden: when in doubt, more |
+| `stats` | what statements cost, from the app's own log |
 | `tunnel` | a database behind an SSH server, whose key must be known |
 | `script` | literals of each database; backups, whose statements are each told apart by a comment (`-- @ {…}`), so that parts can be loaded; files of any size run |
+| `gather` | a result kept as a table of another database: many databases joined in a scratch one |
 | `design` | a table as data, and the statements that make or change it, by database |
 | `objects` | views, functions, procedures, triggers: listed, and told as the script that makes them again |
 | `compare` | two schemas’ designs, and the statements that make one like the other; a diagram’s plan the same way, its new names told from lost tables |
+| `migrations` | changes of a schema as files in a folder, and which a database has |
 | `diagram` | the schema's layout, and its SVG |
 | `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
 | `migrate` | tables from one database into another |
@@ -104,7 +108,10 @@ every session: `Session::leave` says goodbye, `Conn::abandon` breaks off
 what does not end.  `main.dart` lays it out, wide or as a phone's parts; `ui.dart` has
 the buttons, messages and empty states all pages share (the rules are in
 `CONTRIBUTING.md`); the other files are a
-panel or a dialog each.  `core.dart` is the only one that talks to the core.
+panel or a dialog each.  `chart.dart` draws every chart, on the screen, as SVG
+and as PNG by the same code; `palette.dart` takes its commands from the menus,
+so a new menu item is found there by itself; `watch.dart` asks the alerts'
+queries, each over a session beside its page's.  `core.dart` is the only one that talks to the core.
 
 ## 6. Building and testing
 

@@ -22,6 +22,7 @@ import 'compare.dart';
 import 'core.dart';
 import 'design.dart';
 import 'export.dart';
+import 'files.dart';
 import 'model.dart';
 import 'words.dart';
 import 'ui.dart';
@@ -395,26 +396,9 @@ mixin _Paper<T extends StatefulWidget> on State<T> {
     ),
   );
 
-  Future<void> _picture(AppState app, String title, String kind) async {
-    final c = DiagramColors(Theme.of(context).colorScheme);
-    final name = title.replaceAll(RegExp(r'[<>:"/\\|?*]+'), '-');
-    final place = await getSaveLocation(
-      initialDirectory: app.export.folder,
-      suggestedName: '$name.$kind',
-      acceptedTypeGroups: [
-        XTypeGroup(label: kind.toUpperCase(), extensions: [kind]),
-      ],
-    );
-    if (place == null) return;
-    try {
-      final d = drawing!;
-      kind == 'svg'
-          ? await File(place.path).writeAsString(d.svg(c))
-          : await File(place.path).writeAsBytes(await d.png(c));
-      if (mounted) say(context, tr('Saved: {0}', [place.path]));
-    } on FileSystemException catch (e) {
-      if (mounted) fail(context, tr('It could not be saved: {0}', [e.message]));
-    }
+  Future<void> _picture(AppState app, String title, String kind) {
+    final (d, c) = (drawing!, DiagramColors(Theme.of(context).colorScheme));
+    return savePicture(context, app, title, kind, () async => kind == 'svg' ? utf8.encode(d.svg(c)) : await d.png(c));
   }
 }
 
