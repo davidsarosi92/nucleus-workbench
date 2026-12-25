@@ -467,6 +467,16 @@ fn translated(
     };
     let mut columns = Vec::new();
     let mut taken = Vec::new();
+    if !same {
+        // There a check is the table's; that a text is JSON the type says.
+        let own = d.columns.iter().filter(|c| !c.check.is_empty() && !c.check.starts_with("json_valid("));
+        let own = own.map(|c| design::Check {
+            was: None,
+            name: format!("{}_{}_check", d.name, c.name),
+            expression: c.check.clone(),
+        });
+        d.checks.extend(own.collect::<Vec<_>>());
+    }
     for c in &d.columns {
         // The server's own mark on a row: it makes a new one.
         let mark = kind == Some(Kind::Sqlserver)
@@ -483,6 +493,7 @@ fn translated(
             nullable: c.nullable,
             comment: if rules.comments { c.comment.clone() } else { String::new() },
             type_name,
+            check: if same { c.check.clone() } else { String::new() },
             ..Column::default()
         };
         if !(same && (mark || !c.generated.is_empty())) {

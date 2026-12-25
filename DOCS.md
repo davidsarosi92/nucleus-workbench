@@ -74,6 +74,8 @@
 | `diagram` | the schema's layout, and its SVG |
 | `admin` | a server looked after: each database's questions with answers of the same columns, and the statements for roles and rights |
 | `migrate` | tables from one database into another |
+| `seed` | rows made up by names, types, relations and rules |
+| `quality` | what is out of the ordinary in a table's rows |
 
 **Results** are Arrow batches.  The UI asks for windows of rows; a window
 never touches the disk: rows not in memory are reported missing, drawn as
@@ -111,11 +113,16 @@ the buttons, messages and empty states all pages share (the rules are in
 panel or a dialog each.  `chart.dart` draws every chart, on the screen, as SVG
 and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
-queries, each over a session beside its page's; `assistant.dart` is the only
+queries, each over a session beside its page's; `dashboard.dart` does so for
+its tiles, and `timed.dart` makes the backups and exports that are due (the
+core's `backup` and `export_sql`), deleting only files it made; `rows.dart`
+asks for test data (`seed.rs`) and shows what `quality.rs` finds;
+`assistant.dart` is the only
 one that talks to an AI, over Claude's Messages API, or Ollama's own where that
 answers, as it cuts a long text short without a word over the other;
 `ollama.dart` offers models and has them downloaded; what it may tell of a
-database is written by `known::told` in the core.  `similar.dart` searches vectors, where `Caps::vectors` says so.
+database is written by `known::told` in the core, and what comes back is
+planned by the database (`understands`) before it is shown.  `similar.dart` searches vectors, where `Caps::vectors` says so.
 `notebook.dart` reads and writes Markdown;
 its statements and the alerts' go by the core's `cell`, which runs only what
 reads.  `core.dart` is the only one that talks to the core.

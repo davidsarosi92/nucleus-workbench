@@ -153,6 +153,16 @@ is wrong and how it is right.  It answers in the window it was asked in; go on
 asking there, and **Put it in the editor** takes the statement over.  It runs
 nothing: you read it, and you run it.
 
+What it writes is shown to the database first, which plans it without running
+it.  If it does not understand it — a column that is not there, a word it does
+not know — the model is told once, by itself, and writes it again; what is
+still wrong is said beside the answer.  With small models this mends many of
+the mistakes they make.  Where a database cannot plan a statement without
+running it, this is left out.
+
+In a [notebook](#notebooks), **Ask AI…** puts your question down as words and
+the query under it, to be run and drawn there.
+
 **Who is asked** is up to you:
 
 - **A model on your own computer**, what it is set to at first: free, and
@@ -226,6 +236,23 @@ works over a session of its own, on any database, only with statements that
 read — a value about people is not told while such are hidden — and **only while the workbench runs and its page is open**: for what has
 to be watched at night use a server's own monitoring.  They come back with
 their pages at the next start, and watch once the page is turned to.
+
+### A dashboard
+
+![Queries on one page: a figure, a chart and rows](screenshots/desktop-dashboard.png)
+
+Several queries on one page, asked again by themselves: **Dashboard** in the
+View menu.  **Put it on the dashboard…** (the Query menu) adds the statement
+at the cursor under a title.  A single value is shown large, a few rows with a
+number in them as a chart, others as rows; the ⋯ of each changes that, moves
+it, renames it, or opens it in the editor.  The clock at the top says how often
+they are asked, from every ten seconds to every hour, or only when told.
+
+Only statements that read are run, over a session of their own, so what you
+run meanwhile does not hold them up.  When one cannot be asked, what it gave
+last stays, with the reason under it.  Each connection has one dashboard, kept
+on this device with its queries, never with their rows; a scratch database's
+is gone with it.
 
 ### Joined with others
 
@@ -368,6 +395,32 @@ columns.  A cell that cannot be changed says why when it is opened.
   What the other database has no equal for is named in the report: such an
   index, default or check is left out, never guessed at.  Views, functions
   and triggers are not taken.
+
+### Test data
+
+**Fill with test data…** (a table's menu, or the Schema menu) makes up rows:
+names, cities, e-mail addresses, prices and dates by what the columns are
+called, and by their types otherwise.  Relations lead to rows that exist, so
+of the tables ticked those that others refer to are filled first; unique
+columns stay unique, and simple checks and enumerations are kept to.  What it
+cannot satisfy is said, and then nothing of it stays, except on Oracle, where
+the tables finished before it do.  Rows are added to what is there: nothing
+is deleted.  Nobody in them is real, and the e-mail addresses lead nowhere.
+
+It is not offered on a connection that is only to read.
+
+### Is the data right?
+
+![What is out of the ordinary in a table](screenshots/desktop-data-check.png)
+
+**Check the data** in a table's menu reads the whole table and says what is
+out of the ordinary, column by column: values missing, texts empty, the same
+value in every row, a value there twice where nearly all are there once,
+numbers far from the others, one word written in several ways (*Pécs*,
+*pécs*), days long past or far ahead, and references to what is not there.
+**See them** opens the rows on a page of their own.  It changes nothing, and
+what it finds may well be right: it does not know what the data means.  On a
+large table it takes as long as reading it does.
 
 ### Migrations
 
@@ -563,6 +616,22 @@ Good to know:
 - On nucleus a file that makes tables only if they are not there cannot say
   so of types: run twice by another program it stops at them.
 - For a server's real backups use its own tools as well.
+
+### By themselves, at a time
+
+![Backups and exports on a schedule](screenshots/desktop-scheduled.png)
+
+**Scheduled backups and exports…** (the File menu) makes a backup of the
+schema, or a file of what a query gives, every hour, day or week.  Each file
+is named by what you call it and the time, so none is written over; of those
+it made itself it can keep the last few and delete the older ones, and it
+never deletes any other file.  Each is told in the log, and a failure on the
+screen too.
+
+They are made **while the workbench runs** and their page is open.  What was
+due while it was closed is made up for once at the next start.  For backups
+that must not depend on that, use the server's own.  A backup is plain text:
+choose a folder that only those may read who may read the data.
 
 ## Keys
 

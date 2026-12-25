@@ -312,7 +312,7 @@ fn what_an_agent_may() {
     );
     let d = a.tool("describe_tables", json!({"connection": "a", "tables": ["orders", "nothing"]})).unwrap();
     assert!(
-        d.contains("id integer primary key") && d.contains("(customer_id) refers to customers (id)"),
+        d.contains("id: integer primary key") && d.contains("(customer_id) refers to customers (id)"),
         "{d}"
     );
     assert!(d.contains("nothing: there is no such table"), "{d}");
@@ -479,8 +479,8 @@ fn what_is_about_people() {
     let agent = Agent::new(&g);
     let told = agent.tool("describe_tables", json!({"connection": "a", "tables": ["customers"]})).unwrap();
     assert!(told.contains("customers -- Whoever bought once\n"), "{told}");
-    assert!(told.contains("city text -- where it is sent to\n"), "{told}");
-    assert!(told.contains("email text (hidden from you)\n"), "{told}");
+    assert!(told.contains("city: text -- where it is sent to\n"), "{told}");
+    assert!(told.contains("email: text (hidden from you)\n"), "{told}");
     let query = |sql: &str| agent.tool("query", json!({"connection": "a", "sql": sql})).unwrap();
     for sql in [
         "SELECT * FROM customers ORDER BY id",

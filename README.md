@@ -59,6 +59,11 @@ through their makers' drivers.
   finds at each setting — nucleus and pgvector.
 - **Notebooks**: words, statements, rows and charts on one page, kept as
   Markdown that git can compare.
+- **Dashboards**: queries as figures, charts and rows on one page, asked again
+  by themselves.
+- **Test data** by the names, types, relations and rules of your tables, and a
+  **data check** that says what is out of the ordinary in them.
+- **Backups and exports on a schedule**, while the workbench runs.
 - **Alerts**: a query asked again and again tells when a value crosses a
   limit.
 - **Anything found by a few letters**: ⌘K.

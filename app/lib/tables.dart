@@ -329,6 +329,15 @@ class _TablesPanelState extends State<TablesPanel> {
                                       value: () => SimilarPage.show(context, widget.app, w, t),
                                       child: Text(tr('Rows alike…')),
                                     ),
+                                  if (w.design != null && !w.readOnly && t.schema.isEmpty)
+                                    PopupMenuItem(
+                                      value: () => showSeed(context, widget.app, w, table: t),
+                                      child: Text(tr('Fill with test data…')),
+                                    ),
+                                  PopupMenuItem(
+                                    value: () => showQuality(context, widget.app, w, t),
+                                    child: Text(tr('Check the data')),
+                                  ),
                                   PopupMenuItem(
                                     value: () => DictionaryPage.show(context, w, table: t),
                                     child: Text(tr('What it means…')),

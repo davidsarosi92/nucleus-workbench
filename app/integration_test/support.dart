@@ -112,3 +112,26 @@ Future<String> agent(Agents gate, String tool, Map<String, Object?> arguments, {
     client.close(force: true);
   }
 }
+
+/// What answers as Ollama without a model does, and never ends a download.
+Future<HttpServer> anOllama() async {
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((q) async {
+    final r = q.response..bufferOutput = false;
+    switch (q.uri.path) {
+      case '/api/version':
+        r.write('{"version": "0.40.26"}');
+      case '/v1/models':
+        r.write('{"data": []}');
+      case '/api/pull':
+        r.write(
+          '${jsonEncode({'status': 'pulling', 'digest': 'sha256:1', 'total': 6600000000, 'completed': 2100000000})}\n',
+        );
+        return;
+      default:
+        r.statusCode = 404;
+    }
+    await r.close();
+  });
+  return server;
+}

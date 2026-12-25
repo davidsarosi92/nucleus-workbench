@@ -41,6 +41,8 @@ import 'package:workbench/ui.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/status_bar.dart' show small;
 import 'package:workbench/watch.dart';
+import 'package:workbench/dashboard.dart';
+import 'package:workbench/timed.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -833,6 +835,64 @@ void main() {
       Navigator.of(t.element(find.byType(NotebookPage))).pop();
       await settle();
 
+      // A dashboard, what is scheduled, test data and what is odd in a table.
+      final board = await Board.read(w);
+      board.tiles
+        ..clear()
+        ..addAll([
+          BoardTile(title: 'Clients', sql: 'SELECT count(*) FROM clients'),
+          BoardTile(
+            title: 'Clients by city',
+            sql: 'SELECT city, count(*) AS clients FROM clients GROUP BY city ORDER BY clients DESC, city',
+          ),
+          BoardTile(
+            title: 'Cities, as rows',
+            sql: 'SELECT city, count(*) AS clients FROM clients GROUP BY city ORDER BY clients DESC, city',
+            drawn: false,
+          ),
+        ]);
+      await board.write(w);
+      DashboardPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+      await settle();
+      await t.until('its answers', () => t.state<DashboardPageState>(find.byType(DashboardPage)).asked != null);
+      await settle();
+      await shot('dashboard');
+      Navigator.of(t.element(find.byType(DashboardPage))).pop();
+      await settle();
+      app.timed
+        ..add(Timed(w: w, name: 'Shop backup', folder: '/Users/you/backups', keep: 7))
+        ..add(Timed(w: w, name: 'Clients', folder: '/Users/you/reports', sql: 'SELECT 1', every: Every.week, hour: 7));
+      TimedPage.show(t.element(find.byType(WorkspaceView)), app).ignore();
+      await settle();
+      await shot('scheduled');
+      Navigator.of(t.element(find.byType(TimedPage))).pop();
+      await settle();
+      for (final x in [...app.timed.all]) {
+        app.timed.remove(x);
+      }
+      final filled = w.tables.firstWhere((x) => x.name == 'clients');
+      showSeed(t.element(find.byType(WorkspaceView)), app, w, table: filled).ignore();
+      await settle();
+      await shot('test-data');
+      Navigator.of(t.element(find.byType(SeedForm))).pop();
+      await settle();
+      await t.run(
+        "CREATE TABLE guests AS SELECT g AS id, CASE WHEN g % 9 = 0 THEN 'pécs ' WHEN g % 2 = 0 THEN 'Pécs' ELSE 'Eger' END AS city, CASE WHEN g % 7 = 0 THEN '' ELSE 'note ' || g END AS note, CASE WHEN g = 50 THEN 90000 ELSE g % 10 END AS spent FROM generate_series(1, 200) g",
+      );
+      await t.until('the table', () => w.tables.any((x) => x.name == 'guests'));
+      showQuality(
+        t.element(find.byType(WorkspaceView)),
+        app,
+        w,
+        w.tables.firstWhere((x) => x.name == 'guests'),
+      ).ignore();
+      await t.until('what is odd', () => find.byType(QualityPage).evaluate().isNotEmpty);
+      await settle();
+      await shot('data-check');
+      Navigator.of(t.element(find.byType(QualityPage))).pop();
+      await settle();
+      await t.run('DROP TABLE guests');
+
       // Rows alike, with an index and what it finds.
       await t.run('CREATE TABLE songs (id int PRIMARY KEY, title text, mood vector(8))');
       await t.run(
@@ -881,6 +941,19 @@ void main() {
         app.watches.remove(x);
       }
       await settle();
+
+      // A free model for it, to be downloaded.
+      final ollama = await anOllama();
+      await app.setAssistant(Assistant(on: true, address: 'http://localhost:${ollama.port}'));
+      SettingsPage.show(t.element(find.byType(WorkspaceView)), app, at: 'AI in the editor').ignore();
+      await settle();
+      await t.until('the models', () => find.textContaining('suits this computer best').evaluate().isNotEmpty);
+      await t.ensureVisible(find.text('Another, by its name'));
+      await settle();
+      await shot('model-download');
+      Navigator.of(t.element(find.byType(AssistantSettings))).pop();
+      await settle();
+      await ollama.close(force: true);
 
       // Asking an AI: what goes to it is told before it is sent.
       await app.setAssistant(

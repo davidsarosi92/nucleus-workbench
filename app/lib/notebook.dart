@@ -14,6 +14,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'assistant.dart';
 import 'chart.dart';
 import 'core.dart';
 import 'editor.dart';
@@ -237,6 +238,58 @@ class _Words extends StatelessWidget {
   }
 }
 
+/// The first rows of an answer.
+class AnswerRows extends StatelessWidget {
+  const AnswerRows(this.a, {this.most = _shown, this.height = 320, super.key});
+  final CellAnswer a;
+  final int most;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = a.rows.length.clamp(0, most);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height),
+          child: SingleChildScrollView(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowHeight: 32,
+                dataRowMinHeight: 26,
+                dataRowMaxHeight: 26,
+                columnSpacing: 24,
+                horizontalMargin: 12,
+                columns: [for (final x in a.columns) DataColumn(label: Text(x.name), numeric: x.numeric)],
+                rows: [
+                  for (var r = 0; r < n; r++)
+                    DataRow(
+                      cells: [
+                        for (var i = 0; i < a.columns.length; i++)
+                          DataCell(
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: switch (a.at(r, i)) {
+                                null => Text('NULL', style: TextStyle(color: Theme.of(context).hintColor)),
+                                final v => Text(v, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Hint(n < a.rows.length ? tr('Shown: {0} of {1}', [count(n), a.told]) : a.told),
+      ],
+    );
+  }
+}
+
 /// The notebook as a page of its own, what the statements gave with it: for
 /// someone without the database.
 String notebookHtml(String title, List<Cell> cells) {
@@ -434,6 +487,39 @@ class NotebookPageState extends State<NotebookPage> {
     cells.insert(at, Cell(w.conn, sql: sql)..open = !sql);
   });
 
+  /// Has the AI write a statement for a question: it is put under the last
+  /// with the question over it, run, and drawn if there is something to draw.
+  Future<void> ask() => askAi(context, widget.app, w, use: (tr('Put it in the notebook'), put));
+
+  Future<void> put(String question, String sql) async {
+    final c = Cell(w.conn, sql: true, text: sql);
+    setState(() {
+      if (cells.lastOrNull case final l? when l.sql && l.text.text.trim().isEmpty) cells.removeLast();
+      if (question.isNotEmpty) cells.add(Cell(w.conn, sql: false, text: '## $question'));
+      cells.add(c);
+    });
+    await run(c);
+    final a = c.answer;
+    if (_gone || a == null || a.rows.length < 2 || a.rows.length > 60) return;
+    setState(() => c.plan = ChartPlan.guess(a.columns));
+  }
+
+  /// Why [c] failed, or how it is changed: what comes of it takes its place.
+  Future<void> _askOf(Cell c) => askAi(
+    context,
+    widget.app,
+    w,
+    failed: c.error == null ? null : (sql: c.text.text.trim(), error: c.error!),
+    at: c.text.text,
+    use: (
+      tr('Put it in its place'),
+      (_, sql) {
+        c.text.text = sql;
+        unawaited(run(c));
+      },
+    ),
+  );
+
   void _move(int from, int to) => setState(() => cells.insert(to, cells.removeAt(from)));
 
   void _remove(Cell c) {
@@ -521,49 +607,6 @@ class NotebookPageState extends State<NotebookPage> {
 
   // -------------------------------------------------------------- the page
 
-  Widget _table(CellAnswer a) {
-    final n = a.rows.length.clamp(0, _shown);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 320),
-          child: SingleChildScrollView(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                headingRowHeight: 32,
-                dataRowMinHeight: 26,
-                dataRowMaxHeight: 26,
-                columnSpacing: 24,
-                horizontalMargin: 12,
-                columns: [for (final x in a.columns) DataColumn(label: Text(x.name), numeric: x.numeric)],
-                rows: [
-                  for (var r = 0; r < n; r++)
-                    DataRow(
-                      cells: [
-                        for (var i = 0; i < a.columns.length; i++)
-                          DataCell(
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 320),
-                              child: switch (a.at(r, i)) {
-                                null => Text('NULL', style: TextStyle(color: Theme.of(context).hintColor)),
-                                final v => Text(v, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        Hint(n < a.rows.length ? tr('Shown: {0} of {1}', [count(n), a.told]) : a.told),
-      ],
-    );
-  }
-
   Widget _drawn(Cell c, CellAnswer a) {
     final made = chartOf(c.plan!, a.columns, a.rows.length, a.at);
     return Column(
@@ -590,6 +633,8 @@ class NotebookPageState extends State<NotebookPage> {
       icon: const Icon(Icons.more_horiz, size: 18),
       onSelected: (f) => f(),
       itemBuilder: (_) => [
+        if (c.sql && widget.app.assistant.on && c.text.text.trim().isNotEmpty)
+          PopupMenuItem(value: () => _askOf(c), child: Text(c.error == null ? tr('Ask AI…') : tr('Ask AI why'))),
         PopupMenuItem(value: () => _add(i + 1, sql: true), child: Text(tr('A statement under it'))),
         PopupMenuItem(value: () => _add(i + 1, sql: false), child: Text(tr('Words under it'))),
         PopupMenuItem(enabled: i > 0, value: () => _move(i, i - 1), child: Text(tr('Move up'))),
@@ -669,7 +714,7 @@ class NotebookPageState extends State<NotebookPage> {
           if (c.error != null || a != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: c.error != null ? Wrong(c.error!) : (c.plan != null ? _drawn(c, a!) : _table(a!)),
+              child: c.error != null ? Wrong(c.error!) : (c.plan != null ? _drawn(c, a!) : AnswerRows(a!)),
             ),
         ],
       ),
@@ -728,6 +773,7 @@ class NotebookPageState extends State<NotebookPage> {
                     children: [
                       OtherButton(tr('Add a statement'), () => _add(cells.length, sql: true)),
                       OtherButton(tr('Add words'), () => _add(cells.length, sql: false)),
+                      if (widget.app.assistant.on) OtherButton(tr('Ask AI…'), ask),
                     ],
                   ),
                   const SizedBox(height: 12),

@@ -45,8 +45,10 @@ import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/watch.dart';
+import 'package:workbench/dashboard.dart';
+import 'package:workbench/timed.dart';
+import 'package:workbench/ui.dart' hide fail;
 import 'package:workbench/words.dart';
-import 'package:workbench/ui.dart' show Wrong;
 
 import 'support.dart';
 
@@ -2463,6 +2465,162 @@ void main() {
     expect(Watch.met(Limit.changed, '1', '2', ''), isTrue);
   });
 
+  testWidgets('rows made up, and what is odd in them', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Shop');
+    await t.pump();
+    await t.run('CREATE TABLE people (id int PRIMARY KEY, name text NOT NULL, city text, born date)');
+    await t.until('the table', () => w.tables.any((x) => x.name == 'people'));
+    showSeed(t.element(find.byType(WorkspaceView)), app, w, table: w.tables.single).ignore();
+    await t.pumpUntilSettled();
+    await t.enterText(find.widgetWithText(TextField, 'New rows in each table'), 'x');
+    await t.pump();
+    expect(find.textContaining('From 1 to 1'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'New rows in each table'), '40');
+    await t.pump();
+    await t.tap(find.widgetWithText(MainButton, 'Fill'));
+    await t.until('what was made', () => find.textContaining('people: 40 rows').evaluate().isNotEmpty);
+    await t.tap(find.text('Close'));
+    await t.pumpUntilSettled();
+    await t.run("INSERT INTO people VALUES (1001, 'Ada', 'Pécs', '1990-01-01'), (1002, 'Bob', 'pécs ', '2190-01-01')");
+
+    showQuality(t.element(find.byType(WorkspaceView)), app, w, w.tables.single).ignore();
+    await t.until('what is odd', () => find.byType(QualityPage).evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    expect(find.textContaining('1 values are written in more than one way'), findsOneWidget);
+    expect(find.textContaining('A day out of the ordinary in 1'), findsOneWidget);
+    // The rows themselves, on a page of their own.
+    await t.reach(
+      find.descendant(
+        of: find.ancestor(of: find.textContaining('A day out of the ordinary'), matching: find.byType(ListTile)),
+        matching: find.text('See them'),
+      ),
+    );
+    expect(find.byType(QualityPage), findsNothing);
+    expect(app.active!.sql.text, contains('born'));
+  });
+
+  testWidgets('a dashboard asked again by itself, and kept', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Shop');
+    await t.pump();
+    await t.run('CREATE TABLE sold (city text, n int)');
+    await t.run("INSERT INTO sold VALUES ('Pécs', 3), ('Eger', 5)");
+    askTile(t.element(find.byType(WorkspaceView)), app, w, 'SELECT city, n FROM sold ORDER BY city').ignore();
+    await t.pumpUntilSettled();
+    await t.enterText(find.widgetWithText(TextField, 'Its title'), 'Sold by city');
+    await t.pump();
+    await t.tap(find.text('Put it there'));
+    await t.until('that it is there', () => find.text('It is on the dashboard.').evaluate().isNotEmpty);
+
+    DashboardPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pumpUntilSettled();
+    var page = t.state<DashboardPageState>(find.byType(DashboardPage));
+    await t.until('its answer', () => page.asked != null, told: () => '${page.board?.tiles.single.error}');
+    await t.pumpUntilSettled();
+    expect(page.board!.tiles.single.drawn, isTrue);
+    expect(find.byType(Chart), findsOneWidget);
+    // A figure, and one that cannot be asked, which leaves the others be.
+    await page.change(
+      () => page.board!.tiles.addAll([
+        BoardTile(title: 'All sold', sql: 'SELECT sum(n) FROM sold'),
+        BoardTile(title: 'Not to be', sql: 'DELETE FROM sold'),
+      ]),
+    );
+    await page.refresh();
+    await t.pumpUntilSettled();
+    expect(find.text('8'), findsOneWidget);
+    expect(page.board!.tiles[2].error, contains('only statements that read'));
+
+    // By itself.
+    final before = page.asked;
+    await page.change(() => page.board!.every = 1);
+    await page.refresh();
+    await t.until('another look', () => page.asked!.difference(before!).inMilliseconds > 900);
+    Navigator.of(t.element(find.byType(DashboardPage))).pop();
+    await t.pumpUntilSettled();
+    DashboardPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pumpUntilSettled();
+    page = t.state<DashboardPageState>(find.byType(DashboardPage));
+    await t.until('the same again', () => page.board?.tiles.length == 3);
+    expect(page.board!.every, 1);
+    expect(page.board!.tiles.first.title, 'Sold by city');
+  });
+
+  testWidgets('when what is scheduled is due', (t) async {
+    await start(t);
+    final w = t.app.scratch('Shop');
+    Timed at(Every e, DateTime last, {int hour = 2, int minute = 30, int weekday = 1}) =>
+        Timed(w: w, name: 'x', folder: '/', every: e, hour: hour, minute: minute, weekday: weekday, last: last);
+    expect(at(Every.day, DateTime(2026, 5, 4, 1)).next(), DateTime(2026, 5, 4, 2, 30));
+    expect(at(Every.day, DateTime(2026, 5, 4, 2, 30)).next(), DateTime(2026, 5, 5, 2, 30));
+    expect(at(Every.day, DateTime(2026, 12, 31, 5)).next(), DateTime(2027, 1, 1, 2, 30));
+    expect(at(Every.hour, DateTime(2026, 5, 4, 23, 40), minute: 0).next(), DateTime(2026, 5, 5));
+    // The fourth of May 2026 is a Monday.
+    expect(at(Every.week, DateTime(2026, 5, 4, 1)).next(), DateTime(2026, 5, 4, 2, 30));
+    expect(at(Every.week, DateTime(2026, 5, 4, 3)).next(), DateTime(2026, 5, 11, 2, 30));
+    expect(at(Every.week, DateTime(2026, 5, 4, 3), weekday: 7).next(), DateTime(2026, 5, 10, 2, 30));
+  });
+
+  testWidgets('a backup and an export made by themselves', (t) async {
+    await start(t);
+    final app = t.app, w = app.scratch('Shop');
+    await t.pump();
+    await t.run('CREATE TABLE sold (city text, n int)');
+    await t.run("INSERT INTO sold VALUES ('Pécs', 3), ('Eger', 5)");
+    final folder = Directory.systemTemp.createTempSync('wb-timed');
+    final mine = File('${folder.path}/Shop mine.csv')..writeAsStringSync('not to be touched');
+    final old = DateTime.now().subtract(const Duration(days: 3));
+    final backup = Timed(w: w, name: 'Shop: all', folder: folder.path, last: old);
+    app.timed.add(backup);
+    // Due since long: made up for once.
+    app.timed.look();
+    await t.until('the backup', () => backup.files.isNotEmpty || backup.error != null);
+    expect(backup.error, isNull);
+    expect(File(backup.files.single).lengthSync(), greaterThan(20));
+    expect(backup.files.single, endsWith('.sql.gz'));
+    expect(backup.next().isAfter(DateTime.now()), isTrue);
+    app.timed.look();
+    expect(backup.busy, isFalse);
+
+    final export = Timed(
+      w: w,
+      name: 'Shop',
+      folder: folder.path,
+      sql: 'SELECT city, n FROM sold ORDER BY n',
+      keep: 1,
+      last: old,
+    );
+    await app.timed.run(export);
+    expect(export.error, isNull);
+    final first = File(export.files.single);
+    expect(first.readAsStringSync(), contains('Eger'));
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    await app.timed.run(export);
+    // One is kept, and nothing that it did not make is deleted.
+    expect(export.files, hasLength(1));
+    expect(first.existsSync(), isFalse);
+    expect(File(export.files.single).existsSync(), isTrue);
+    expect(mine.readAsStringSync(), 'not to be touched');
+
+    // What writes is not run, and leaves no file.
+    final wrong = Timed(w: w, name: 'Wrong', folder: folder.path, sql: 'DELETE FROM sold');
+    await app.timed.run(wrong);
+    expect(wrong.error, contains('only statements that read'));
+    expect(folder.listSync().where((f) => f.path.contains('Wrong')), isEmpty);
+    await t.run('SELECT count(*) AS n FROM sold');
+
+    // Kept with its page.
+    final again = Timed.from(w, export.json);
+    expect(again.files, export.files);
+    expect(again.next(), export.next());
+    TimedPage.show(t.element(find.byType(WorkspaceView)), app).ignore();
+    await t.pumpUntilSettled();
+    await t.reach(find.byTooltip('Do not make it any more'));
+    expect(app.timed.all, isEmpty);
+    folder.deleteSync(recursive: true);
+  });
+
   testWidgets('an alert when a value crosses a limit', (t) async {
     await start(t);
     final app = t.app;
@@ -2544,6 +2702,7 @@ void main() {
     final keys = <String?>[];
     var answer = 'refuse';
     Completer<void>? hold;
+    var replies = <String>[];
     server.listen((q) async {
       final r = q.response;
       // Not Ollama.
@@ -2576,7 +2735,7 @@ void main() {
       }
       void event(Map<String, Object?> e) => r.write('event: ${e['type']}\ndata: ${jsonEncode(e)}\n\n');
       r.bufferOutput = false;
-      for (final part in answer.split('|')) {
+      for (final part in (replies.isEmpty ? answer : replies.removeAt(0)).split('|')) {
         event({
           'type': 'content_block_delta',
           'index': 0,
@@ -2639,6 +2798,86 @@ void main() {
     w.executeEditor();
     await t.until('its rows', () => w.phase == 'done' && w.hasResult);
 
+    // Refused by the database, which is told of once; and what comes then.
+    final before = asked.length;
+    replies = ['```sql\nSELECT nme FROM customers\n```', '```sql\nSELECT name FROM customers\n```'];
+    await t.tap(find.byTooltip('Ask AI for a query'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.widgetWithText(TextField, 'What do you want to know?'), 'Their names?');
+    await t.pump();
+    await t.reach(find.text('Ask'));
+    final form = t.state<AssistantFormState>(find.byType(AssistantForm));
+    await t.until(
+      'the second',
+      () => find.textContaining('The database understands it').evaluate().isNotEmpty,
+      told: () => '${form.verdicts}, ${form.said}, ${form.busy}',
+    );
+    expect(asked.length, before + 2);
+    expect('${(asked.last['messages'] as List).last}', contains('The database does not take that statement'));
+    expect(find.textContaining('the AI is told why'), findsOneWidget);
+    // Told of once, not for ever.
+    replies = ['```sql\nSELECT nme FROM customers\n```', '```sql\nSELECT nam FROM customers\n```', 'never'];
+    await t.enterText(find.widgetWithText(TextField, 'What should be different?'), 'Again.');
+    await t.pump();
+    await t.reach(find.text('Ask'));
+    await t.until(
+      'that it is wrong',
+      () => find.textContaining('The database does not take it: ').evaluate().isNotEmpty,
+    );
+    expect(replies, ['never']);
+    replies = [];
+    await t.tap(find.text('Close').last);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+
+    // In a notebook: the question over its statement, run and drawn.
+    NotebookPage.show(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    final page = t.state<NotebookPageState>(find.byType(NotebookPage));
+    page.cells[1].text.clear();
+    replies = ['```sql\nSELECT name, id FROM customers UNION ALL SELECT name, 7 FROM customers\n```'];
+    await t.reach(find.text('Ask AI…'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.widgetWithText(TextField, 'What do you want to know?'), 'Who has which number?');
+    await t.pump();
+    await t.reach(find.text('Ask'));
+    await t.until('its answer', () => find.textContaining('The database understands it').evaluate().isNotEmpty);
+    await t.reach(find.text('Put it in the notebook'));
+    await t.until('its rows', () => page.cells.last.answer != null);
+    expect(page.cells.map((c) => c.text.text).toList().sublist(1), [
+      '## Who has which number?',
+      'SELECT name, id FROM customers UNION ALL SELECT name, 7 FROM customers',
+    ]);
+    page.cells.last.text.text = 'SELECT nme FROM customers';
+    await page.run(page.cells.last);
+    expect(page.cells.last.error, contains('nme'));
+    replies = ['```sql\nSELECT 5 AS five\n```'];
+    await t.pump();
+    // The cell's own menu, not the page's.
+    await t.reach(
+      find
+          .descendant(
+            of: find.byType(ReorderableListView).evaluate().isEmpty
+                ? find.byType(ListView)
+                : find.byType(ReorderableListView),
+            matching: find.byTooltip('More'),
+          )
+          .last,
+    );
+    await t.tap(find.text('Ask AI why').last);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.reach(find.text('Ask'));
+    await t.until('its answer', () => find.textContaining('The database understands it').evaluate().isNotEmpty);
+    await t.reach(find.text('Put it in its place'));
+    await t.until('its row', () => page.cells.last.answer?.columns.single.name == 'five');
+    app.guards.clear();
+    Navigator.of(t.element(find.byType(NotebookPage))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+
     // Why one failed, and stopped in the middle.
     await t.run('SELECT nme FROM customers', phase: 'failed');
     await t.pump();
@@ -2687,10 +2926,10 @@ void main() {
     Assistant.ports = [closed, server.port];
     await t.reach(find.text('Look again'));
     await t.until('it', () => app.assistant.model == 'a-local-model');
-    await t.pump();
+    await t.until('that it answers', () => find.text('It answers, with 1 models.').evaluate().isNotEmpty);
     expect(app.assistant.address, 'http://localhost:${server.port}');
-    expect(find.text('It answers, with 1 models.'), findsOneWidget);
-    expect(asked, ['/v1/models']);
+    // Its models, and whether it is Ollama: nothing else.
+    expect(asked.toSet(), {'/v1/models', '/api/version'});
     Navigator.of(t.element(find.byType(AssistantSettings))).pop();
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
@@ -2929,8 +3168,8 @@ SELECT 1
     // Nothing is changed from here.
     page.cells[2].text.text = 'DELETE FROM customers';
     await page.run(page.cells[2]);
-    await t.pump();
-    expect(find.textContaining('only statements that read'), findsOneWidget);
+    // Said under the cell, which a small window may not show.
+    expect(page.cells[2].error, contains('only statements that read'));
     page.cells[2].text.text = 'SELECT 1 AS one';
 
     final path = '${Directory.systemTemp.createTempSync('wb-nb').path}/shop.md';

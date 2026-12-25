@@ -49,9 +49,14 @@ The first preview is being made.  In it so far:
   nearest;
 - notebooks: words, statements and what they give on one page, as Markdown;
 - alerts when a value of a query crosses a limit;
+- a dashboard of queries that are asked again by themselves;
+- tables filled with test data that keeps to their relations and rules, and
+  checked for what is out of the ordinary in their rows;
+- backups and exports every hour, day or week while the workbench runs;
 - a query written from a question, and a failed one explained, by a model on
   your own computer, free and downloaded through Ollama from the settings, or by
-  Claude with your own key; off until turned on;
+  Claude with your own key; off until turned on; what it writes is planned by
+  the database first, and corrected once; in notebooks too;
 - a dictionary of what tables and columns mean, and which are about people:
   those are hidden from agents, and on the screen and in exports if wanted;
 - AI agents let in through an MCP server of the workbench's own: they read

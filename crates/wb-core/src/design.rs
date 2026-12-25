@@ -214,6 +214,9 @@ pub struct Column {
     pub identity: bool,
     /// What else the database keeps about it, as SQL.
     pub extra: String,
+    /// MariaDB keeps a check written beside a column with the column: it has
+    /// to be said again when the column is changed. Its expression.
+    pub check: String,
 }
 
 /// An index, or a unique constraint where the database tells them apart.
@@ -279,8 +282,7 @@ pub struct Script {
 // ---------------------------------------------------------------- reading
 
 /// Everything as text; NULL as an empty one.
-#[derive(Default)]
-struct Texts(Vec<Vec<String>>);
+struct Texts(Vec<Vec<String>>, usize);
 
 impl Sink for Texts {
     fn columns(&mut self, _: SchemaRef, _: Vec<ColumnInfo>) -> Result<(), Failure> {
@@ -301,14 +303,29 @@ impl Sink for Texts {
                     .collect(),
             );
         }
-        Ok(Flow::More)
+        Ok(if self.0.len() < self.1 { Flow::More } else { Flow::Stop })
     }
 }
 
 pub(crate) fn texts(s: &mut dyn Session, sql: &str) -> Result<Vec<Vec<String>>, Failure> {
-    let mut t = Texts::default();
+    some_texts(s, sql, usize::MAX)
+}
+
+/// No more than `most` rows, or a few.
+pub(crate) fn some_texts(s: &mut dyn Session, sql: &str, most: usize) -> Result<Vec<Vec<String>>, Failure> {
+    let mut t = Texts(Vec::new(), most);
     s.run(sql, &mut t)?;
+    t.0.truncate(most);
     Ok(t.0)
+}
+
+/// MySQL tells a check as the inside of a text; MariaDB as it is.
+fn unescaped(s: &str) -> String {
+    let (mut out, mut chars) = (String::new(), s.chars());
+    while let Some(c) = chars.next() {
+        out.extend(if c == '\\' { chars.next() } else { Some(c) });
+    }
+    out
 }
 
 /// The elements of `{a,"b,c"}`.
@@ -427,13 +444,17 @@ const MYSQL: Questions = Questions {
         ORDER BY 1, 2, k.ORDINAL_POSITION",
 };
 
+/// Named as their columns.
+const OWN_CHECKS: &str = "SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+    WHERE CONSTRAINT_SCHEMA = DATABASE() AND LEVEL = 'Column'";
+
 const MARIADB: Questions = Questions {
     keys: "SELECT TABLE_NAME, INDEX_NAME, IF(INDEX_NAME = 'PRIMARY', 'p', 'i'), IF(NON_UNIQUE = 0, 'y', ''), \
         '', COLUMN_NAME, \
         IF(SUB_PART IS NOT NULL OR COLLATION = 'D' OR INDEX_TYPE NOT IN ('BTREE', 'HASH'), 'y', ''), \
         INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() \
         ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX",
-    // A column's own checks (json_valid) come with its type.
+    // Those of level Column are read by [`OWN_CHECKS`].
     checks: "SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
         WHERE CONSTRAINT_SCHEMA = DATABASE() AND LEVEL = 'Table' ORDER BY 1, 2",
     ..MYSQL
@@ -574,7 +595,7 @@ fn mysql_default(kind: Kind, r: &[String]) -> String {
             && !ty.starts_with("enum")
             && !ty.starts_with("set");
     if extra.contains("default_generated") {
-        let e = default.replace("\\'", "'");
+        let e = unescaped(default);
         if e.to_ascii_uppercase().starts_with("CURRENT_TIMESTAMP") { e } else { format!("({})", bare(&e)) }
     } else if number {
         default.clone()
@@ -626,11 +647,12 @@ pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure
             generated: bare(&r[6]),
             identity: r[7] == "y",
             extra: r[8].clone(),
+            check: String::new(),
         };
         match kind {
             Kind::Mysql | Kind::Mariadb => {
                 c.default = mysql_default(kind, &r);
-                c.generated = bare(&r[6].replace("\\'", "'"));
+                c.generated = bare(&if kind == Kind::Mysql { unescaped(&r[6]) } else { r[6].clone() });
                 let e = r[8].to_ascii_lowercase();
                 let mut extra = Vec::new();
                 if !r[9].is_empty() {
@@ -705,8 +727,16 @@ pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure
     for r in texts(s, q.checks)? {
         let Some(t) = at(&r[0]) else { continue };
         let e = r[2].strip_prefix("CHECK ").filter(|_| kind == Kind::Nucleus).unwrap_or(&r[2]);
-        let e = if kind.mysql() { e.replace("\\'", "'") } else { e.into() };
+        let e = if kind == Kind::Mysql { unescaped(e) } else { e.into() };
         tables[t].checks.push(Check { was: Some(r[1].clone()), name: r[1].clone(), expression: bare(&e) });
+    }
+    if kind == Kind::Mariadb {
+        for r in texts(s, OWN_CHECKS)? {
+            let Some(t) = at(&r[0]) else { continue };
+            if let Some(c) = tables[t].columns.iter_mut().find(|c| c.name == r[1]) {
+                c.check = bare(&r[2]);
+            }
+        }
     }
     for r in texts(s, q.foreign)? {
         let Some(t) = at(&r[0]) else { continue };
@@ -793,17 +823,27 @@ impl Writer<'_> {
                     t => format!(" COMMENT {}", self.text(t)),
                 };
                 let extra = if c.extra.is_empty() { String::new() } else { format!(" {}", c.extra) };
+                let check = match (self.kind, c.check.trim()) {
+                    (Kind::Mariadb, e) if !e.is_empty() => {
+                        // It says the column's name, which may be a new one.
+                        let was = self.n(c.was.as_ref().unwrap_or(&c.name));
+                        format!(" CHECK ({})", e.replace(&was, &name))
+                    }
+                    _ => String::new(),
+                };
                 if !g.is_empty() {
                     let (collate, stored) = match extra.rsplit_once(' ') {
                         Some((a, b)) => (a.to_string(), b.to_string()),
                         None => (String::new(), "STORED".into()),
                     };
                     let null = if self.kind == Kind::Mysql { null } else { "" };
-                    return format!("{name} {ty}{collate} GENERATED ALWAYS AS ({g}) {stored}{null}{comment}");
+                    return format!(
+                        "{name} {ty}{collate} GENERATED ALWAYS AS ({g}) {stored}{null}{comment}{check}"
+                    );
                 }
                 let null = if c.nullable { " NULL" } else { " NOT NULL" };
                 let id = if c.identity { " AUTO_INCREMENT" } else { "" };
-                format!("{name} {ty}{null}{default}{id}{extra}{comment}")
+                format!("{name} {ty}{null}{default}{id}{extra}{comment}{check}")
             }
             Kind::Sqlserver if !g.is_empty() => format!("{name} AS ({g})"),
             Kind::Sqlserver => {

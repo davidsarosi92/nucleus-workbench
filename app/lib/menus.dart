@@ -32,6 +32,8 @@ import 'server.dart';
 import 'settings.dart';
 import 'similar.dart';
 import 'tour.dart';
+import 'dashboard.dart';
+import 'timed.dart';
 import 'watch.dart';
 import 'words.dart';
 
@@ -112,6 +114,7 @@ class Menus extends StatelessWidget {
           [
             item(tr('Import rows from a file…'), () => showImport(context, app, w!), on: w?.design != null),
             item(tr('Make a backup…'), () => showBackup(context, app, w!), on: w?.design != null),
+            item(tr('Scheduled backups and exports…'), () => TimedPage.show(context, app)),
             item(tr('Load a backup or run a file…'), () => showRunFile(context, app, w!), on: w != null),
           ],
         if (hasFiles)
@@ -128,6 +131,7 @@ class Menus extends StatelessWidget {
           item(tr('Run all'), () => w!.executeAll(), on: idle, keys: _keys(LogicalKeyboardKey.keyR, shift: true)),
           item(tr('Keep up to date'), () => MoreMenu.tell(context, w!.follow()), on: idle && w.canLive),
           item(tr('Alert when a value changes…'), () => askWatch(context, app, w!), on: idle),
+          item(tr('Put it on the dashboard…'), () => askTile(context, app, w!, w.chosenFilled()), on: idle),
           item(tr('Stop'), () => w!.stop(), on: w != null && (w.running || w.job != null)),
         ],
         [
@@ -172,6 +176,7 @@ class Menus extends StatelessWidget {
           item(tr('Compare with another schema…'), () => ComparePage.show(context, app, w!), on: w?.design != null),
           if (hasFiles) item(tr('Migrations…'), () => MigrationsPage.show(context, app, w!), on: w?.design != null),
           item(tr('New table…'), () => DesignPage.show(context, app, w!), on: w?.design != null),
+          item(tr('Fill with test data…'), () => showSeed(context, app, w!), on: w?.design != null && !w!.readOnly),
           item(tr('What the data means…'), () => DictionaryPage.show(context, w!), on: w != null),
         ],
         [
@@ -218,7 +223,10 @@ class Menus extends StatelessWidget {
             () => app.setVeil(!app.veil),
           ),
         ],
-        [item(tr('Alerts…'), () => WatchesPage.show(context, app))],
+        [
+          item(tr('Dashboard'), () => DashboardPage.show(context, app, w!), on: w != null),
+          item(tr('Alerts…'), () => WatchesPage.show(context, app)),
+        ],
         [item(tr('Tour of nucleus'), () => Tour.start(app))],
       ],
       'Result': [

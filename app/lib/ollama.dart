@@ -29,7 +29,6 @@ const _gb = 1000 * 1000 * 1000, _gib = 1 << 30;
 const offered = <Offered>[
   (name: 'qwen2.5-coder:1.5b', bytes: 986 * 1000 * 1000, memory: 4 * _gib),
   (name: 'qwen2.5-coder:7b', bytes: 47 * _gb ~/ 10, memory: 12 * _gib),
-  (name: 'qwen3-coder:30b', bytes: 19 * _gb, memory: 32 * _gib),
 ];
 
 /// The largest that suits a computer of this much [memory]; null: not known.
@@ -116,7 +115,8 @@ class Pull extends ChangeNotifier {
   }
 
   void stop() {
-    unawaited(_coming?.cancel());
+    // What breaks because of it is not worth telling.
+    _coming?.cancel().ignore();
     _coming = null;
     notifyListeners();
   }

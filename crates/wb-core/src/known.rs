@@ -267,7 +267,9 @@ pub fn told(notes: &[Note], catalog: &Catalog, near: &str, most: usize) -> Strin
         for x in &t.columns {
             let key = if x.primary_key { " primary key" } else { "" };
             let null = if x.nullable || x.primary_key { "" } else { " not null" };
-            one += &format!("  {} {}{key}{null}{}\n", x.name, x.type_name, note(&x.name));
+            // A colon, or a model reads a column `ordered` of type `date`
+            // as one called ordered_date.
+            one += &format!("  {}: {}{key}{null}{}\n", x.name, x.type_name, note(&x.name));
         }
         for f in catalog.foreign_keys.iter().filter(|f| f.table == t.name) {
             let (from, to) = (f.columns.join(", "), f.referenced_columns.join(", "));
@@ -720,7 +722,7 @@ mod tests {
         let mut c = catalog();
         let notes = [Note { table: "customers".into(), text: "who buys".into(), ..Note::default() }];
         let all = told(&notes, &c, "", 10_000);
-        assert!(all.contains("customers -- who buys\n  id integer"), "{all}");
+        assert!(all.contains("customers -- who buys\n  id: integer"), "{all}");
         // What is asked about comes first, whatever the order they are in.
         c.tables.extend((0..700).map(|i| Table { name: format!("t{i}"), ..Table::default() }));
         let some = told(&notes, &c, "SELECT * FROM t650", 40);

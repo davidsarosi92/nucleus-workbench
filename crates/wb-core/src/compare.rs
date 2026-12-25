@@ -201,6 +201,9 @@ fn told(b: &TableDesign, a: &TableDesign) -> Vec<String> {
         if (&o.generated, o.identity, &o.extra) != (&c.generated, c.identity, &c.extra) {
             out.push(format!("{}: how its values are made", c.name));
         }
+        if o.check != c.check {
+            out.push(format!("{}: its check {} becomes {}", c.name, none(&o.check), none(&c.check)));
+        }
         if o.comment != c.comment {
             out.push(format!("{}: its comment", c.name));
         }

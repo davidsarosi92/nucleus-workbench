@@ -28,6 +28,7 @@ import 'package:workbench/migrate.dart';
 import 'package:workbench/migrations.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/notebook.dart';
+import 'package:workbench/ollama.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
@@ -38,6 +39,8 @@ import 'package:workbench/settings.dart';
 import 'package:workbench/similar.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/watch.dart';
+import 'package:workbench/dashboard.dart';
+import 'package:workbench/timed.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -450,6 +453,22 @@ void main() {
         },
       );
       await dialog('the settings of the AI', (c) => SettingsPage.show(c, app, at: 'AI in the editor'));
+      final ollama = await anOllama();
+      await app.setAssistant(Assistant(on: true, address: 'http://localhost:${ollama.port}'));
+      await dialog(
+        'a model to download',
+        (c) => SettingsPage.show(c, app, at: 'AI in the editor'),
+        then: () => t.until('the models', () => find.byType(ModelDownloads).evaluate().isNotEmpty),
+      );
+      app.pull.start(app, offered.last.name);
+      await t.until('some of it', () => app.pull.done > 0);
+      await dialog(
+        'a model on its way',
+        (c) => SettingsPage.show(c, app, at: 'AI in the editor'),
+        then: () => t.until('the models', () => find.byType(ModelDownloads).evaluate().isNotEmpty),
+      );
+      app.pull.stop();
+      await ollama.close(force: true);
       await app.setAssistant(const Assistant());
       await dialog(
         'a new alert',
@@ -469,6 +488,40 @@ void main() {
       await look('an alert');
       await dialog('alerts', (c) => WatchesPage.show(c, app));
       app.watches.remove(watch);
+      await dialog('test data', (c) => showSeed(c, app, w, table: table));
+      await dialog(
+        'a data check',
+        (c) => showQuality(c, app, w, table),
+        then: () async {
+          await t.until('what is odd', () => find.byType(QualityPage).evaluate().isNotEmpty);
+          await t.pumpUntilSettled();
+        },
+      );
+      final board = await Board.read(w);
+      board.tiles.addAll([
+        BoardTile(title: 'Orders that nobody has looked at for days', sql: 'SELECT 123456789 AS n'),
+        BoardTile(title: 'By day', sql: 'SELECT g AS day, g * 3 AS n FROM generate_series(1, 9) g'),
+        BoardTile(title: 'Wrong', sql: 'SELECT nothing_of_this_name FROM nowhere_to_be_found'),
+      ]);
+      await board.write(w);
+      await dialog(
+        'a dashboard',
+        (c) => DashboardPage.show(c, app, w),
+        then: () => t.until('its answers', () => t.state<DashboardPageState>(find.byType(DashboardPage)).asked != null),
+      );
+      final timed = Timed(w: w, name: 'Everything of the shop, at night', folder: Directory.systemTemp.path)
+        ..error = 'There is no room left on the device, or it is not there any more';
+      app.timed.add(timed);
+      await dialog('what is scheduled', (c) => TimedPage.show(c, app));
+      app.timed.remove(timed);
+      await dialog('a scheduled backup', (c) => showDialog<void>(context: c, builder: (_) => TimedForm(app, w)));
+      await dialog(
+        'a scheduled export',
+        (c) => showDialog<void>(
+          context: c,
+          builder: (_) => TimedForm(app, w, sql: 'SELECT * FROM orders'),
+        ),
+      );
       await dialog('migrations', (c) => MigrationsPage.show(c, app, w));
       await dialog('a migration saved', (c) => saveMigration(c, w, 'SELECT 1', down: () async => ''));
       await dialog(

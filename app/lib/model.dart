@@ -20,6 +20,7 @@ import 'cells.dart';
 import 'edits.dart';
 import 'ollama.dart';
 import 'status_bar.dart' show count;
+import 'timed.dart';
 import 'tour.dart';
 import 'words.dart';
 
@@ -418,6 +419,7 @@ class AppState extends ChangeNotifier {
   /// The gate for AI agents.
   late final agents = Agents(this);
   late final watches = Watches(this);
+  late final timed = Timetable(this);
 
   /// Statements that touch every row, or drop something, are asked about.
   bool asks = true;
@@ -630,6 +632,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     touch();
     watches.closed(w);
+    timed.closed(w);
     // After the frame that stops showing it.
     scheduleMicrotask(w.dispose);
   }
@@ -640,6 +643,7 @@ class AppState extends ChangeNotifier {
     _keeping?.cancel();
     agents.dispose();
     watches.dispose();
+    timed.dispose();
     for (final w in open) {
       w.dispose();
     }

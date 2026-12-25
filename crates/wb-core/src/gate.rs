@@ -944,7 +944,7 @@ impl Inner {
                 } else {
                     ""
                 };
-                out += &format!("  {} {}{key}{null}{hidden}{}\n", x.name, x.type_name, note(&x.name));
+                out += &format!("  {}: {}{key}{null}{hidden}{}\n", x.name, x.type_name, note(&x.name));
             }
             for f in all.foreign_keys.iter().filter(|f| f.table == t.name) {
                 let (from, to) = (f.columns.join(", "), f.referenced_columns.join(", "));

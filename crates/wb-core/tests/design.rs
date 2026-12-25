@@ -34,6 +34,68 @@ fn column(name: &str, type_name: &str) -> Column {
     Column { name: name.into(), type_name: type_name.into(), nullable: true, ..Column::default() }
 }
 
+struct Nowhere;
+impl Sink for Nowhere {
+    fn columns(
+        &mut self,
+        _: arrow_schema::SchemaRef,
+        _: Vec<wb_core::store::ColumnInfo>,
+    ) -> Result<(), Failure> {
+        Ok(())
+    }
+    fn batch(&mut self, _: arrow_array::RecordBatch) -> Result<Flow, Failure> {
+        Ok(Flow::More)
+    }
+}
+
+/// A text with a quote and a backslash in a check comes back as it was.
+fn quoted_check(s: &mut dyn Session, kind: Kind) {
+    let made = TableDesign {
+        name: "wbd_quoted".into(),
+        columns: vec![
+            column("k", "varchar(9)"),
+            column("n", if kind == Kind::Mysql { "int" } else { "int(11)" }),
+        ],
+        checks: vec![Check {
+            was: None,
+            name: "wbd_q".into(),
+            expression: r"k not in ('it''s', 'a\\b')".into(),
+        }],
+        ..TableDesign::default()
+    };
+    to(s, kind, None, Some(&made));
+    let read = find(s, kind, "wbd_quoted");
+    let mut again = read.clone();
+    again.checks[0].expression += " and n > 1";
+    to(s, kind, Some(&read), Some(&again));
+    let e = find(s, kind, "wbd_quoted").checks[0].expression.clone();
+    assert!(e.contains(r"it\'s") && e.contains(r"a\\b"), "{kind:?}: {e}");
+    let last = find(s, kind, "wbd_quoted");
+    to(s, kind, Some(&last), None);
+}
+
+/// A check written beside a column goes with the column there: it is said
+/// again when that is changed, also under another name.
+fn keeps_its_check(s: &mut dyn Session) {
+    let mut run = |sql: &str| s.run(sql, &mut Nowhere).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+    run("DROP TABLE IF EXISTS wbd_own");
+    run(
+        "CREATE TABLE wbd_own (id int PRIMARY KEY, kind varchar(9) NOT NULL CHECK (kind IN ('a', 'it''s')), d json)",
+    );
+    let made = find(s, Kind::Mariadb, "wbd_own");
+    assert!(made.columns[1].check.contains(r"it\'s"), "{made:?}");
+    let mut new = made.clone();
+    new.columns[1].name = "sort".into();
+    new.columns[1].type_name = "varchar(20)".into();
+    new.columns[2].comment = "it is JSON".into();
+    to(s, Kind::Mariadb, Some(&made), Some(&new));
+    let changed = find(s, Kind::Mariadb, "wbd_own");
+    assert_eq!(changed.columns[1].check, made.columns[1].check.replace("`kind`", "`sort`"));
+    assert_eq!(changed.columns[2].check, made.columns[2].check);
+    assert!(changed.columns[2].check.contains("json_valid"), "{changed:?}");
+    to(s, Kind::Mariadb, Some(&changed), None);
+}
+
 /// As the database says it: by what a table is, not by how it was written.
 fn find(s: &mut dyn Session, kind: Kind, name: &str) -> TableDesign {
     let all = read(s, kind).unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
@@ -212,6 +274,13 @@ fn works(s: &mut dyn Session) {
         assert_eq!(find(s, kind, "groups 2").key, [f("id"), f("total")], "{kind:?}");
     } else {
         assert!(script(kind, &s.caps().syntax, &[], Some(&now), Some(&keyed)).is_err());
+    }
+
+    if matches!(kind, Kind::Mysql | Kind::Mariadb) {
+        quoted_check(s, kind);
+    }
+    if kind == Kind::Mariadb {
+        keeps_its_check(s);
     }
 
     // What refers to it lets it go first.

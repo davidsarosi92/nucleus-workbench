@@ -220,6 +220,10 @@ extension KeptPages on AppState {
 }
 
 extension KeptPage on Workspace {
+  /// What is kept for its database, whichever page of it asks: its key.
+  bool get passing => _inMemory(_target);
+  String get keptUnder => _saved ?? _placeOf(_target);
+
   /// What there is to keep of it; null: nothing.
   Map<String, Object?>? _kept() {
     final passing = _inMemory(target);
@@ -239,6 +243,7 @@ extension KeptPage on Workspace {
       if (f != null) ...{'file': f.path, 'crlf': f.crlf, if (edited) 'was': f.text},
       'query': ?query?.id,
       'watches': [for (final x in _app.watches.of(this)) x.json],
+      'timed': [for (final x in _app.timed.of(this)) x.json],
       'params': [
         for (final p in _given.values)
           if (p.said) p.json,
@@ -267,6 +272,9 @@ extension KeptPage on Workspace {
     if (p['schema'] case final String s) chooseSchema(s);
     for (final x in p['watches'] as List? ?? const []) {
       _app.watches.add(Watch.from(this, (x as Map).cast()));
+    }
+    for (final x in p['timed'] as List? ?? const []) {
+      _app.timed.add(Timed.from(this, (x as Map).cast()));
     }
   }
 

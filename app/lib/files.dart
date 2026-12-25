@@ -22,6 +22,7 @@ import 'ui.dart';
 part 'backup.dart';
 part 'gather.dart';
 part 'import.dart';
+part 'rows.dart';
 
 const _sql = [
   XTypeGroup(label: 'SQL', extensions: ['sql']),

@@ -19,12 +19,12 @@ use wb_core::export::{self, Options};
 use wb_core::gate::{self, Gate};
 use wb_core::home::{Entry, Forgetful, Home, Keychain, Saved, Vault};
 use wb_core::library::Library;
-use wb_core::session::{Conn, Limits, Opener, Run};
+use wb_core::session::{Conn, Limits, Link, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
-    pretty, script, sql, stats, tunnel,
+    pretty, quality, script, seed, sql, stats, tunnel,
 };
 use wb_core::{migrate, migrations};
 
@@ -241,6 +241,36 @@ fn ask(c: &Conn, sql: &str, most: u64) -> Result<Answer, String> {
 }
 
 type Line = Vec<Option<String>>;
+
+/// Waits until it is connected: before that nothing is known of its database,
+/// neither how its SQL is read nor what it can do.
+fn connected(c: &Conn, stop: impl Fn() -> bool) -> Result<(), String> {
+    loop {
+        let s = c.status();
+        match s.link {
+            Link::Connecting if stop() => return Err("stopped".into()),
+            Link::Connecting => std::thread::sleep(Duration::from_millis(3)),
+            Link::Lost | Link::Closed => {
+                return Err(s.error.map_or_else(|| "it is not connected".into(), |e| e.message));
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+/// Waits for a run's end, stopping it when `p` says so.
+fn over(c: &Conn, r: &Arc<Run>, p: &Progress) -> Result<(), String> {
+    loop {
+        let s = r.status();
+        if s.phase.over() {
+            return s.error.map_or(Ok(()), |e| Err(e.message));
+        }
+        if p.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            c.cancel(r);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// All a run gives, once it is over.
 fn whole(r: &Run) -> Result<(Vec<ColumnInfo>, Vec<Line>), String> {
@@ -559,8 +589,12 @@ fn answer(q: &Value) -> Result<Value, String> {
             json(&job(number("job")?, |p| import::look(&path, &options, p))?)
         }
         "backup" | "run_file" | "restore" | "backup_tables" | "look_backup" | "losing" | "import"
-        | "keep" | "migrations" | "migrations_apply" | "migrations_have" | "migrations_back" => {
-            if !matches!(text("op")?, "backup" | "backup_tables" | "look_backup" | "losing" | "migrations") {
+        | "seed" | "quality" | "keep" | "migrations" | "migrations_apply" | "migrations_have"
+        | "migrations_back" => {
+            if !matches!(
+                text("op")?,
+                "quality" | "backup" | "backup_tables" | "look_backup" | "losing" | "migrations"
+            ) {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -577,6 +611,17 @@ fn answer(q: &Value) -> Result<Value, String> {
             if text("op")? == "run_file" {
                 let go_on = q["go_on"] == true;
                 let r = job(number("job")?, |p| script::run(&mut *s, kind, &path, go_on, p));
+                return Ok(json(&r.map_err(|e| e.message)?));
+            }
+            if text("op")? == "quality" {
+                let (of, table) = (text("of")?.to_string(), text("table")?.to_string());
+                let r = job(number("job")?, |p| quality::look(&mut *s, kind, &of, &table, seed::today(), p));
+                return Ok(json(&r.map_err(|e| e.message)?));
+            }
+            if text("op")? == "seed" {
+                let kind = kind.ok_or("rows cannot be made up for this database yet")?;
+                let (wants, from): (Vec<seed::Want>, u64) = (given!("wants"), number("seed")?);
+                let r = job(number("job")?, |p| seed::fill(&mut *s, kind, &wants, from, seed::today(), p));
                 return Ok(json(&r.map_err(|e| e.message)?));
             }
             if text("op")? == "keep" {
@@ -727,6 +772,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: 16 << 20 };
             let own = Arc::clone(&opener);
             let c = Conn::open(Box::new(move || own()) as Opener, limits);
+            connected(&c, || false)?;
             let id = next();
             let mut a = app();
             a.conns.insert(id, Arc::new(c));
@@ -758,6 +804,37 @@ fn answer(q: &Value) -> Result<Value, String> {
             json!({ "columns": columns, "rows": rows })
         }
         // A statement that reads, whole: for alerts and notebooks.
+        // A statement's rows into a file, over a session of its own.
+        "export_sql" => {
+            let id = number("conn")?;
+            let opener = app().openers.get(&id).cloned().ok_or("no such connection")?;
+            let limits = Limits { spill: PathBuf::from(text("temp")?), memory: 64 << 20 };
+            let c = Conn::open(Box::new(move || opener()) as Opener, limits);
+            let schema = q["schema"].as_str().unwrap_or_default().to_string();
+            let (sql, path) = (text("sql")?, PathBuf::from(text("path")?));
+            let mut o: Options = given!("options");
+            let r = job(number("job")?, |p| {
+                connected(&c, || p.stop.load(std::sync::atomic::Ordering::Relaxed))?;
+                if !schema.is_empty() {
+                    c.choose_schema(&schema);
+                }
+                if !only_reads(&c, sql) {
+                    return Err("only statements that read are run here".to_string());
+                }
+                let r = c.run(sql, u64::MAX);
+                over(&c, &r, p)?;
+                let set = r.result().ok_or("the statement gives no rows")?;
+                if q["hide"] == true {
+                    let notes = home()?.notes(&known::place(&q["target"]))?;
+                    let veil = known::Veil::new(sql, &c.status().caps.syntax, &c.catalog(), &notes);
+                    o.hide = (0..set.columns.len())
+                        .filter(|&i| veil.hides(&set.columns[i].name, set.columns[i].numeric))
+                        .collect();
+                }
+                export::export(&set, &o, &path, p)
+            });
+            json(&r?)
+        }
         "cell" => {
             let (c, sql) = (conn()?, text("sql")?);
             if !only_reads(&c, sql) {
@@ -777,6 +854,25 @@ fn answer(q: &Value) -> Result<Value, String> {
             };
             let us = r.status().elapsed_us;
             json!({ "columns": columns, "rows": rows, "more": more, "hidden": hidden, "us": us })
+        }
+        // Whether the database understands a statement, which is not run: it is
+        // asked for its plan. Null: this one cannot be asked that way.
+        "understands" => {
+            let (c, text) = (conn()?, text("sql")?);
+            let caps = c.status().caps;
+            let all = sql::statements_in(text, &caps.syntax);
+            let (Some(how), [one]) = (&caps.explain, &all[..]) else { return Ok(Value::Null) };
+            let one = text[one.clone()].trim().trim_end_matches(';');
+            let first = sql::first_word(one).to_lowercase();
+            if !["select", "with", "values", "insert", "update", "delete"].contains(&&*first) {
+                return Ok(Value::Null);
+            }
+            match ask(&c, &format!("{how} {one}"), 1000) {
+                Ok(_) => json!({ "wrong": null }),
+                // Lost on the way: that says nothing of the statement.
+                Err(e) if c.is_gone() => return Err(e),
+                Err(e) => json!({ "wrong": e }),
+            }
         }
         "admin_script" => {
             let change: admin::Change =
@@ -1088,6 +1184,20 @@ mod tests {
         assert_eq!(t, json!([9, 0, 4, 0, 5, 6]));
         let t = call(json!({"op": "tokens", "sql": "'𝄞' é"}));
         assert_eq!(t[0], 9, "without a connection: {t}");
+    }
+
+    /// What a session beside another can do is known as soon as it is there.
+    #[test]
+    fn beside_is_connected() {
+        let temp = std::env::temp_dir();
+        let c = call(json!({"op": "connect", "target": {"driver": "local", "path": ":memory:"},
+            "temp": temp, "memory": 1 << 20}));
+        for _ in 0..40 {
+            let b = call(json!({"op": "beside", "conn": c, "temp": temp}));
+            let said = call(json!({"op": "understands", "conn": b, "sql": "SELECT nothing"}));
+            assert!(said["wrong"].is_string(), "{said}");
+            call(json!({"op": "disconnect", "conn": b}));
+        }
     }
 
     #[test]
