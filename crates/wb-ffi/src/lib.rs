@@ -24,7 +24,7 @@ use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
-    pretty, quality, script, seed, sql, stats, tunnel,
+    pretty, quality, script, seed, sql, stats, tunnel, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -44,6 +44,8 @@ struct App {
     jobs: HashMap<u64, Arc<Progress>>,
     /// Disconnected, their sessions perhaps not closed yet.
     leaving: Vec<Arc<Conn>>,
+    /// A newer version, to be put in place when this one ends.
+    update: Option<update::Ready>,
 }
 
 fn app() -> MutexGuard<'static, App> {
@@ -89,6 +91,11 @@ fn guarded(opener: SharedOpener) -> SharedOpener {
         guard::protect(&mut *s)?;
         Ok(s)
     })
+}
+
+/// Whether this is a test, with a folder of its own.
+fn testing() -> bool {
+    DATA.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|d| d.1)
 }
 
 /// Runs a statement; how many rows it touched.
@@ -961,6 +968,26 @@ fn answer(q: &Value) -> Result<Value, String> {
             let c = conn()?;
             let notes = home()?.notes(&known::place(&q["target"]))?;
             known::told(&notes, &c.catalog(), text("near")?, 60_000).into()
+        }
+        "this_version" => {
+            json!({"version": update::VERSION, "engine": update::engine(), "system": update::system()})
+        }
+        // Why it cannot, or null.
+        "update_able" => update::able().err().into(),
+        "update_finish" => update::finish().into(),
+        "update_offer" => {
+            let key = testing().then(|| text("key").ok()).flatten();
+            json(&update::offer(text("news")?, key)?)
+        }
+        "update_prepare" => {
+            let package = serde_json::from_value(q["package"].clone()).map_err(|e| e.to_string())?;
+            let ready = update::prepare(text("path")?.as_ref(), &package)?;
+            app().update = Some(ready);
+            Value::Null
+        }
+        "update_take_over" => {
+            app().update.as_ref().ok_or("no new version is ready")?.take_over()?;
+            Value::Null
         }
         "secret" => home()?.secret(text("name")?)?.into(),
         "set_secret" => {

@@ -36,6 +36,7 @@ import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/updates.dart';
 import 'package:workbench/similar.dart';
 import 'package:workbench/tour.dart';
 import 'package:workbench/watch.dart';
@@ -683,6 +684,32 @@ void main() {
         await t.pump(const Duration(milliseconds: 400));
       }
       await dialog('settings', (c) => SettingsPage.show(c, app));
+      // A newer version: offered, on its way, to be had by hand, failed.
+      final u = app.updates;
+      for (final (step, byHand, error) in [
+        (UpdateStep.offered, null, null),
+        (UpdateStep.coming, null, null),
+        (UpdateStep.ready, null, null),
+        (UpdateStep.offered, 'a folder of someone else cannot be written', 'The server answered 403.'),
+      ]) {
+        u
+          ..version = '10.20.30'
+          ..step = step
+          ..byHand = byHand
+          ..error = error
+          ..done = 12345678
+          ..total = 98765432;
+        await u.setOn(true);
+        await t.pump();
+        await look('an update, ${step.name}');
+        await dialog('about, ${step.name}', (c) => SettingsPage.show(c, app, at: 'About'));
+      }
+      u
+        ..version = null
+        ..error = null
+        ..byHand = null
+        ..step = UpdateStep.none;
+      await u.setOn(true);
       for (final name in ['Quick export', 'Queries', 'Drivers']) {
         await dialog('settings, $name', (c) => SettingsPage.show(c, app), then: () => t.tap(find.text(name).last));
       }

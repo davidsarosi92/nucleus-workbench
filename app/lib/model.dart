@@ -21,6 +21,7 @@ import 'edits.dart';
 import 'ollama.dart';
 import 'status_bar.dart' show count;
 import 'timed.dart';
+import 'updates.dart';
 import 'tour.dart';
 import 'words.dart';
 
@@ -31,6 +32,9 @@ final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 
 
 /// Vendors' drivers run in Java, which phones have not.
 final bool hasDrivers = !(Platform.isAndroid || Platform.isIOS);
+
+/// Phones get new versions from their stores.
+final bool hasUpdates = hasDrivers;
 
 bool isVector(String type) => RegExp(r'^(vector|halfvec)\b', caseSensitive: false).hasMatch(type);
 
@@ -420,6 +424,11 @@ class AppState extends ChangeNotifier {
   late final agents = Agents(this);
   late final watches = Watches(this);
   late final timed = Timetable(this);
+  late final updates = Updates(this);
+
+  /// Asks what is to be asked before the app ends, and closes the sessions;
+  /// false: it stays.
+  Future<bool> Function()? leave;
 
   /// Statements that touch every row, or drop something, are asked about.
   bool asks = true;
@@ -644,6 +653,7 @@ class AppState extends ChangeNotifier {
     agents.dispose();
     watches.dispose();
     timed.dispose();
+    updates.dispose();
     for (final w in open) {
       w.dispose();
     }

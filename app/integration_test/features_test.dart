@@ -15,6 +15,7 @@ import 'package:workbench/assistant.dart';
 import 'package:workbench/cells.dart';
 import 'package:workbench/chart.dart';
 import 'package:workbench/closing.dart';
+import 'package:workbench/updates.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/costs.dart';
@@ -3256,5 +3257,73 @@ SELECT 1
     Navigator.of(t.element(find.byType(SimilarPage))).pop();
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
+  });
+
+  // What it downloads is put in place by Rust's own tests: a build of a
+  // developer is never replaced.
+  testWidgets('a newer version is told of, once it is known for ours', (t) async {
+    // Signed with a key made for this test and thrown away.
+    const text =
+        '{"version": "99.0.0", "files": {"macos-aarch64": {"name": "nucleus-workbench-99.0.0-test.tar.gz", "size": 14, "sha256": "6bbf954ab0045bc546f16a6db16c95afef820dccd807348411ea924dabb972e9"}, "macos-x86_64": {"name": "nucleus-workbench-99.0.0-test.tar.gz", "size": 14, "sha256": "6bbf954ab0045bc546f16a6db16c95afef820dccd807348411ea924dabb972e9"}, "linux-x86_64": {"name": "nucleus-workbench-99.0.0-test.tar.gz", "size": 14, "sha256": "6bbf954ab0045bc546f16a6db16c95afef820dccd807348411ea924dabb972e9"}, "linux-aarch64": {"name": "nucleus-workbench-99.0.0-test.tar.gz", "size": 14, "sha256": "6bbf954ab0045bc546f16a6db16c95afef820dccd807348411ea924dabb972e9"}, "windows-x86_64": {"name": "nucleus-workbench-99.0.0-test.tar.gz", "size": 14, "sha256": "6bbf954ab0045bc546f16a6db16c95afef820dccd807348411ea924dabb972e9"}}}';
+    const signature =
+        '9117e00717a9ecbf1a990f21de032128995434b321bbf5b5f598ed2c77161b6228c9282b47a416cb6b7fff9b7e2ce9c0e3af20073879d83ed71c4574b9e9b707';
+    var news = jsonEncode({'text': text, 'signature': signature});
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final asked = <String>[];
+    server.listen((r) {
+      asked.add(r.uri.path);
+      if (r.uri.path == '/latest/update.json') {
+        r.response.write(news);
+      } else {
+        r.response.statusCode = 403;
+      }
+      r.response.close().ignore();
+    });
+    final (was, list) = (Updates.server, Updates.list);
+    Updates.server = 'http://127.0.0.1:${server.port}';
+    Updates.list = null;
+    Updates.key = 'dafafdf712a2d614b999d48121be935db85aca3c3f60a2d6a266e7bdc9ae2885';
+    addTearDown(() async {
+      Updates.server = was;
+      Updates.list = list;
+      Updates.key = null;
+      await server.close(force: true);
+    });
+    await t.pumpWidget(const WorkbenchApp());
+    await t.pumpUntilSettled();
+    final u = t.app.updates;
+
+    // Something of it was changed on the way.
+    final good = news;
+    news = jsonEncode({'text': text.replaceFirst('99.0.0', '99.0.1'), 'signature': signature});
+    expect(await t.runAsync(u.look), isFalse);
+    expect(u.error, contains('signature'));
+    expect(u.version, isNull);
+
+    news = good;
+    expect(await t.runAsync(u.look), isTrue);
+    await t.pumpUntilSettled();
+    expect(find.text('Version 99.0.0 is out.'), findsOneWidget);
+    // By hand here, so it is not a button that would fail.
+    expect(u.byHand, isNotNull);
+    expect(find.text('Download'), findsOneWidget);
+
+    // The server refuses the package: told, and it can be tried again.
+    await t.runAsync(u.fetch);
+    await t.pumpUntilSettled();
+    expect(asked.last, '/releases/v99.0.0/nucleus-workbench-99.0.0-test.tar.gz');
+    expect(find.textContaining('The server answered 403'), findsOneWidget);
+    expect(u.step, UpdateStep.offered);
+
+    await t.tap(find.byTooltip('Not now'));
+    await t.pumpUntilSettled();
+    expect(find.textContaining('99.0.0'), findsNothing);
+    expect((Core.ask({'op': 'setting', 'name': 'updates'}) as Map)['passed'], '99.0.0');
+
+    // It is still told of where one looks for it.
+    SettingsPage.show(t.element(find.byType(Home)), t.app, at: 'About').ignore();
+    await t.pumpUntilSettled();
+    expect(find.textContaining('nucleus workbench 0.'), findsOneWidget);
+    expect(find.textContaining('Version 99.0.0'), findsOneWidget);
   });
 }

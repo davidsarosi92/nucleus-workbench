@@ -12,6 +12,7 @@ import 'connections.dart';
 import 'core.dart';
 import 'export.dart';
 import 'model.dart';
+import 'updates.dart';
 import 'words.dart';
 import 'ui.dart';
 
@@ -40,6 +41,7 @@ final settings = [
       Icons.storage_outlined,
       under: [Category(word('Drivers'), Icons.extension_outlined, page: _Drivers.new)],
     ),
+  Category(word('About'), Icons.info_outline, page: AboutSettings.new),
 ];
 
 class SettingsPage extends StatefulWidget {

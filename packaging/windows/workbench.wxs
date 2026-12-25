@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-FileCopyrightText: 2026 Dávid Sárosi
+  SPDX-License-Identifier: AGPL-3.0-only
+
+  The Windows installer, built with WiX v5 by packaging/package.sh:
+
+    wix build -arch x64 -ext WixToolset.UI.wixext
+      -d Version=<x.y.z> -d Stage=<the app's folder> -d License=<it as .rtf>
+      packaging/windows/workbench.wxs -o nucleus-workbench-<version>-windows-x86_64.msi
+
+  For the user alone, in %LOCALAPPDATA%\Programs: no administrator is asked,
+  neither now nor when the app replaces itself (it runs the next version's
+  installer, `msiexec /i … /passive`). What the app keeps, in
+  %LOCALAPPDATA%\nucleus-workbench, stays when it is removed.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Nucleus Workbench" Manufacturer="Nucleus" Version="$(Version)"
+           UpgradeCode="6f1c1f4e-6a53-4d43-9a86-0c1c7e0b52d7"
+           Scope="perUser" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="Nucleus Workbench $(Version): a database manager" />
+    <MajorUpgrade DowngradeErrorMessage="A newer Nucleus Workbench is installed already." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/davidsarosi92/nucleus-workbench" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/davidsarosi92/nucleus-workbench/issues" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/davidsarosi92/nucleus-workbench/releases" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Icon Id="workbench.ico" SourceFile="$(sys.SOURCEFILEDIR)..\..\app\windows\runner\resources\app_icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="workbench.ico" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)dialog.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(License)" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Nucleus Workbench" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="App" Directory="INSTALLFOLDER">
+      <Files Include="$(Stage)\**" />
+    </ComponentGroup>
+    <Component Id="MenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut Id="AppShortcut" Name="Nucleus Workbench" Description="A database manager"
+                Target="[INSTALLFOLDER]workbench.exe" WorkingDirectory="INSTALLFOLDER" Icon="workbench.ico" />
+      <RegistryValue Root="HKCU" Key="Software\Nucleus Workbench" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Feature Id="Main" Title="Nucleus Workbench">
+      <ComponentGroupRef Id="App" />
+      <ComponentRef Id="MenuShortcut" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+  </Package>
+</Wix>

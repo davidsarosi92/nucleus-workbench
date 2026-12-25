@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -36,6 +37,7 @@ import 'settings.dart';
 import 'status_bar.dart';
 import 'tables.dart';
 import 'tour.dart';
+import 'updates.dart';
 import 'watch.dart';
 import 'words.dart';
 import 'ui.dart';
@@ -91,6 +93,7 @@ class HomeState extends State<Home> {
   void initState() {
     super.initState();
     _life = AppLifecycleListener(onExitRequested: leave, onHide: app.keepPages);
+    app.leave = () async => await leave() == AppExitResponse.exit;
     app.tell = (text) => mounted ? say(context, text) : null;
     app.fail = (why) => mounted ? fail(context, why) : null;
     app.compare = (to, like) => mounted ? ComparePage.show(context, app, to, like: like) : null;
@@ -116,6 +119,7 @@ class HomeState extends State<Home> {
   Future<void> _start() async {
     await app.load();
     if (mounted) await app.restore();
+    if (mounted) unawaited(app.updates.start());
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
     final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
     if (!mounted || url == null || url.scheme != 'nucleus' || url.host.isEmpty) return;
@@ -233,6 +237,7 @@ class HomeState extends State<Home> {
                 if (!touch) _Tabs(app),
                 AgentsBar(app),
                 WatchesBar(app),
+                UpdateBar(app),
                 Expanded(
                   // All kept, so each is found as it was left.
                   child: IndexedStack(

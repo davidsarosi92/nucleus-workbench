@@ -1,0 +1,10 @@
+[package]
+name = "wb-update"
+description = "Puts a new version of the workbench in the place of the old one, once that has ended"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "workbench-update"
+path = "src/main.rs"

@@ -28,8 +28,8 @@ Please give us that time before disclosing a problem publicly.
 
 ## Supported versions
 
-nucleus-workbench has not had a release yet.  Until then, fixes go to the
-`main` branch only.
+The newest release.  A fix comes as a new version, which the app offers by
+itself; older ones are not mended.
 
 ## Scope
 
@@ -41,7 +41,8 @@ not ask for; files left readable by others, temporary ones and exports
 among them; the gate for AI agents: getting in without its key or from a
 web page, a connection reached that was not let, a change run that was not
 approved; the AI asked from the editor: its key sent anywhere but to the
-address it was given for, or anything sent that the app does not say; a
+address it was given for, or anything sent that the app does not say; an
+update taken that was not signed with the project's key; a
 statement that changes something run by a notebook or an alert, or a page saved
 of one that runs a script; and the store of drivers, which must not load a file that was
 changed after it was added.

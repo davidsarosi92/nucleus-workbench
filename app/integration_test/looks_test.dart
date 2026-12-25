@@ -36,6 +36,7 @@ import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/updates.dart';
 import 'package:workbench/similar.dart';
 import 'package:workbench/ui.dart';
 import 'package:workbench/tour.dart';
@@ -624,6 +625,24 @@ void main() {
       await t.tap(find.text('Quick export'));
       await t.pump(const Duration(milliseconds: 500));
       await shot('settings-export');
+      Navigator.of(t.element(find.byType(SettingsPage))).popUntil((r) => r.isFirst);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      app.updates
+        ..version = '0.6.0'
+        ..step = UpdateStep.offered;
+      await app.updates.setOn(true);
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('update');
+      SettingsPage.show(t.element(find.byType(Home)), app, at: 'About').ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('about');
+      app.updates
+        ..version = null
+        ..step = UpdateStep.none;
+      await app.updates.setOn(true);
       Navigator.of(t.element(find.byType(SettingsPage))).popUntil((r) => r.isFirst);
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));

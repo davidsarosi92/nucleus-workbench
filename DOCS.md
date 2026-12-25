@@ -13,6 +13,7 @@
 | 4 | The interface to the app (`wb-ffi`) |
 | 5 | The app |
 | 6 | Building and testing |
+| 7 | Packages and updates |
 
 ## 1. Repository layout
 
@@ -22,11 +23,13 @@
 | `crates/wb-core/java` | the host that runs JDBC drivers, a process of its own |
 | `crates/wb-ffi` | the core's C interface |
 | `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
+| `crates/wb-update` | `workbench-update`, which puts a new version in the app's place once that has ended |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
 | `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
 | `tools/ui.py` | the rules of the interface (`CONTRIBUTING.md`): the same buttons, messages and fields everywhere |
 | `tools/words.py` | the app's texts, and whether each language in `app/assets/words` has them all |
 | `scripts/cla.py` | the check of the licence agreement |
+| `packaging` | the packages, the install scripts, the upload to the download server |
 | `docs` | the guide, the databases, pictures (made by `looks_test.dart`) |
 
 ## 2. Rules the code keeps
@@ -151,3 +154,23 @@ all in use:
 `cargo run --release --example large` measures 10 million rows.  Starting the
 app with `WORKBENCH_URL=nucleus://user:password@host:port/database` connects
 at once.
+
+## 7. Packages and updates
+
+How a release is made is in [docs/releasing.md](docs/releasing.md).
+
+`updates.dart` asks for the newest release's `update.json` once a day, and
+downloads its package when told to.  `wb-core`'s `update.rs` decides: whether
+the text is ours (`offer`), whether the file is the one named (`genuine`), and
+unpacks it beside the app, into `.workbench-update` (`prepare`).  Then the app
+starts `workbench-update` from there and ends.  That waits for its standard
+input to close, which is when the app is gone; moves what is there aside and
+the new in; puts all back if any of it fails; and starts the app, which tells
+if it failed and removes what is left (`finish`).
+
+What an installer put there leaves its name in `installed-by`: with `msi` the
+helper runs the new installer instead, and with `deb` and `rpm` the app only
+says that there is a newer one.  A debug build never replaces itself.
+
+The app started with `--dart-define=UPDATES=<address>` built in asks another
+server.

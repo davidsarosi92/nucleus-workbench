@@ -39,6 +39,7 @@ pub mod sql;
 pub mod stats;
 pub mod store;
 pub mod tunnel;
+pub mod update;
 
 use driver::{Failure, Session, Target};
 

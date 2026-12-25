@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nucleus Workbench
+GenericName=Database manager
+Comment=Queries, tables and diagrams of databases
+Comment[hu]=Adatbázisok lekérdezései, táblái és diagramjai
+Exec=nucleus-workbench
+Icon=org.nucleusdb.workbench
+Terminal=false
+Categories=Development;Database;
+StartupWMClass=org.nucleusdb.workbench

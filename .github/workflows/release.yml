@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 Dávid Sárosi
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# A release: made by pushing the tag v<version>. Started by hand it only
+# builds, installs and starts the packages, and publishes nothing.
+# docs/releasing.md tells the rest.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: the version and its notes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "the tag is $GITHUB_REF_NAME, the version $version" >&2; exit 1; }
+          python3 packaging/release.py notes "$version"
+          ci=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --json conclusion --jq 'any(.[]; .conclusion == "success")')
+          [ "$ci" = true ] || { echo "CI has not passed on $GITHUB_SHA" >&2; exit 1; }
+
+  package:
+    name: package (${{ matrix.name }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest there is: what is built on it runs on newer ones.
+          - { name: linux, os: ubuntu-22.04 }
+          - { name: macos, os: macos-latest }
+          - { name: windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          cache: true
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev xvfb rpm
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      # v5: version 6 asks for a fee.
+      - if: runner.os == 'Windows'
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$USERPROFILE/.dotnet/tools/wix" extension add --global WixToolset.UI.wixext/5.0.2
+          cygpath -w "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
+      - run: cd app && flutter pub get --enforce-lockfile
+      - run: bash packaging/package.sh dist
+      - name: Sums of these packages
+        run: |
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum * > ../SHA256SUMS; else shasum -a 256 * > ../SHA256SUMS; fi
+          mkdir ../try && cp * ../SHA256SUMS ../try/
+      - name: Installed and started
+        run: bash packaging/try.sh "$PWD/try"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: the release on GitHub
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: What the app reads, signed
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/update-key"
+          python3 packaging/release.py news dist "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/update-key"
+          rm "$RUNNER_TEMP/update-key"
+      - run: |
+          cp packaging/install.sh packaging/install.ps1 dist/
+          cd dist && sha256sum * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=()
+          { case "$GITHUB_REF_NAME" in v0.* | *-*) printf '%s\n\n' "**A preview.** Keep backups of what matters." ;; esac
+            python3 packaging/release.py notes "${GITHUB_REF_NAME#v}"; } > "$RUNNER_TEMP/notes.md"
+          case "$GITHUB_REF_NAME" in v0.* | *-*) pre=(--prerelease) ;; esac
+          # Made already by a run that failed after it: its files replaced.
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* "${pre[@]}" --verify-tag -R "$GITHUB_REPOSITORY" \
+              --title "nucleus workbench ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+
+  # Apart, so that it can run again alone.
+  mirror:
+    name: the download server
+    needs: release
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET }}
+          BUCKET: ${{ vars.SPACES_BUCKET }}
+          REGION: ${{ vars.SPACES_REGION }}
+          URL: ${{ vars.SPACES_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --dir dist
+          (cd dist && sha256sum --quiet -c SHA256SUMS)
+          bash packaging/mirror.sh dist "$BUCKET" "https://$REGION.digitaloceanspaces.com" "$GITHUB_REF_NAME"
+          curl -fsS --retry 5 --retry-all-errors -o /dev/null "$URL/releases/$GITHUB_REF_NAME/update.json"
+          echo "$URL/releases/$GITHUB_REF_NAME/" >> "$GITHUB_STEP_SUMMARY"

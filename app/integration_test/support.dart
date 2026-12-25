@@ -11,11 +11,13 @@ import 'package:workbench/core.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/status_bar.dart';
+import 'package:workbench/updates.dart';
 import 'package:workbench/watch.dart';
 
 /// The app's folder for a test: never the user's own.
 void useOwnFolder() {
   Watches.tellsSystem = false;
+  Updates.looksItself = false;
   Core.init(data: Directory.systemTemp.createTempSync('wb-test').path);
 }
 

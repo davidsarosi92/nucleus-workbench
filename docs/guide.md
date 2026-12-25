@@ -680,3 +680,29 @@ databases you connect to.
 Spanish, French, Italian or Hungarian; it changes at once.  What a database
 or its driver says is shown as it says it, and so are the workbench's own
 messages about SQL, connections and files that failed: these are English.
+
+## Versions and updates
+
+**Settings → About**, or **⋯ → About and updates…**, says which version this
+is and which nucleus is inside.
+
+Once a day the workbench asks its download server whether there is a newer
+version (GitHub, if that does not answer).  It sends nothing about you or your
+databases; the server's log keeps the addresses that asked for 30 days, to
+count downloads.  **Look for new versions** turns it off, and **Look now** asks
+at once.
+
+When there is one, a line above the pages says so:
+
+![A newer version offered above the pages](screenshots/desktop-update.png)
+
+- **Update** fetches it, checks that it is the project's own, and makes it
+  ready while you go on working;
+- **Restart** puts it in place.  Pages come back as they were; what would be
+  lost is asked about first, as when quitting;
+- **Not now** puts that version off.  It is still in the settings.
+
+If it cannot be put in place, the version you had stays and says why.  An app
+installed from a `.deb` or `.rpm`, or where you may not write, tells of the new
+version but does not replace itself: **Download** opens its page.  On phones
+the store updates it.

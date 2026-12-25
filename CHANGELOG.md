@@ -2,9 +2,9 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
-## Unreleased
+## 0.5.0 — 2026-12-25
 
-The first preview is being made.  In it so far:
+The first release, a preview.  In it:
 
 - connections to nucleus (server, folder, scratch) and, through JDBC
   drivers, to PostgreSQL, MySQL, MariaDB, SQL Server and Oracle; saved,
@@ -74,4 +74,7 @@ The first preview is being made.  In it so far:
   only read; a question before what is hard to undo; buttons to end a
   transaction;
 - a log, a status bar, settings, light and dark, a layout for phones;
-- the app in English, German, Spanish, French, Italian and Hungarian.
+- the app in English, German, Spanish, French, Italian and Hungarian;
+- packages for macOS, Windows and Linux, and scripts that install them; the
+  app tells of a newer version, checks that it is ours, and replaces itself
+  when you say so.

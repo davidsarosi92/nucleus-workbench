@@ -13,8 +13,32 @@ through their makers' drivers.
 
 ![A query on a server, its result below](docs/screenshots/desktop-server.png)
 
-> **An early preview.**  There is no release yet: it is built from source
-> (below).  Try it on data you have a copy of.
+> **An early preview.**  Try it on data you have a copy of.
+
+## Install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://download.workbench.nucleusdb.org/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://download.workbench.nucleusdb.org/install.ps1 | iex
+```
+
+Neither needs an administrator.  Or download a package from
+[the releases](https://github.com/davidsarosi92/nucleus-workbench/releases):
+`.dmg` for macOS, `.msi` for Windows, `.deb` or `.rpm` for Linux.
+
+The packages are not signed by Apple or Microsoft yet, so what a browser
+downloaded is warned of at its first start.  On macOS: **System Settings →
+Privacy & Security → Open Anyway**; on Windows: **More info → Run anyway**.
+
+It tells when there is a newer version, and replaces itself when you say so.
+Each update is checked against a key built into the app.
 
 ## Highlights
 
@@ -118,7 +142,7 @@ one in a folder needs no server.  For the others you add the maker's
 | macOS, Linux, Windows | tested on every change |
 | iOS, Android | the app's main test passes in the iPhone simulator (iOS 18) and the Android emulator (15), not tried on real devices yet; nucleus only, as JDBC drivers cannot run there |
 
-## Build and run
+## Build it yourself
 
 You need [Flutter](https://docs.flutter.dev/get-started/install) (its
 version is in [`ci.yml`](.github/workflows/ci.yml)) and

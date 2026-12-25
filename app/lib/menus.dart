@@ -67,6 +67,7 @@ class Menus extends StatelessWidget {
   /// The app's own: on macOS in the menu of its name, as is usual there.
   List<_Item> _own(BuildContext context) => [
     if (hasAgents) (label: tr('AI agents…'), run: () => AgentsPage.show(context, app), keys: null),
+    (label: tr('About and updates…'), run: () => SettingsPage.show(context, app, at: 'About'), keys: null),
     (label: tr('Settings…'), run: () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma)),
   ];
 
