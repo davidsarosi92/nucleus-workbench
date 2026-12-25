@@ -646,9 +646,16 @@ public final class Host {
         });
         for (List<String> k : bare.subList(0, Math.min(bare.size(), 100))) {
             String schema = k.get(0), name = k.get(1);
-            if (!there(m, here, schema, name)) tables.remove(k);
-            else if (!told(() -> columns(m, here, schema, name, tables))) break;
-            else if (tables.get(k).isEmpty() && !there(m, here, schema, name)) tables.remove(k);
+            boolean told = true;
+            // It can go and come again between any two questions. One that
+            // is there each time has no columns.
+            for (int i = 0; told && tables.containsKey(k) && tables.get(k).isEmpty() && i < 6; i++) {
+                if (i > 1) Thread.sleep(2L << i);
+                if (!there(m, here, schema, name)) tables.remove(k);
+                else told = told(() -> columns(m, here, schema, name, tables));
+            }
+            if (!told) break;
+            if (tables.containsKey(k) && tables.get(k).isEmpty() && !there(m, here, schema, name)) tables.remove(k);
         }
         Frame f = new Frame();
         Frame keys = new Frame();

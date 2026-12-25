@@ -10,6 +10,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   text** (⌘⌫) and **As it was**, for all the cells that are selected.  On a
   phone they are in the cell's sheet.
 - `ORDER` has a keyword's colour in the editor, as the others.
+- A table that is dropped and made again while the tables are read through JDBC
+  is not listed without its columns any more.
 
 ## 0.5.1 — 2026-12-25
 
