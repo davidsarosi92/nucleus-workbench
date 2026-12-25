@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/assistant.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/closing.dart';
 import 'package:workbench/connections.dart';
@@ -406,6 +407,16 @@ void main() {
       await dialog('joined with others', (c) => showGather(c, app, w));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
       await t.enterText(find.byWidgetPredicate((x) => x is TextField && x.controller == w.sql), 'SELECT 1 AS one');
+      await app.setAssistant(const Assistant(on: true, address: 'http://localhost:1', model: 'a-model-of-ones-own'));
+      await t.pump();
+      await look('with an AI to ask');
+      await dialog('asking an AI', (c) => askAi(c, app, w));
+      await dialog(
+        'why it failed',
+        (c) => askAi(c, app, w, failed: (sql: 'SELECT nme FROM customers', error: 'there is no column nme')),
+      );
+      await dialog('the settings of the AI', (c) => SettingsPage.show(c, app, at: 'AI in the editor'));
+      await app.setAssistant(const Assistant());
       await dialog(
         'a new alert',
         (c) => askWatch(c, app, w),

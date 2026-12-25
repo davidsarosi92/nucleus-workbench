@@ -111,7 +111,9 @@ the buttons, messages and empty states all pages share (the rules are in
 panel or a dialog each.  `chart.dart` draws every chart, on the screen, as SVG
 and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
-queries, each over a session beside its page's.  `core.dart` is the only one that talks to the core.
+queries, each over a session beside its page's; `assistant.dart` is the only
+one that talks to an AI, over Claude's Messages API; what it may tell of a
+database is written by `known::told` in the core.  `core.dart` is the only one that talks to the core.
 
 ## 6. Building and testing
 

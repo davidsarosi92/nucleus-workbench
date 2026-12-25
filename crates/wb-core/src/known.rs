@@ -250,6 +250,47 @@ pub fn text<'a>(notes: &'a [Note], catalog: &Catalog, t: &Table, column: &str) -
     Some(n.text.trim()).filter(|t| !t.is_empty())
 }
 
+/// The tables, for someone who is to write queries: their columns, types and
+/// keys, and what is noted of them; never a row. Those that `near` names come
+/// first; what does not fit in `most` bytes is only named, or counted.
+pub fn told(notes: &[Note], catalog: &Catalog, near: &str, most: usize) -> String {
+    let near: HashSet<String> =
+        near.split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_lowercase).collect();
+    let own = |t: &Table| t.schema.is_empty() || is(&t.schema, &catalog.schema);
+    let mut all: Vec<&Table> = catalog.tables.iter().collect();
+    all.sort_by_key(|t| (!near.contains(&t.name.to_lowercase()), !own(t)));
+    let (mut out, mut names, mut left) = (String::new(), vec![], 0);
+    for t in all {
+        let name = if own(t) { t.name.clone() } else { format!("{}.{}", t.schema, t.name) };
+        let note = |c: &str| text(notes, catalog, t, c).map(|n| format!(" -- {n}")).unwrap_or_default();
+        let mut one = format!("{name}{}\n", note(""));
+        for x in &t.columns {
+            let key = if x.primary_key { " primary key" } else { "" };
+            let null = if x.nullable || x.primary_key { "" } else { " not null" };
+            one += &format!("  {} {}{key}{null}{}\n", x.name, x.type_name, note(&x.name));
+        }
+        for f in catalog.foreign_keys.iter().filter(|f| f.table == t.name) {
+            let (from, to) = (f.columns.join(", "), f.referenced_columns.join(", "));
+            one += &format!("  ({from}) refers to {} ({to})\n", f.references);
+        }
+        if out.len() + one.len() <= most {
+            out += &one;
+        } else if names.len() < 500 {
+            names.push(name);
+        } else {
+            left += 1;
+        }
+    }
+    if !names.is_empty() {
+        out += &format!("There are also, by name only: {}", names.join(", "));
+        if left > 0 {
+            out += &format!(" and {left} more");
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// What of a statement's answer is hidden.
 #[derive(Debug, Default)]
 pub struct Veil {
@@ -672,5 +713,18 @@ mod tests {
         let j =
             serde_json::json!({"driver": "nucleus", "host": "Db.Example.com", "port": 20035, "user": "u"});
         assert_eq!(p(j), "nucleus://db.example.com:20035");
+    }
+
+    #[test]
+    fn what_an_ai_is_told() {
+        let mut c = catalog();
+        let notes = [Note { table: "customers".into(), text: "who buys".into(), ..Note::default() }];
+        let all = told(&notes, &c, "", 10_000);
+        assert!(all.contains("customers -- who buys\n  id integer"), "{all}");
+        // What is asked about comes first, whatever the order they are in.
+        c.tables.extend((0..700).map(|i| Table { name: format!("t{i}"), ..Table::default() }));
+        let some = told(&notes, &c, "SELECT * FROM t650", 40);
+        assert!(some.starts_with("t650\n"), "{some}");
+        assert!(some.contains("by name only: ") && some.ends_with(" more\n"), "{some}");
     }
 }

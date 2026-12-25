@@ -835,6 +835,17 @@ fn answer(q: &Value) -> Result<Value, String> {
             Value::Null
         }
         // Which columns of each table are about people, by its place in the catalog.
+        // What an AI is told of the database: its tables, never a row.
+        "about" => {
+            let c = conn()?;
+            let notes = home()?.notes(&known::place(&q["target"]))?;
+            known::told(&notes, &c.catalog(), text("near")?, 60_000).into()
+        }
+        "secret" => home()?.secret(text("name")?)?.into(),
+        "set_secret" => {
+            home()?.set_secret(text("name")?, text("secret")?)?;
+            Value::Null
+        }
         "private" => {
             let (c, notes) = (conn()?.catalog(), home()?.notes(&known::place(&q["target"]))?);
             json!(

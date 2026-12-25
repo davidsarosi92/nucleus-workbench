@@ -256,6 +256,17 @@ impl Home {
         self.vault.remove(id)
     }
 
+    /// A secret of the app's own, in the keychain under `name`.
+    pub fn secret(&self, name: &str) -> Result<Option<String>, String> {
+        self.vault.get(&format!("app/{name}"))
+    }
+
+    /// Keeps it; an empty one is forgotten.
+    pub fn set_secret(&self, name: &str, secret: &str) -> Result<(), String> {
+        let place = format!("app/{name}");
+        if secret.is_empty() { self.vault.remove(&place) } else { self.vault.set(&place, secret) }
+    }
+
     /// What to connect to for a saved connection, its password with it.
     pub fn target(&self, id: &str) -> Result<crate::driver::Target, Failure> {
         let all = self.connections().map_err(Failure::lost)?;

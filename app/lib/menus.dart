@@ -22,6 +22,7 @@ import 'dictionary.dart';
 import 'diagram.dart';
 import 'closing.dart';
 import 'agents.dart';
+import 'assistant.dart';
 import 'model.dart';
 import 'objects.dart';
 import 'palette.dart';
@@ -136,6 +137,7 @@ class Menus extends StatelessWidget {
           ),
         ],
         [
+          item(tr('Ask AI…'), () => askAi(context, app, w!), on: w != null, keys: _keys(LogicalKeyboardKey.keyI)),
           item(tr('Find and replace'), () => w!.sql.open(), on: w != null, keys: _keys(LogicalKeyboardKey.keyF)),
           item(
             tr('Lay out the SQL'),

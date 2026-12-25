@@ -11,6 +11,7 @@ import 'package:flutter/services.dart' show TextEditingValue, TextSelection;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'agents.dart';
+import 'assistant.dart';
 import 'watch.dart';
 import 'core.dart';
 import 'result_chart.dart' show ChartPlan;
@@ -288,6 +289,16 @@ class AppState extends ChangeNotifier {
   /// Whether statements that come back with other values are offered to be
   /// kept; and those of which the user wants to hear no more.
   bool offers = true;
+
+  /// The AI that can be asked, if the user wants one.
+  Assistant assistant = const Assistant();
+
+  Future<void> setAssistant(Assistant a) async {
+    assistant = a;
+    notifyListeners();
+    await Core.slow({'op': 'set_setting', 'name': 'assistant', 'value': a.json});
+  }
+
   List<String> _declined = [];
 
   Future<void> readQueries() async {
@@ -428,6 +439,7 @@ class AppState extends ChangeNotifier {
       final d = await Core.slow({'op': 'setting', 'name': 'declined'});
       final r = await Core.slow({'op': 'setting', 'name': 'runs_all'});
       veil = await Core.slow({'op': 'setting', 'name': 'veil'}) == true;
+      final a = await Core.slow({'op': 'setting', 'name': 'assistant'});
       final k = await Core.slow({'op': 'setting', 'name': 'asks'});
       final p = await Core.slow({'op': 'setting', 'name': 'keeps_pages'});
       if (_disposed) return;
@@ -436,6 +448,7 @@ class AppState extends ChangeNotifier {
       if (_disposed) return;
       if (e is Map) export = ExportOptions(e.cast());
       if (kept == _queriesRead) queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
+      if (a is Map) assistant = Assistant.of(a.cast());
       offers = o != false;
       runsAll = r == true;
       asks = k != false;
@@ -868,6 +881,8 @@ class Workspace extends ChangeNotifier {
 
   /// The runs of the statements last started together, [run] among them.
   List<({int run, String sql})> results = [];
+
+  String? statementOf(int? r) => results.where((x) => x.run == r).firstOrNull?.sql;
 
   /// Of them, those to come.
   List<String> _queue = [];
@@ -1669,7 +1684,7 @@ class Workspace extends ChangeNotifier {
 
   /// Runs a query and keeps its result up to date; why not, if so.
   String? follow([String? query]) {
-    final s = (query ?? _chosen())?.trim();
+    final s = (query ?? chosen())?.trim();
     if (running) return tr('The statement before it is still running.');
     if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
       return tr('Put the cursor in a SELECT: its result can be kept up to date.');
@@ -1697,20 +1712,33 @@ class Workspace extends ChangeNotifier {
   void executeEditor() {
     if (selected) return _runEach(sql.selection.textInside(sql.text));
     if (_app.runsAll) return executeAll();
-    if (_chosen() case final s?) execute(s);
+    if (chosen() case final s?) execute(s);
   }
 
   /// How those of [results] that are over ended, and with how many rows.
   final ended = <int, ({String phase, int rows})>{};
 
+  /// Adds a statement under those in the editor.
+  void addStatement(String add) {
+    final old = sql.text.trimRight();
+    final text = old.isEmpty ? add : '$old${old.endsWith(';') ? '' : ';'}\n\n$add';
+    sql.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  /// Its database, as it calls itself.
+  String get serverName => link?['server'] as String? ?? '';
+
   /// The statement at the cursor with its parameters' values in it; null:
   /// there is none, or some are not given.
-  String? chosenFilled() => switch (_chosen()) {
+  String? chosenFilled() => switch (chosen()) {
     final s? => _fill(s),
     null => null,
   };
 
-  String? _chosen() {
+  String? chosen() {
     final s = sql.selection;
     if (s.isValid && !s.isCollapsed) return s.textInside(sql.text);
     final at = Core.statementAt(conn, sql.text, s.isValid ? s.extentOffset : sql.text.length);
@@ -1720,7 +1748,7 @@ class Workspace extends ChangeNotifier {
   /// Shows how the statement would run; with [measure] it is run too, so
   /// only one that reads is.
   String? explain({required bool measure}) {
-    final s = _chosen()?.trim();
+    final s = chosen()?.trim();
     if (s == null || s.isEmpty) return tr('There is no statement at the cursor.');
     if (measure && !RegExp(r'^select\b', caseSensitive: false).hasMatch(s)) {
       return tr('Measuring runs the statement, so only a SELECT can be measured.');
@@ -1731,7 +1759,7 @@ class Workspace extends ChangeNotifier {
 
   /// Has the server look for what would make the query better.
   String? examine() {
-    final s = _chosen()?.trim();
+    final s = chosen()?.trim();
     if (s == null || !RegExp(r'^(select|with)\b', caseSensitive: false).hasMatch(s)) {
       return tr('Put the cursor in a SELECT to have it examined.');
     }

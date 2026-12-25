@@ -4,8 +4,10 @@ Claude Code, Cursor and other AI programs can work with your databases
 through the workbench.  They get in by its gate, an
 [MCP](https://modelcontextprotocol.io) server on this computer, and find
 there the connections you let them use — nothing else, and never a password.
-The workbench itself has no AI in it: everything works without one, and
-nothing is sent anywhere unless an agent you connected asks for it.
+The workbench works in full without any AI, and nothing is sent anywhere
+unless an agent you connected asks for it.  (The other way round, asking a
+model from the editor, is a thing of its own, off as well until you turn it
+on: [AI in the editor](guide.md#ai-in-the-editor).)
 
 It is on computers, not on phones.
 

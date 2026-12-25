@@ -7,6 +7,7 @@ library;
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'assistant.dart';
 import 'connections.dart';
 import 'core.dart';
 import 'export.dart';
@@ -32,6 +33,7 @@ final settings = [
     under: [Category(word('Quick export'), Icons.file_download_outlined, page: _QuickExport.new)],
   ),
   Category(word('Queries'), Icons.bookmark_outline, page: _Queries.new),
+  Category(word('AI in the editor'), Icons.auto_awesome_outlined, page: AssistantSettings.new),
   if (hasDrivers)
     Category(
       word('Databases'),
@@ -41,11 +43,14 @@ final settings = [
 ];
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage(this.app, {super.key});
+  const SettingsPage(this.app, {this.at, super.key});
   final AppState app;
 
-  static Future<void> show(BuildContext context, AppState app) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(app)));
+  /// The name of the category that is open first.
+  final String? at;
+
+  static Future<void> show(BuildContext context, AppState app, {String? at}) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(app, at: at)));
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -53,7 +58,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   /// Null: the first; in a narrow window, the tree itself.
-  Category? _chosen;
+  late Category? _chosen = settings.where((c) => c.name == widget.at).firstOrNull;
   final _closed = <Category>{};
 
   static Category _first(List<Category> all) => all.first.page != null ? all.first : _first(all.first.under);

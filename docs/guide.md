@@ -144,6 +144,34 @@ found in the log on your computer, nothing is sent anywhere, and
 Queries are written into and read from `.sql` files, whose first lines hold
 their names, tags and parameters: they can be kept in git.
 
+### AI in the editor
+
+Off until you turn it on under **Settings → AI in the editor**.  Then **Ask
+AI…** (⌘I, or the stars above the editor) writes a query from what you ask,
+in whatever language, and **Ask AI why** under a failed statement says what
+is wrong and how it is right.  It answers in the window it was asked in; go on
+asking there, and **Put it in the editor** takes the statement over.  It runs
+nothing: you read it, and you run it.
+
+**Who is asked** is up to you:
+
+- **Claude, with your own key**, from [platform.claude.com](https://platform.claude.com).
+  What you ask is billed to that account.  The model set at first, Claude
+  Opus 5.6, needs an account whose data is retained for 30 days; the model can
+  be changed.  Should the model decline a question, another one of
+  Anthropic's may be asked in the same request.
+- **A model on your own computer or server**: Ollama, LM Studio, llama.cpp, or
+  another program that speaks Claude's Messages API.  Nothing leaves for the
+  internet then.
+
+**What is sent**: the names of the tables, their columns, types and keys, what
+[you noted of them](#what-the-data-means), your question, and — if you leave it
+ticked — the statement at the cursor; for a failed one its statement and the
+error.  Never a row.  But a value written in a statement, or quoted in an error
+message, is part of it.  **What is sent** in the window shows all of it, to the
+letter, before you ask.  The key is in the system's keychain, goes only to the
+address it was given for, and over the network only by https.
+
 ## Results
 
 A click on a column's head sorts by it: rising, falling, as it came.  What
@@ -485,6 +513,7 @@ Good to know:
 | | |
 |---|---|
 | ⌘Enter | Run |
+| ⌘I | ask AI, if it is turned on |
 | ⌘K | find anything: a table, a query, a page, a connection, or what a menu does |
 | ⌘⇧R | Run all |
 | Ctrl Space | suggestions |

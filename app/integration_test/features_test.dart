@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/assistant.dart';
 import 'package:workbench/cells.dart';
 import 'package:workbench/chart.dart';
 import 'package:workbench/closing.dart';
@@ -2523,5 +2524,143 @@ void main() {
     app.close(w);
     await t.pump();
     expect(app.watches.all, isEmpty);
+  });
+
+  testWidgets('an AI asked for a query, and why one failed', (t) async {
+    await start(t);
+    final app = t.app;
+    final w = app.scratch('Shop');
+    await t.pump();
+    await t.run("CREATE TABLE customers (id int PRIMARY KEY, name text); ");
+    await t.run("INSERT INTO customers VALUES (1, 'Somebody Real')");
+
+    // A model of the test's own, that speaks the Messages API.
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final asked = <Map<String, dynamic>>[];
+    final keys = <String?>[];
+    var answer = 'refuse';
+    Completer<void>? hold;
+    server.listen((q) async {
+      keys.add(q.headers.value('x-api-key'));
+      final r = q.response;
+      if (q.uri.path == '/v1/models') {
+        r.write(
+          jsonEncode({
+            'data': [
+              {'id': 'small-model'},
+              {'id': 'large-model'},
+            ],
+          }),
+        );
+        return r.close();
+      }
+      asked.add(jsonDecode(await utf8.decodeStream(q)) as Map<String, dynamic>);
+      if (answer == 'refuse') {
+        r.statusCode = 401;
+        r.write(
+          jsonEncode({
+            'type': 'error',
+            'error': {'type': 'authentication_error', 'message': 'no such key'},
+          }),
+        );
+        return r.close();
+      }
+      void event(Map<String, Object?> e) => r.write('event: ${e['type']}\ndata: ${jsonEncode(e)}\n\n');
+      r.bufferOutput = false;
+      for (final part in answer.split('|')) {
+        event({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'text_delta', 'text': part},
+        });
+      }
+      await hold?.future;
+      event({
+        'type': 'message_delta',
+        'delta': {'stop_reason': 'end_turn'},
+      });
+      event({'type': 'message_stop'});
+      return r.close();
+    });
+
+    // Off: nothing of it is seen, and the menu leads to its settings.
+    expect(find.byTooltip('Ask AI for a query'), findsNothing);
+    askAi(t.element(find.byType(WorkspaceView)), app, w).ignore();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.byType(AssistantSettings), findsOneWidget);
+    await app.setAssistant(Assistant(on: true, address: 'http://127.0.0.1:${server.port}'));
+    await t.pump();
+    await t.enterText(find.widgetWithText(TextField, 'Key, if it wants one'), 'a-key');
+    await t.reach(find.text('Keep and try'));
+    await t.until('its models', () => find.text('It answers, with 2 models.').evaluate().isNotEmpty);
+    expect(app.assistant.model, 'small-model');
+    expect(keys.single, 'a-key');
+    // A key is for the address it was given for.
+    expect(await const Assistant(address: 'http://127.0.0.1:1').key(), isNull);
+    Navigator.of(t.element(find.byType(AssistantSettings))).pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+
+    await t.tap(find.byTooltip('Ask AI for a query'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    final field = find.widgetWithText(TextField, 'What do you want to know?');
+    await t.enterText(field, 'Hány vevő van?');
+    await t.pump();
+    await t.reach(find.text('Ask'));
+    await t.until('why not', () => find.textContaining('no such key').evaluate().isNotEmpty);
+    // It is there to be asked again.
+    expect(find.text('Hány vevő van?'), findsOneWidget);
+    answer = 'Ennyi:\n```sql\nSELECT count(*)| AS n\nFROM customers\n```\nMindenkit számol.';
+    hold = Completer();
+    await t.reach(find.text('Ask'));
+    await t.until('the first of it', () => find.text('Ennyi:').evaluate().isNotEmpty);
+    hold.complete();
+    await t.until('all of it', () => find.text('Mindenkit számol.').evaluate().isNotEmpty);
+    // The tables, and no row of them; and no field that others may not know.
+    final sent = jsonEncode(asked.last);
+    expect(sent, contains('customers'));
+    expect(sent, contains('Hány vevő van?'));
+    expect(sent, isNot(contains('Somebody Real')), reason: sent);
+    expect(asked.last.keys, isNot(contains('fallbacks')));
+    await t.reach(find.text('Put it in the editor'));
+    expect(w.sql.text, endsWith('SELECT count(*) AS n\nFROM customers'));
+    w.executeEditor();
+    await t.until('its rows', () => w.phase == 'done' && w.hasResult);
+
+    // Why one failed, and stopped in the middle.
+    await t.run('SELECT nme FROM customers', phase: 'failed');
+    await t.pump();
+    hold = Completer();
+    await t.tap(find.text('Ask AI why'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.reach(find.text('Ask'));
+    await t.until('the first of it', () => find.text('Ennyi:').evaluate().isNotEmpty);
+    expect('${(asked.last['messages'] as List).single}', contains('SELECT nme FROM customers'));
+    await t.reach(find.text('Stop').last);
+    expect(find.text('Stopped.'), findsOneWidget);
+    hold.complete();
+    await t.tap(find.text('Close').last);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await app.setAssistant(const Assistant());
+  });
+
+  test('an answer in its parts, and keys only over https', () async {
+    expect(partsOf('a\n```sql\nSELECT 1\n```\nb'), [
+      (sql: false, text: 'a'),
+      (sql: true, text: 'SELECT 1'),
+      (sql: false, text: 'b'),
+    ]);
+    // Still coming.
+    expect(partsOf('a\n```sql\nSELECT').last, (sql: true, text: 'SELECT'));
+    const far = Assistant(on: true, address: 'http://example.invalid');
+    await far.setKey('k');
+    await expectLater(far.models(), throwsA(isA<CoreError>().having((e) => e.message, 'why', contains('https'))));
+    await far.setKey('');
+    expect(const Assistant(address: 'nonsense').wrong, isNotNull);
   });
 }

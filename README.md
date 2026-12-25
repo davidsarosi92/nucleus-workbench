@@ -58,6 +58,9 @@ through their makers' drivers.
 - **Alerts**: a query asked again and again tells when a value crosses a
   limit.
 - **Anything found by a few letters**: ⌘K.
+- **A query from a question**, or why one failed: asked of Claude with your
+  own key, or of a model on your own computer.  Off until you turn it on; told
+  of the tables, never of a row.
 - **AI agents let in, on your terms**: Claude Code, Cursor and others reach
   the connections you choose [through the workbench](docs/ai-agents.md).  They see
   no password; what would change something waits for you, with its SQL and

@@ -10,6 +10,7 @@ import 'closing.dart';
 import 'compare.dart';
 import 'connections.dart';
 import 'agents.dart';
+import 'assistant.dart';
 import 'core.dart';
 import 'design.dart';
 import 'diagram.dart';
@@ -485,6 +486,12 @@ class _Toolbar extends StatelessWidget {
             ],
           ),
         ),
+        if (app.assistant.on)
+          IconButton(
+            tooltip: tr('Ask AI for a query'),
+            icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+            onPressed: () => askAi(context, app, w),
+          ),
         if (!narrow) ...[
           IconButton(
             tooltip: tr('Keep as a query, to run it again'),
@@ -778,12 +785,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
 
   /// Adds a statement to the editor's.
   void _use(String sql, bool touch) {
-    final old = w.sql.text.trimRight();
-    final text = old.isEmpty ? sql : '$old${old.endsWith(';') ? '' : ';'}\n\n$sql';
-    w.sql.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
+    w.addStatement(sql);
     if (touch) show(1);
   }
 
@@ -817,6 +819,16 @@ class WorkspaceViewState extends State<WorkspaceView> {
         padding: const EdgeInsets.all(16),
         children: [
           SelectableText('${e['message']}', style: TextStyle(color: c.error)),
+          if (widget.app.assistant.on && w.statementOf(run) != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () =>
+                    askAi(context, widget.app, w, failed: (sql: w.statementOf(run)!, error: '${e['message']}')),
+                icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                label: Text(tr('Ask AI why')),
+              ),
+            ),
           if (e['code'] == 'ssh_unknown_server') ...[
             Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
