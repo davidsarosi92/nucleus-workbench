@@ -18,9 +18,9 @@ import 'ui.dart';
 /// The kinds this database has: word, label, template.
 List<Json> objectSorts(Workspace w) => ((w.design?['objects'] as List?) ?? const []).cast<Json>();
 
-IconData _icon(String word) => switch (word) {
+IconData objectIcon(String word) => switch (word) {
   'VIEW' || 'MATERIALIZED VIEW' => Icons.visibility_outlined,
-  'TRIGGER' || 'EVENT' => Icons.bolt,
+  'TRIGGER' || 'EVENT' || 'EVENT TRIGGER' => Icons.bolt,
   'SEQUENCE' => Icons.pin_outlined,
   'TYPE' => Icons.category_outlined,
   _ => Icons.functions,
@@ -181,7 +181,7 @@ class ObjectList extends ChangeNotifier {
           children: [
             Tooltip(
               message: tr(word.toLowerCase()),
-              child: Icon(_icon(word), size: touch ? 18 : 14, color: c.primary),
+              child: Icon(objectIcon(word), size: touch ? 18 : 14, color: c.primary),
             ),
             const SizedBox(width: 8),
             Expanded(

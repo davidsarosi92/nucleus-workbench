@@ -28,6 +28,7 @@ import 'notebook.dart';
 import 'objects.dart';
 import 'palette.dart';
 import 'queries.dart';
+import 'routines.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'similar.dart';
@@ -176,6 +177,7 @@ class Menus extends StatelessWidget {
           item(tr('Design a diagram…'), () => DesignerPage.show(context, app, w!), on: w?.design != null),
           item(tr('Compare with another schema…'), () => ComparePage.show(context, app, w!), on: w?.design != null),
           if (hasFiles) item(tr('Migrations…'), () => MigrationsPage.show(context, app, w!), on: w?.design != null),
+          item(tr('Functions and triggers…'), () => RoutinesPage.show(context, app, w!), on: routinesOf(w) != null),
           item(tr('New table…'), () => DesignPage.show(context, app, w!), on: w?.design != null),
           item(tr('Fill with test data…'), () => showSeed(context, app, w!), on: w?.design != null && !w!.readOnly),
           item(tr('What the data means…'), () => DictionaryPage.show(context, w!), on: w != null),

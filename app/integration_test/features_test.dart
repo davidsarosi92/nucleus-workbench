@@ -48,6 +48,7 @@ import 'package:workbench/queries.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/results.dart';
 import 'package:workbench/roles.dart';
+import 'package:workbench/routines.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/watch.dart';
@@ -2496,6 +2497,251 @@ void main() {
     file.parent.deleteSync(recursive: true);
     t.app.close(w);
     await t.pumpUntilSettled();
+  });
+
+  testWidgets('A view is planned, by what it is to read from', (t) async {
+    await start(t);
+    final w = t.app.scratch('Views planned');
+    await t.until('it', () => w.linkState == 'ready');
+    DesignerPage.show(
+      t.element(find.byType(Home)),
+      t.app,
+      w,
+      plan: Plan('nucleus', [
+        PlanTable({
+          'name': 'orders',
+          'columns': [
+            {'name': 'id', 'type_name': 'integer'},
+            {'name': 'customer_id', 'type_name': 'integer'},
+          ],
+          'key': ['id'],
+          'foreign_keys': [
+            {
+              'columns': ['customer_id'],
+              'to': 'customer',
+              'to_columns': ['id'],
+            },
+          ],
+        }, Offset.zero),
+        PlanTable({
+          'name': 'customer',
+          'columns': [
+            {'name': 'id', 'type_name': 'integer'},
+            {'name': 'name', 'type_name': 'text'},
+          ],
+          'key': ['id'],
+        }, Offset.zero),
+      ]),
+    ).ignore();
+    await t.pumpUntilSettled();
+    final page = t.state<DesignerPageState>(find.byType(DesignerPage));
+    page.addView().ignore();
+    await t.pumpUntilSettled();
+    final form = find.byType(AlertDialog);
+    await t.tap(find.widgetWithText(FilledButton, 'Done'));
+    await t.pumpUntilSettled();
+    expect(find.textContaining('It needs a query'), findsOneWidget);
+    await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextField, 'Name')), 'who_ordered');
+    await t.tap(find.widgetWithText(FilterChip, 'orders'));
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Done'));
+    await t.pumpUntilSettled();
+    final v = page.plan.of('who_ordered')!;
+    expect(v.columns.map((c) => c['name']), ['id', 'customer_id']);
+
+    // Another table is let go over it: the query joins it, and it stands
+    // where it stood.
+    final paper = find.descendant(of: find.byType(DesignerPage), matching: find.byType(CustomPaint)).first;
+    final there = page.plan.of('customer')!.place;
+    final corner = t.getTopLeft(paper);
+    final from = corner + page.on('customer'), to = corner + page.on('who_ordered');
+    final hand = await t.startGesture(from, kind: PointerDeviceKind.mouse);
+    for (var i = 1; i <= 5; i++) {
+      await hand.moveTo(Offset.lerp(from, to, i / 5)!);
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    await hand.up();
+    await t.pumpUntilSettled();
+    expect(page.plan.of('customer')!.place, there);
+    expect(v.sql, contains('JOIN customer c ON o.customer_id = c.id'));
+    expect(v.columns.map((c) => '${c['name']} ${c['type_name']}'), [
+      'id integer',
+      'customer_id integer',
+      'customer_id_2 integer',
+      'name text',
+    ]);
+    expect(page.drawing!.relations.where((r) => r.reads), hasLength(2));
+
+    // One written by hand is left to its hand.
+    page.change(() => v.design['sql'] = 'SELECT count(*) AS n FROM orders');
+    page.readAlso(v, page.plan.of('customer')!);
+    await t.pumpUntilSettled();
+    expect(v.sql, 'SELECT count(*) AS n FROM orders');
+    final kept = Plan.read(page.plan.write());
+    expect(kept.of('who_ordered')!.isView, isTrue);
+    expect(kept.write(), page.plan.write());
+
+    page.apply().ignore();
+    await t.until('what is to be done', () => find.text('Apply…').hitTestable().evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Apply…').hitTestable());
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await t.until('the view', () => w.tables.any((x) => x.name == 'who_ordered' && x.isView));
+    await t.pumpUntilSettled();
+    expect(page.plan.of('who_ordered')!.design['was'], 'who_ordered');
+    Navigator.pop(t.element(find.byType(DesignerPage)));
+    await t.pumpUntilSettled();
+  });
+
+  testWidgets('Tables of several schemas are planned together', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+    final w = t.workspace;
+    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+    await t.run('DROP SCHEMA IF EXISTS wbp_a CASCADE');
+    await t.run('DROP SCHEMA IF EXISTS wbp_b CASCADE');
+    DesignerPage.show(t.element(find.byType(Home)), app, w).ignore();
+    await t.pumpUntilSettled();
+    final page = t.state<DesignerPageState>(find.byType(DesignerPage));
+    page.chooseSchemas().ignore();
+    await t.pumpUntilSettled();
+    for (final n in ['wbp_a', 'wbp_b']) {
+      await t.enterText(find.widgetWithText(TextField, 'A new schema'), n);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpUntilSettled();
+    }
+    await t.tap(find.widgetWithText(FilledButton, 'Done'));
+    await t.pumpUntilSettled();
+    expect(page.plan.schemas, ['public', 'wbp_a', 'wbp_b']);
+    PlanTable one(String schema, String name) => PlanTable({
+      'name': name,
+      'schema': schema,
+      'columns': [
+        {'name': 'id', 'type_name': 'integer'},
+      ],
+      'key': ['id'],
+    }, Offset.zero);
+    page.change(() {
+      page.plan.tables.addAll([one('wbp_a', 'thing'), one('wbp_b', 'thing'), one('wbp_b', 'part')]);
+      page.plan.refer(page.plan.of('part')!, page.plan.of('thing', 'wbp_a')!);
+    });
+    await t.pumpUntilSettled();
+    final k = page.plan.of('part')!.relations.single;
+    expect((k['to_schema'], k['to']), ('wbp_a', 'thing'));
+    expect(page.drawing!.frames.keys.map((f) => f.name), unorderedEquals(['wbp_a', 'wbp_b']));
+    // To where its name is taken it does not go; under another it does.
+    page.move(page.plan.of('thing', 'wbp_a')!, 'wbp_b');
+    expect(page.plan.of('thing', 'wbp_a'), isNotNull);
+    await t.pumpUntilSettled();
+    page.change(() => page.plan.renameTable(page.plan.of('thing', 'wbp_a')!, 'whole'));
+    page.move(page.plan.of('whole')!, 'wbp_b');
+    await t.pumpUntilSettled();
+    expect((k['to_schema'], k['to']), ('', 'whole'));
+    page.move(page.plan.of('part')!, 'wbp_a');
+    await t.pumpUntilSettled();
+    expect(page.plan.of('part')!.relations.single['to_schema'], 'wbp_b');
+    page.apply().ignore();
+    await t.until('what is to be done', () => find.text('Apply…').hitTestable().evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Apply…').hitTestable());
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await t.until('them', () => w.tables.any((x) => x.path == 'wbp_a.part'));
+    await t.pumpUntilSettled();
+    expect(w.tables.map((x) => x.path), containsAll(['wbp_a.part', 'wbp_b.whole', 'wbp_b.thing']));
+    Navigator.pop(t.element(find.byType(DesignerPage)));
+    await t.pumpUntilSettled();
+    await t.run('DROP SCHEMA wbp_a CASCADE');
+    await t.run('DROP SCHEMA wbp_b CASCADE');
+  });
+
+  testWidgets('Functions are run by a form, triggers switched and made by choices', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+    final w = t.workspace;
+    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+    for (final sql in [
+      'DROP SCHEMA IF EXISTS wbf CASCADE',
+      'CREATE SCHEMA wbf',
+      'CREATE TABLE wbf.orders (id int, n int)',
+      r'CREATE FUNCTION wbf.price(n int, tax int DEFAULT 27) RETURNS int LANGUAGE sql AS $$ SELECT n + n * tax / 100 $$',
+      r'CREATE FUNCTION wbf.stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.n := 1; RETURN NEW; END $$',
+      'CREATE TRIGGER first BEFORE INSERT ON wbf.orders FOR EACH ROW EXECUTE FUNCTION wbf.stamp()',
+    ]) {
+      await t.run(sql);
+    }
+    await t.until('the schema', () => w.schemas.contains('wbf'));
+    w.chooseSchema('wbf');
+    await t.until('its tables', () => w.schema == 'wbf' && w.tables.any((x) => x.name == 'orders'));
+
+    Future<RoutinesPageState> open() async {
+      RoutinesPage.show(t.element(find.byType(Home)), app, w).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final page = t.state<RoutinesPageState>(find.byType(RoutinesPage));
+      await t.until('them', () => page.all != null || page.error != null);
+      await t.pumpUntilSettled();
+      expect(page.error, isNull);
+      return page;
+    }
+
+    var page = await open();
+    Routine of(String name) => page.all!.firstWhere((r) => r.plain == name);
+    expect(page.all!.map((r) => r.plain), unorderedEquals(['price', 'stamp', 'first']));
+    expect(of('stamp').callable, isFalse);
+    await t.tap(find.widgetWithText(ChoiceChip, 'Triggers'));
+    await t.pumpUntilSettled();
+    expect(find.descendant(of: find.byType(RoutinesPage), matching: find.byIcon(Icons.play_arrow)), findsNothing);
+
+    // Off, after the question; and on again without one.
+    await t.tap(find.byType(Switch));
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Switch off'));
+    await t.until('off', () => of('first').on == false);
+    await t.pumpUntilSettled();
+    await t.tap(find.byType(Switch));
+    await t.until('on', () => of('first').on == true);
+    await t.pumpUntilSettled();
+
+    // Another event for it: the SQL opens, to be looked at first.
+    page.trigger(of('first')).ignore();
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilterChip, 'update'));
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilledButton, 'Open as SQL'));
+    await t.pumpUntilSettled();
+    expect(find.byType(RoutinesPage), findsNothing);
+    expect(t.workspace, isNot(w));
+    expect(t.workspace.sql.text, contains('CREATE OR REPLACE TRIGGER first\nBEFORE INSERT OR UPDATE ON orders'));
+
+    // What is typed is given, what is not is left to its default.
+    app.show(w);
+    await t.pumpUntilSettled();
+    page = await open();
+    page.call(of('price')).ignore();
+    await t.pumpUntilSettled();
+    final form = find.byType(CallForm);
+    await t.enterText(find.descendant(of: form, matching: find.byType(TextField)).first, '200');
+    await t.pumpUntilSettled();
+    await t.tap(find.descendant(of: form, matching: find.widgetWithText(FilledButton, 'Run')));
+    await t.pumpUntilSettled();
+    final ran = t.workspace;
+    expect(ran, isNot(w));
+    await t.until('the result', () => ran.hasResult && !ran.running);
+    expect(ran.sql.text.trim(), 'SELECT * FROM price(200);');
+    expect(ran.rows, 1);
+    await t.run('DROP SCHEMA wbf CASCADE');
   });
 
   testWidgets('what a relation is: its name, kind, direction and rules', (t) async {

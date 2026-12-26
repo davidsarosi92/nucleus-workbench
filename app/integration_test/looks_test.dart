@@ -37,6 +37,7 @@ import 'package:workbench/queries.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/reaching.dart';
+import 'package:workbench/routines.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/updates.dart';
@@ -310,6 +311,43 @@ void main() {
           for (final o in others) {
             expect(names, isNot(contains(o)));
           }
+        }
+        const made = [
+          r"CREATE OR REPLACE FUNCTION sales.with_vat(net numeric, vat integer DEFAULT 27) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$ SELECT round(net * (100 + vat) / 100, 2) $$",
+          "COMMENT ON FUNCTION sales.with_vat IS 'What a customer pays'",
+          r"CREATE OR REPLACE PROCEDURE sales.close_month(month date, INOUT closed integer DEFAULT 0) LANGUAGE sql AS $$ SELECT 12 $$",
+          r"CREATE OR REPLACE FUNCTION sales.note_change() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RETURN NULL; END $$",
+          'CREATE OR REPLACE TRIGGER noted AFTER INSERT OR UPDATE ON sales.invoices FOR EACH ROW EXECUTE FUNCTION sales.note_change()',
+          'CREATE OR REPLACE TRIGGER not_deleted BEFORE DELETE ON sales.invoices FOR EACH STATEMENT EXECUTE FUNCTION sales.note_change()',
+          'ALTER TABLE sales.invoices DISABLE TRIGGER not_deleted',
+        ];
+        for (final sql in made) {
+          await t.run(sql);
+        }
+        RoutinesPage.show(t.element(find.byType(Home)), app, pg).ignore();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        final listed = t.state<RoutinesPageState>(find.byType(RoutinesPage));
+        await t.until('them', () => listed.all != null);
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('routines');
+        listed.call(listed.all!.firstWhere((r) => r.plain == 'with_vat')).ignore();
+        await t.pump(const Duration(milliseconds: 500));
+        await t.enterText(find.descendant(of: find.byType(CallForm), matching: find.byType(TextField)).first, '1200');
+        await t.pump(const Duration(milliseconds: 400));
+        await shot('routine-run');
+        Navigator.pop(t.element(find.byType(CallForm)));
+        await t.pump(const Duration(milliseconds: 400));
+        Navigator.pop(t.element(find.byType(RoutinesPage)));
+        await t.pump(const Duration(milliseconds: 500));
+        for (final sql in [
+          'DROP TRIGGER noted ON sales.invoices',
+          'DROP TRIGGER not_deleted ON sales.invoices',
+          'DROP FUNCTION sales.note_change()',
+          'DROP PROCEDURE sales.close_month(date, integer)',
+          'DROP FUNCTION sales.with_vat(numeric, integer)',
+        ]) {
+          await t.run(sql);
         }
         // One holds a row, another waits for it.
         final (holds, waits) = (app.another(pg), app.another(pg));
@@ -629,6 +667,29 @@ void main() {
       await t.enterText(find.byType(TextField), 'floor in');
       await t.pump(const Duration(milliseconds: 300));
       await shot('designer-typing');
+      designer.undo();
+      if (designer.plan.of('shelf') case final t?) designer.change(() => designer.plan.drop(t));
+      designer.plan.spread(['library', 'people'], 'library');
+      designer.move(designer.plan.of('member')!, 'people');
+      await t.pump(const Duration(milliseconds: 600));
+      final lent = PlanTable({
+        'name': 'lent_out',
+        'schema': 'library',
+        'sql':
+            'SELECT b.title, m.name AS member, l.since\n'
+            'FROM library.loan l\n'
+            'JOIN library.book b ON l.book_id = b.id\n'
+            'JOIN people.member m ON l.member_id = m.id\n'
+            'WHERE l.back IS NULL',
+      }, designer.plan.of('loan')!.place + const Offset(260, 60));
+      designer.change(() => designer.plan.tables.add(lent));
+      await t.pump(const Duration(milliseconds: 600));
+      await shot('designer-schemas');
+      designer.query(lent).ignore();
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('designer-view');
+      Navigator.of(t.element(find.byType(AlertDialog))).pop();
+      await t.pump(const Duration(milliseconds: 500));
       Navigator.of(t.element(find.byType(DesignerPage))).pop();
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));

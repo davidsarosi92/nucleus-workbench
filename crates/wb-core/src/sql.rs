@@ -215,6 +215,9 @@ const RESERVED: &[&str] = &[
 impl Syntax {
     /// Always in quotes: exactly the name the catalog has.
     pub fn quoted(&self, name: &str) -> String {
+        if let Some((schema, name)) = name.split_once(JOINT) {
+            return format!("{}.{}", self.quoted(schema), self.quoted(name));
+        }
         let mut q = self.quotes.chars();
         let open = q.next().unwrap_or('"');
         let close = q.next().unwrap_or(open);
@@ -223,6 +226,9 @@ impl Syntax {
 
     /// As a person would write it: in quotes only where they are needed.
     pub fn name(&self, name: &str) -> String {
+        if let Some((schema, name)) = name.split_once(JOINT) {
+            return self.path(schema, name);
+        }
         let letter = |c: char| match self.plain {
             Plain::Lower => c.is_ascii_lowercase(),
             Plain::Upper => c.is_ascii_uppercase(),
@@ -240,6 +246,15 @@ impl Syntax {
     pub fn path(&self, schema: &str, name: &str) -> String {
         if schema.is_empty() { self.name(name) } else { format!("{}.{}", self.name(schema), self.name(name)) }
     }
+}
+
+/// Between a schema and a name that go together as one: no database has it in
+/// a name. Written as SQL it is the dot between the two.
+pub const JOINT: char = '\u{1}';
+
+/// The schema and the name of what may be joined; no schema: an empty one.
+pub fn parted(name: &str) -> (&str, &str) {
+    name.split_once(JOINT).unwrap_or(("", name))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -23,8 +23,8 @@ use wb_core::session::{Conn, Limits, Link, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
-    admin, colour, compare, complete, design, diagram, edit, filter, guard, import, known, objects, params,
-    pretty, quality, script, seed, sql, stats, tunnel, types, update,
+    admin, colour, compare, complete, design, diagram, drawing, edit, filter, guard, import, known, objects,
+    params, pretty, quality, routines, script, seed, sql, stats, tunnel, types, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -722,8 +722,9 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         // Tables designed: in a session of its own, off the UI's thread.
         "design" | "design_apply" | "create" | "compare_apply" | "types" | "objects" | "object_text"
-        | "object_drop" => {
-            if !matches!(text("op")?, "design" | "types" | "objects" | "object_text") {
+        | "object_drop" | "drawing" | "drawing_apply" | "routines" | "routine_switch" => {
+            if !matches!(text("op")?, "design" | "types" | "objects" | "object_text" | "drawing" | "routines")
+            {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -739,10 +740,29 @@ fn answer(q: &Value) -> Result<Value, String> {
             let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
             match text("op")? {
                 "design" => json(&design::read(&mut *s, kind).map_err(|e| e.message)?),
+                // A diagram's plan: several schemas, and views.
+                "drawing" => {
+                    let schemas: Vec<String> = given!("schemas");
+                    json(&drawing::read(&mut *s, kind, &schemas).map_err(|e| e.message)?)
+                }
+                "drawing_apply" => {
+                    let (to, all): (drawing::Drawing, Vec<String>) = (given!("to"), given!("statements"));
+                    let schemas: Vec<String> = given!("schemas");
+                    if drawing::read(&mut *s, kind, &schemas).map_err(|e| e.message)? != to {
+                        return Err("The tables were changed meanwhile: compare them again.".into());
+                    }
+                    json(&design::run(&mut *s, kind, &all, true))
+                }
                 "types" => json(&types::read(&mut *s, kind).map_err(|e| e.message)?),
                 "objects" => json(&objects::list(&mut *s).map_err(|e| e.message)?),
                 "object_text" => {
                     json(&objects::definition(&mut *s, &given!("object")).map_err(|e| e.message)?)
+                }
+                "routines" => json(&routines::list(&mut *s).map_err(|e| e.message)?),
+                "routine_switch" => {
+                    let on = q["on"].as_bool().ok_or("on or off?")?;
+                    let sql = routines::switched(kind, &caps.syntax, &given!("object"), on)?;
+                    json(&design::run(&mut *s, kind, &[sql], false))
                 }
                 "object_drop" => {
                     let sql = objects::dropped(kind, &given!("object"))?;
@@ -777,6 +797,41 @@ fn answer(q: &Value) -> Result<Value, String> {
             // A diagram's plan, or another schema.
             let by = if q["plan"] == true { compare::planned } else { compare::compare };
             json(&by(kind, &caps.syntax, &from, &to, only.as_deref())?)
+        }
+        "drawing_compare" | "drawing_shapes" | "drawing_join" => {
+            let caps = conn()?.status().caps;
+            let kind = caps.design.ok_or("tables of this database cannot be designed here")?.kind;
+            let plan: drawing::Drawing = given!("plan");
+            let home = text("home")?;
+            match text("op")? {
+                "drawing_shapes" => json(&drawing::shapes(&plan, home, &caps.syntax)),
+                "drawing_join" => {
+                    let names: Vec<(String, String)> = given!("names");
+                    json!(drawing::joined(&plan, home, &names, &caps.syntax))
+                }
+                _ => {
+                    let there: drawing::Drawing = given!("there");
+                    let only: Option<Vec<String>> = given!("only");
+                    json(&drawing::compare(kind, &caps.syntax, &plan, &there, home, only.as_deref())?)
+                }
+            }
+        }
+        // Written, not run.
+        "routine_call" | "routine_switched" | "trigger_text" => {
+            let caps = conn()?.status().caps;
+            let kind = caps.design.ok_or("this database's routines are not known here")?.kind;
+            match text("op")? {
+                "routine_call" => {
+                    let (r, args): (routines::Routine, Vec<routines::Given>) =
+                        (given!("routine"), given!("args"));
+                    json!(routines::call(kind, &caps.syntax, &r, &args)?)
+                }
+                "routine_switched" => {
+                    let on = q["on"].as_bool().ok_or("on or off?")?;
+                    json!(routines::switched(kind, &caps.syntax, &given!("object"), on)?)
+                }
+                _ => json!(routines::trigger(kind, &caps.syntax, &given!("trigger"))?),
+            }
         }
         "format" => json!(pretty::format(text("sql")?, &syntax()?)),
         "design_script" => {

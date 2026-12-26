@@ -15,7 +15,8 @@ const _kinds = {
   'oracle': 'Oracle',
 };
 
-/// A table of a plan: as it is to be, and where it stands.
+/// A table of a plan, or a view: as it is to be, and where it stands. A
+/// view is made by its query (`sql`); its fields are what that shows.
 class PlanTable {
   PlanTable(Json design, this.place) : design = _whole(design);
   Json design;
@@ -88,11 +89,21 @@ class PlanTable {
   };
 
   Json get short => {
-    ..._short(design),
+    ..._short(isView ? ({...design}..remove('columns')) : design),
     'at': [place.dx.round(), place.dy.round()],
   };
 
   String get name => design['name'] as String;
+
+  /// Empty in a plan of one schema.
+  String get schema => design['schema'] as String? ?? '';
+  String get path => DbTable.pathOf(schema, name);
+  bool get isView => design['sql'] != null;
+  bool get kept => design['materialized'] == true;
+  String get sql => design['sql'] as String;
+
+  /// Of a view: the paths of what it reads from.
+  List<(String, String)> reads = const [];
   List<Json> get columns => (design['columns'] as List).cast();
   List<String> get key => (design['key'] as List).cast();
   List<Json> get indexes => (design['indexes'] as List).cast();
@@ -119,19 +130,24 @@ class PlanTable {
 
 /// Tables on paper, for one kind of database.
 class Plan {
-  Plan(this.kind, [List<PlanTable>? tables]) : tables = tables ?? [];
+  Plan(this.kind, [List<PlanTable>? tables, List<String>? schemas]) : tables = tables ?? [], schemas = schemas ?? [];
 
   factory Plan.read(String text) {
     try {
       final j = jsonDecode(text) as Json;
-      if (j['workbench_diagram'] != 1) throw const FormatException();
-      return Plan(j['kind'] as String, [
-        for (final t in (j['tables'] as List).cast<Json>())
-          PlanTable(
-            {...t}..remove('at'),
-            Offset(((t['at'] as List)[0] as num).toDouble(), ((t['at'] as List)[1] as num).toDouble()),
-          ),
-      ]);
+      if (!const [1, 2].contains(j['workbench_diagram'])) throw const FormatException();
+      PlanTable one(Json t) => PlanTable(
+        {...t}..remove('at'),
+        Offset(((t['at'] as List)[0] as num).toDouble(), ((t['at'] as List)[1] as num).toDouble()),
+      );
+      return Plan(
+        j['kind'] as String,
+        [
+          for (final t in (j['tables'] as List).cast<Json>()) one(t),
+          for (final v in (j['views'] as List? ?? const []).cast<Json>()) one({...v, 'sql': v['sql'] ?? ''}),
+        ],
+        [...(j['schemas'] as List? ?? const []).cast<String>()],
+      );
     } on Object {
       throw FormatException(tr('It is no diagram of the workbench, or of a later one.'));
     }
@@ -140,34 +156,86 @@ class Plan {
   final String kind;
   final List<PlanTable> tables;
 
+  /// Those it is about, if it is about several: then each table says its
+  /// own. None: it is for whichever schema it is applied to.
+  final List<String> schemas;
+  bool get several => schemas.isNotEmpty;
+  Iterable<PlanTable> get views => tables.where((t) => t.isView);
+
+  /// As older ones read it, where it has nothing they do not know.
   String write() =>
       '${const JsonEncoder.withIndent('  ').convert({
-        'workbench_diagram': 1,
+        'workbench_diagram': several || views.isNotEmpty ? 2 : 1,
         'kind': kind,
-        'tables': [for (final t in tables) t.short],
+        if (several) 'schemas': schemas,
+        'tables': [for (final t in tables)
+          if (!t.isView) t.short],
+        if (views.isNotEmpty) 'views': [for (final t in views) t.short],
       })}\n';
 
-  List<Json> get designs => [for (final t in tables) t.design];
-  PlanTable? of(String name) => tables.where((t) => t.name == name).firstOrNull;
+  List<Json> get designs => [
+    for (final t in tables)
+      if (!t.isView) t.design,
+  ];
 
-  String free(String name) {
+  /// As the core takes it.
+  Json get drawing => {
+    'schemas': schemas,
+    'tables': designs,
+    'views': [
+      for (final v in views) {...v.design}..remove('columns'),
+    ],
+  };
+
+  /// In [schema], or the first of that name.
+  PlanTable? of(String name, [String? schema]) =>
+      tables.where((t) => t.name == name && (schema == null || t.schema == schema)).firstOrNull;
+  PlanTable? at(String path) => tables.where((t) => t.path == path).firstOrNull;
+
+  String free(String name, [String schema = '']) {
     var out = name;
-    for (var i = 2; of(out) != null; i++) {
+    for (var i = 2; of(out, schema) != null; i++) {
       out = '${name}_$i';
     }
     return out;
   }
 
-  bool _here(Json k, String table) => k['to_schema'] == '' && k['to'] == table;
+  /// Whether [k], of [o], refers to [t].
+  bool _here(PlanTable o, Json k, PlanTable t) =>
+      !t.isView && k['to'] == t.name && (k['to_schema'] == '' ? o.schema : k['to_schema']) == t.schema;
 
-  void renameTable(PlanTable t, String name) {
-    final old = t.name;
-    for (final o in tables) {
-      for (final k in o.relations) {
-        if (_here(k, old)) k['to'] = name;
+  /// The table [k] refers to, if it is on the paper.
+  PlanTable? target(PlanTable o, Json k) => tables.where((t) => _here(o, k, t)).firstOrNull;
+
+  /// Changes what a table is called by, and what refers to it with it.
+  void _called(PlanTable t, VoidCallback change) {
+    final all = [
+      for (final o in tables)
+        for (final k in o.relations) (o, k, target(o, k), k['to_schema'] == '' ? o.schema : k['to_schema']),
+    ];
+    change();
+    for (final (o, k, to, schema) in all) {
+      final there = to?.schema ?? schema;
+      k['to_schema'] = there == o.schema ? '' : there;
+      if (to != null) k['to'] = to.name;
+    }
+  }
+
+  void renameTable(PlanTable t, String name) => _called(t, () => t.design['name'] = name);
+
+  void moveTable(PlanTable t, String schema) => _called(t, () => t.design['schema'] = schema);
+
+  /// It is about these from now on; what has none yet is in [home].
+  void spread(List<String> all, String home) {
+    if (!several) {
+      for (final t in tables) {
+        t.design['schema'] = home;
+        if (t.design['was'] != null) t.design['was_schema'] = home;
       }
     }
-    t.design['name'] = name;
+    schemas
+      ..clear()
+      ..addAll(all);
   }
 
   void renameColumn(PlanTable t, String old, String name) {
@@ -182,17 +250,17 @@ class Plan {
     }
     for (final o in tables) {
       for (final k in o.relations) {
-        if (_here(k, t.name)) k['to_columns'] = renamed(k['to_columns']);
+        if (_here(o, k, t)) k['to_columns'] = renamed(k['to_columns']);
       }
     }
   }
 
   /// Off the paper, with the relations to it.
   void drop(PlanTable t) {
-    tables.remove(t);
     for (final o in tables) {
-      o.relations.removeWhere((k) => _here(k, t.name));
+      if (o != t) o.relations.removeWhere((k) => _here(o, k, t));
     }
+    tables.remove(t);
   }
 
   /// And what stands on it.
@@ -202,7 +270,7 @@ class Plan {
     t.indexes.removeWhere((i) => (i['columns'] as List).contains(name));
     t.relations.removeWhere((k) => (k['columns'] as List).contains(name));
     for (final o in tables) {
-      o.relations.removeWhere((k) => _here(k, t.name) && (k['to_columns'] as List).contains(name));
+      o.relations.removeWhere((k) => _here(o, k, t) && (k['to_columns'] as List).contains(name));
     }
   }
 
@@ -217,6 +285,7 @@ class Plan {
         {
           ...PlanTable._parts['foreign_keys']!,
           'columns': columns,
+          'to_schema': a.schema == b.schema ? '' : b.schema,
           'to': b.name,
           'to_columns': there,
           'on_delete': onDelete,
@@ -230,9 +299,7 @@ class Plan {
     if (!b.single(there) && a.single(column)) (a, column, b, there) = (b, there, a, column);
     final known = a.relations.any(
       (k) =>
-          _here(k, b.name) &&
-          listEquals(k['columns'] as List, [column]) &&
-          listEquals(k['to_columns'] as List, [there]),
+          _here(a, k, b) && listEquals(k['columns'] as List, [column]) && listEquals(k['to_columns'] as List, [there]),
     );
     if (known) return tr('They are related already.');
     // A new field is made of the type of what it refers to.
@@ -292,14 +359,14 @@ class Plan {
     for (final c in (k['columns'] as List).cast<String>())
       if (!t.key.contains(c) &&
           !t.relations.any((o) => !identical(o, k) && (o['columns'] as List).contains(c)) &&
-          !tables.any((o) => o.relations.any((r) => _here(r, t.name) && (r['to_columns'] as List).contains(c))))
+          !tables.any((o) => o.relations.any((r) => _here(o, r, t) && (r['to_columns'] as List).contains(c))))
         c,
   ];
 
   /// The other way round: that table refers to this one's key. [without]:
   /// the fields it needs no more.
   Json turn(PlanTable t, Json k, List<String> without) {
-    final b = of(k['to'] as String)!, own = (k['columns'] as List).cast<String>();
+    final b = target(t, k)!, own = (k['columns'] as List).cast<String>();
     final one = t.once(own), keyed = setEquals({...t.key}, {...own});
     t.relations.remove(k);
     final columns = keyed ? [...(k['to_columns'] as List).cast<String>()] : _fields(b, t, nullable: true);
@@ -316,7 +383,7 @@ class Plan {
 
   /// Many to many instead: by a table between the two.
   PlanTable? between(PlanTable t, Json k, List<String> without, {required bool cascade}) {
-    final made = join(t, of(k['to'] as String)!, cascade: cascade);
+    final made = join(t, target(t, k)!, cascade: cascade);
     if (made == null) return null;
     t.relations.remove(k);
     without.forEach(_dropper(t));
@@ -326,7 +393,10 @@ class Plan {
   /// Many to many: a table between the two.
   PlanTable? join(PlanTable a, PlanTable b, {required bool cascade}) {
     if (a.key.isEmpty || b.key.isEmpty) return null;
-    final t = PlanTable({'name': free('${a.name}_${b.name}')}, (a.place + b.place) / 2 + const Offset(0, 40));
+    final t = PlanTable({
+      'name': free('${a.name}_${b.name}', a.schema),
+      if (several) 'schema': a.schema,
+    }, (a.place + b.place) / 2 + const Offset(0, 40));
     tables.add(t);
     for (final to in [a, b]) {
       final columns = _fields(t, to, nullable: false);
@@ -376,6 +446,10 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   String? field;
   int? line;
   _Next? _next;
+
+  /// The relations drawn, as the drawing has them; what views read follows.
+  List<(PlanTable, Json)> _drawn = const [];
+  List<String> get _views => (_rules['views'] as List? ?? const []).cast();
 
   /// A field being drawn to another, and where the pointer is.
   ({PlanTable table, String column})? _pulled;
@@ -428,50 +502,88 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
 
   void _draw() {
     drawing?.forget();
-    final places = {for (final (i, t) in plan.tables.indexed) t.name: i};
+    _shape();
+    final places = {for (final (i, t) in plan.tables.indexed) t: i};
     final tables = [
       for (final t in plan.tables)
-        DiagramTable(DbTable({'name': t.name, 'schema': '', 'sql': t.name, 'columns': <Object>[]}), [
-          for (final c in t.columns)
-            (
-              name: c['name'] as String,
-              type: '${c['type_name']}${c['nullable'] == true ? '?' : ''}',
-              key: t.key.contains(c['name']),
-              refers: t.relations.any((k) => (k['columns'] as List).contains(c['name'])),
-            ),
-        ])..place = t.place,
+        DiagramTable(
+          DbTable({
+            'name': t.name,
+            'schema': '',
+            'sql': t.name,
+            'columns': <Object>[],
+            'kind': !t.isView
+                ? 'table'
+                : t.kept
+                ? 'materialized'
+                : 'view',
+          }),
+          [
+            for (final c in t.columns)
+              (
+                name: c['name'] as String,
+                type: '${c['type_name']}${c['nullable'] == true ? '?' : ''}',
+                key: t.key.contains(c['name']),
+                refers: t.relations.any((k) => (k['columns'] as List).contains(c['name'])),
+              ),
+          ],
+          frame: plan.several ? (name: t.schema, hue: plan.schemas.indexOf(t.schema)) : null,
+        )..place = t.place,
+    ];
+    _drawn = [
+      for (final t in plan.tables)
+        for (final k in t.relations)
+          if (plan.target(t, k) != null && (k['columns'] as List).isNotEmpty)
+            if ((k['to_columns'] as List).length == (k['columns'] as List).length) (t, k),
     ];
     drawing = Drawing(tables, [
-      for (final (i, t) in plan.tables.indexed)
-        for (final k in t.relations)
-          if (k['to_schema'] == '' && places[k['to']] != null && (k['columns'] as List).isNotEmpty)
-            if ((k['to_columns'] as List).length == (k['columns'] as List).length)
-              (
-                from: i,
-                to: places[k['to']]!,
-                columns: (k['columns'] as List).cast<String>(),
-                toColumns: (k['to_columns'] as List).cast<String>(),
-                one: t.once((k['columns'] as List).cast<String>()),
-                reads: false,
-              ),
+      for (final (t, k) in _drawn)
+        (
+          from: places[t]!,
+          to: places[plan.target(t, k)]!,
+          columns: (k['columns'] as List).cast<String>(),
+          toColumns: (k['to_columns'] as List).cast<String>(),
+          one: t.once((k['columns'] as List).cast<String>()),
+          reads: false,
+        ),
+      for (final v in plan.views)
+        for (final (schema, name) in v.reads)
+          if (plan.of(name, schema) case final t?)
+            (from: places[v]!, to: places[t]!, columns: const [], toColumns: const [], one: false, reads: true),
     ])..measure();
   }
 
-  /// The relation of the plan that a line is.
-  (PlanTable, Json)? _relationOf(int line) {
-    var n = 0;
-    for (final t in plan.tables) {
-      for (final k in t.relations) {
-        final drawn =
-            k['to_schema'] == '' &&
-            plan.of(k['to'] as String) != null &&
-            (k['columns'] as List).isNotEmpty &&
-            (k['to_columns'] as List).length == (k['columns'] as List).length;
-        if (drawn && n++ == line) return (t, k);
+  /// The schema names are looked up in, if the plan names schemas at all.
+  String get _home => plan.several ? widget.w.schema : '';
+
+  Json _core(String op, [Json more = const {}]) => {
+    'op': op,
+    'conn': widget.w.conn,
+    'plan': plan.drawing,
+    'home': _home,
+    ...more,
+  };
+
+  /// What each view shows, by its query.
+  void _shape() {
+    if (plan.views.isEmpty) return;
+    try {
+      final all = Core.ask(_core('drawing_shapes')) as List;
+      for (final (i, v) in plan.views.indexed) {
+        final s = all[i] as Json;
+        v.design['columns'] = <Json>[
+          for (final c in (s['columns'] as List).cast<List<dynamic>>())
+            {...PlanTable._parts['columns']!, 'name': c[0], 'type_name': c[1]},
+        ];
+        v.reads = [for (final r in (s['reads'] as List).cast<List<dynamic>>()) (r[0] as String, r[1] as String)];
       }
+    } on CoreError {
+      // Not connected just now: they stay as they were.
     }
-    return null;
   }
+
+  /// The relation of the plan that a line is.
+  (PlanTable, Json)? _relationOf(int line) => _drawn.elementAtOrNull(line);
 
   /// Every change goes through here: it can be taken back.
   void change(VoidCallback f) {
@@ -493,10 +605,10 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   void _go(List<String> from, List<String> to) {
     if (from.isEmpty) return;
     to.add(plan.write());
-    final name = chosen?.name;
+    final path = chosen?.path;
     setState(() {
       plan = Plan.read(from.removeLast());
-      _choose(plan.tables.indexWhere((t) => t.name == name));
+      _choose(plan.tables.indexWhere((t) => t.path == path));
       _spot = null;
       _draw();
     });
@@ -531,6 +643,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
           for (final r in d.relations)
             if (index.contains(r.from) && index.contains(r.to)) [index.indexOf(r.from), index.indexOf(r.to)],
         ],
+        if (plan.several) 'groups': [for (final i in index) plan.schemas.indexOf(plan.tables[i].schema)],
       }) as List;
       if (!mounted) return;
       final rest = [
@@ -570,6 +683,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     var near = 8 / _scale;
     int? found;
     for (final (i, r) in drawing!.relations.indexed) {
+      if (r.reads) break;
       final (a, b, sa, sb) = drawing!.ends(r);
       final reach = Drawing._reach(a, b, sa, sb);
       final p = a.translate(sa * reach, 0), q = b.translate(sb * reach, 0);
@@ -596,10 +710,13 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (twice) {
       if (hit == null) return addTable(world);
       final t = plan.tables[hit];
+      if (t.isView) return unawaited(query(t));
       return _type((table: t, column: column, head: column == null));
     }
     setState(() {
-      hit == null ? _choose(null, relation: _lineAt(world)) : _choose(hit, column: column);
+      hit == null
+          ? _choose(null, relation: _lineAt(world))
+          : _choose(hit, column: plan.tables[hit].isView ? null : column);
     });
   }
 
@@ -609,6 +726,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     setState(() => _next = null);
     if (hit == null || from == null) return;
     final to = plan.tables[hit];
+    if (to.isView) return fail(context, tr('{0} is a view: only tables are referred to.', [to.name]));
     String? why;
     switch (next) {
       case _Next.refer:
@@ -645,7 +763,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (i == null) return;
     // With a finger a field is no smaller than what scrolls: it is tapped.
     final column = e.kind == PointerDeviceKind.touch ? null : _fieldAt(i, _world(e.localFocalPoint));
-    if (column != null && _scale >= 0.4) {
+    if (column != null && _scale >= 0.4 && !plan.tables[i].isView) {
       setState(() {
         _pulled = (table: plan.tables[i], column: column);
         _choose(i, column: column);
@@ -660,10 +778,25 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (_pulled != null && e.pointerCount == 1) return setState(() => _at = e.localFocalPoint);
     _pulled = null;
     _slide(e);
+    _at = e.localFocalPoint;
     if (_held case final h?) plan.tables[drawing!.tables.indexOf(h)].place = h.place;
   }
 
   void _end(ScaleEndDetails _) {
+    if (_held case final h?) {
+      // Dropped on a view: it reads from it from now on.
+      final t = plan.tables[drawing!.tables.indexOf(h)], at = _world(_at);
+      final v = plan.tables.where((v) => v.isView && v != t && _rect(v).contains(at)).firstOrNull;
+      if (v != null && _before != null) {
+        final was = Plan.read(_before!).at(t.path)?.place;
+        _held = null;
+        setState(() {
+          if (was != null) t.place = was;
+          _draw();
+        });
+        return readAlso(v, t);
+      }
+    }
     if (_held != null && _before != null && plan.write() != _before) {
       _past.add(_before!);
       _future.clear();
@@ -674,6 +807,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     setState(() => _pulled = null);
     final hit = _hit(_at);
     if (hit == null) return;
+    if (plan.tables[hit].isView) return readAlso(plan.tables[hit], from.table);
     final to = plan.tables[hit], column = _fieldAt(hit, _world(_at));
     // Let go where it was taken: a tap that shook.
     if (to == from.table && (column == null || column == from.column)) return;
@@ -686,10 +820,107 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
 
   // ----------------------------------------------------------------- typing
 
+  Rect _rect(PlanTable t) => drawing!.tables[plan.tables.indexOf(t)].rect;
+
+  /// Where a new one goes: the chosen one's schema, or the one in use.
+  String get _schema => !plan.several
+      ? ''
+      : chosen?.schema ?? (plan.schemas.contains(widget.w.schema) ? widget.w.schema : plan.schemas.first);
+
+  /// A view of the chosen table, or of none yet; its query is asked for.
+  Future<void> addView({List<PlanTable> of = const []}) async {
+    final schema = _schema;
+    final v = PlanTable({
+      'name': plan.free('view_1', schema),
+      if (plan.several) 'schema': schema,
+      'materialized': !_views.contains('view'),
+      'sql': of.isEmpty ? '' : _joined(of),
+    }, of.isEmpty ? _world(_view.center(Offset.zero)) : _rect(of.first).topRight + const Offset(80, 0));
+    final said = await _ViewForm.ask(context, this, v);
+    if (said == null || !mounted) return;
+    change(() {
+      v.design.addAll(said);
+      plan.tables.add(v);
+    });
+    setState(() => _choose(plan.tables.indexOf(v)));
+  }
+
+  /// A view's name and query, to be changed.
+  Future<void> query(PlanTable v) async {
+    final said = await _ViewForm.ask(context, this, v);
+    if (said == null || !mounted) return;
+    change(() {
+      final name = said['name'] as String;
+      if (name != v.name) plan.renameTable(v, name);
+      v.design.addAll(said);
+    });
+  }
+
+  /// The query that shows these, joined by their relations.
+  String _joined(Iterable<PlanTable> of) {
+    if (of.isEmpty) return '';
+    try {
+      return Core.ask(
+        _core('drawing_join', {
+          'names': [
+            for (final t in of) [t.schema, t.name],
+          ],
+        }),
+      ) as String;
+    } on CoreError {
+      return '';
+    }
+  }
+
+  static String _plain(String sql) => sql.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// What [v] reads from, if its query is still the one made of that; null:
+  /// somebody wrote it.
+  List<PlanTable>? _made(PlanTable v, String sql, List<(String, String)> reads) {
+    if (sql.trim().isEmpty) return const [];
+    final of = [for (final (schema, name) in reads) ?plan.of(name, schema)];
+    return _plain(_joined(of)) == _plain(sql) ? of : null;
+  }
+
+  /// [t] too is shown by the view [v].
+  void readAlso(PlanTable v, PlanTable t) {
+    final of = _made(v, v.sql, v.reads);
+    if (of == null) {
+      return say(context, tr('The query of {0} was written by hand: add {1} to it there.', [v.name, t.name]));
+    }
+    if (of.contains(t)) return say(context, tr('{0} reads from {1} already.', [v.name, t.name]));
+    change(() => v.design['sql'] = _joined([...of, t]));
+    setState(() => _choose(plan.tables.indexOf(v)));
+  }
+
+  /// To another schema of the plan.
+  void move(PlanTable t, String schema) {
+    if (plan.of(t.name, schema) != null) return fail(context, tr('{0} has a {1} already.', [schema, t.name]));
+    change(() => plan.moveTable(t, schema));
+    unawaited(_place(all: true));
+  }
+
+  /// Which schemas it is about.
+  Future<void> chooseSchemas() async {
+    final said = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => _Schemas(
+        there: widget.w.schemas,
+        on: plan.several ? plan.schemas : [widget.w.schema],
+        used: {for (final t in plan.tables) plan.several ? t.schema : widget.w.schema},
+        make: _rules['create_schema'] == true || _rules['create_database'] == true,
+      ),
+    );
+    if (said == null || !mounted) return;
+    change(() => plan.spread(said, widget.w.schema));
+    unawaited(_place(all: true));
+  }
+
   void addTable([Offset? at]) {
-    final name = plan.free('table_1');
+    final schema = _schema, name = plan.free('table_1', schema);
     final t = PlanTable({
       'name': name,
+      if (plan.several) 'schema': schema,
       'columns': [
         {'name': 'id', 'type_name': (_rules['types'] as List).first},
       ],
@@ -771,7 +1002,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     if (typed.isEmpty || !plan.tables.contains(s.table)) return true;
     if (s.head) {
       if (typed == s.table.name) return true;
-      if (plan.of(typed) != null) {
+      if (plan.of(typed, s.table.schema) != null) {
         say(context, tr('There is a {0} already.', [typed]));
         return false;
       }
@@ -903,10 +1134,13 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   Future<void> open(PlanTable t) async {
     final draft = Draft.of(PlanTable._whole(t.design));
     final names = {for (final c in draft.columns) c: c.name};
-    final done = await DesignPage.plan(context, widget.app, widget.w, draft, plan.designs);
+    final done = await DesignPage.plan(context, widget.app, widget.w, draft, [
+      for (final o in plan.tables)
+        if (!o.isView && o.schema == t.schema) o.design,
+    ]);
     if (done != true || !mounted) return;
     final name = draft.name.trim();
-    if (name != t.name && plan.of(name) != null) return say(context, tr('There is a {0} already.', [name]));
+    if (name != t.name && plan.of(name, t.schema) != null) return say(context, tr('There is a {0} already.', [name]));
     change(() {
       // Others follow its names.
       for (final e in names.entries) {
@@ -924,30 +1158,39 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
         plan.renameColumn(t, '\u0000$i', c.name.trim());
       }
       plan.renameTable(t, name);
-      t.design = PlanTable._whole(draft.after);
+      t.design = PlanTable._whole({
+        ...draft.after,
+        for (final k in const ['schema', 'was_schema']) k: ?t.design[k],
+      });
     });
   }
 
-  /// Tables of the database, chosen by the user, as they are there.
+  /// Tables and views of the database, chosen by the user, as they are there.
   Future<void> take() async {
     try {
-      final all = await readDesign(widget.w);
+      final all = await readDrawing(widget.w, plan.schemas);
       if (!mounted) return;
       final left = [
         for (final t in all)
-          if (plan.of(t['name'] as String) == null) t,
+          if (plan.of(t.name, t.schema) == null) t,
       ];
       if (left.isEmpty) {
         return say(context, all.isEmpty ? tr('The database has no tables yet.') : tr('All of its tables are here.'));
       }
       final names = await showDialog<Set<String>>(
         context: context,
-        builder: (_) => _Choose([for (final t in left) t['name'] as String]),
+        builder: (_) => _Choose(
+          [for (final t in left) t.path],
+          views: {
+            for (final t in left)
+              if (t.isView) t.path,
+          },
+        ),
       );
       if (names == null || names.isEmpty || !mounted) return;
       final came = [
         for (final t in left)
-          if (names.contains(t['name'])) PlanTable(t, Offset.zero),
+          if (names.contains(t.path)) t,
       ];
       change(() => plan.tables.addAll(came));
       await _place(of: came);
@@ -958,23 +1201,25 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
 
   Future<void> apply() async {
     if (_spot != null && !_write()) return;
-    final made = await ComparePage.apply(context, widget.app, widget.w, plan.designs);
+    final made = await ComparePage.apply(context, widget.app, widget.w, plan.drawing);
     if (made == null || !mounted) return;
     // What was made is known by the database's own words from now on.
     try {
-      final now = await readDesign(made);
+      final now = await readDrawing(made, plan.schemas);
       if (!mounted) return;
-      final capitals = {for (final t in now) (t['name'] as String).toLowerCase(): t};
+      final capitals = {for (final t in now) t.path.toLowerCase(): t};
       change(() {
         for (final t in plan.tables) {
-          final there = now.where((n) => n['name'] == t.name).firstOrNull ?? capitals[t.name.toLowerCase()];
+          final there = now.where((n) => n.path == t.path).firstOrNull ?? capitals[t.path.toLowerCase()];
           final same =
               there != null &&
-              setEquals(
-                {for (final c in there['columns'] as List) ((c as Json)['name'] as String).toLowerCase()},
-                {for (final c in t.columns) (c['name'] as String).toLowerCase()},
-              );
-          if (same) t.design = PlanTable._whole(there);
+              there.isView == t.isView &&
+              (t.isView ||
+                  setEquals(
+                    {for (final c in there.columns) (c['name'] as String).toLowerCase()},
+                    {for (final c in t.columns) (c['name'] as String).toLowerCase()},
+                  ));
+          if (same) t.design = there.design;
         }
       });
     } on CoreError catch (e) {
@@ -1181,7 +1426,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
   }
 
   Future<void> between(PlanTable t, Json k) async {
-    if (t.key.isEmpty || plan.of(k['to'] as String)!.key.isEmpty) {
+    if (t.key.isEmpty || plan.target(t, k)!.key.isEmpty) {
       return say(context, tr('Both tables need a key first.'));
     }
     final without = await _without(t, k);
@@ -1201,8 +1446,8 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     final r = line == null ? null : _relationOf(line!);
     if (r == null) return const SizedBox.shrink();
     final (t, k) = r;
-    final own = (k['columns'] as List).cast<String>(), to = k['to'] as String;
-    final one = t.once(own), keyed = own.every(t.key.contains), itself = to == t.name;
+    final own = (k['columns'] as List).cast<String>(), other = plan.target(t, k)!, to = other.name;
+    final one = t.once(own), keyed = own.every(t.key.contains), itself = other == t;
     final quiet = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant);
     Widget choice(String label, String value, Map<String, String> all, void Function(String) set) =>
         DropdownButtonFormField<String>(
@@ -1380,14 +1625,43 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
     return _card([
       Text(t.name, style: bold),
       Text(tr('{0} fields', [t.columns.length]), style: outline),
-      TextButton(onPressed: () => _type((table: t, column: null, head: false)), child: Text(tr('Add field'))),
-      TextButton(onPressed: () => _type((table: t, column: null, head: true)), child: Text(tr('Rename'))),
-      TextButton(onPressed: () => setState(() => _next = _Next.refer), child: Text(tr('Refers to…'))),
-      TextButton(onPressed: () => setState(() => _next = _Next.join), child: Text(tr('Many to many…'))),
-      TextButton(onPressed: () => open(t), child: Text(tr('Everything…'))),
-      TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
+      if (t.isView) ...[
+        TextButton(onPressed: () => query(t), child: Text(tr('Its query…'))),
+        if (plan.several) _mover(t),
+        TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
+      ] else ...[
+        TextButton(onPressed: () => _type((table: t, column: null, head: false)), child: Text(tr('Add field'))),
+        TextButton(onPressed: () => _type((table: t, column: null, head: true)), child: Text(tr('Rename'))),
+        TextButton(onPressed: () => setState(() => _next = _Next.refer), child: Text(tr('Refers to…'))),
+        TextButton(onPressed: () => setState(() => _next = _Next.join), child: Text(tr('Many to many…'))),
+        if (_views.isNotEmpty)
+          TextButton(
+            onPressed: () => addView(of: [t]),
+            child: Text(tr('View of it…')),
+          ),
+        if (plan.several) _mover(t),
+        TextButton(onPressed: () => open(t), child: Text(tr('Everything…'))),
+        TextButton(onPressed: _remove, child: Text(tr('Take it out'))),
+      ],
     ]);
   }
+
+  /// Its schema, and the others it can go to.
+  Widget _mover(PlanTable t) => PopupMenuButton<String>(
+    tooltip: tr('Schema'),
+    onSelected: (s) => move(t, s),
+    itemBuilder: (_) => [for (final s in plan.schemas) PopupMenuItem(value: s, enabled: s != t.schema, child: Text(s))],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: Text(tr('Schema: {0}', [t.schema]), overflow: TextOverflow.ellipsis)),
+          const Icon(Icons.arrow_drop_down, size: 18),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1444,6 +1718,9 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                   const PopupMenuDivider(),
                 ],
                 PopupMenuItem(value: take, child: Text(tr('Tables from the database…'))),
+                if (_views.isNotEmpty) PopupMenuItem(value: () => addView().ignore(), child: Text(tr('Add a view…'))),
+                if (_rules['plan_schemas'] == true && widget.w.schemas.isNotEmpty)
+                  PopupMenuItem(value: () => chooseSchemas().ignore(), child: Text(tr('Schemas…'))),
                 PopupMenuItem(enabled: !empty, value: () => _place(all: true), child: Text(tr('Arrange again'))),
                 const PopupMenuDivider(),
                 PopupMenuItem(value: _open, child: Text(tr('Open…'))),
@@ -1619,8 +1896,9 @@ class _RelationNameState extends State<_RelationName> {
 
 /// Which tables of the database are to be on the diagram.
 class _Choose extends StatefulWidget {
-  const _Choose(this.names);
+  const _Choose(this.names, {this.views = const {}});
   final List<String> names;
+  final Set<String> views;
 
   @override
   State<_Choose> createState() => _ChooseState();
@@ -1657,10 +1935,269 @@ class _ChooseState extends State<_Choose> {
               value: _on.contains(n),
               onChanged: (on) => setState(() => on! ? _on.add(n) : _on.remove(n)),
               title: Text(n),
+              secondary: widget.views.contains(n) ? const Icon(Icons.visibility_outlined, size: 18) : null,
             ),
         ],
       ),
     ),
     actions: [cancelButton(context), MainButton(tr('Add'), _on.isEmpty ? null : () => Navigator.pop(context, _on))],
   );
+}
+
+/// What a database has of a plan's schemas; of the one in use without any.
+Future<List<PlanTable>> readDrawing(Workspace w, List<String> schemas) async {
+  final all = await Core.slow({'op': 'drawing', 'conn': w.conn, 'schema': w.schema, 'schemas': schemas}) as Json;
+  return [
+    for (final part in const ['tables', 'views'])
+      for (final t in (all[part] as List).cast<Json>()) PlanTable(t, Offset.zero),
+  ];
+}
+
+/// The schemas a plan is about: the database's, and new ones.
+class _Schemas extends StatefulWidget {
+  const _Schemas({required this.there, required this.on, required this.used, required this.make});
+  final List<String> there, on;
+  final Set<String> used;
+  final bool make;
+
+  @override
+  State<_Schemas> createState() => _SchemasState();
+}
+
+class _SchemasState extends State<_Schemas> {
+  late final List<String> _all = {...widget.there, ...widget.on}.toList();
+  late final Set<String> _on = {...widget.on};
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _add() {
+    final n = _name.text.trim();
+    if (n.isEmpty) return;
+    setState(() {
+      if (!_all.contains(n)) _all.add(n);
+      _on.add(n);
+      _name.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('Schemas of the diagram')),
+    content: SizedBox(
+      width: 380,
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final s in _all)
+            CheckboxListTile(
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _on.contains(s),
+              title: Text(s),
+              subtitle: widget.used.contains(s)
+                  ? Text(tr('has tables on the diagram'))
+                  : widget.there.contains(s)
+                  ? null
+                  : Text(tr('is made with the diagram')),
+              onChanged: widget.used.contains(s) && _on.contains(s)
+                  ? null
+                  : (on) => setState(() => on! ? _on.add(s) : _on.remove(s)),
+            ),
+          if (widget.make)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: TextField(
+                controller: _name,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  labelText: tr('A new schema'),
+                  suffixIcon: IconButton(tooltip: tr('Add'), icon: const Icon(Icons.add), onPressed: _add),
+                ),
+                onSubmitted: (_) => _add(),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      cancelButton(context),
+      MainButton(tr('Done'), () {
+        _add();
+        if (_on.isNotEmpty) {
+          Navigator.pop(context, [
+            for (final s in _all)
+              if (_on.contains(s)) s,
+          ]);
+        }
+      }),
+    ],
+  );
+}
+
+/// A view: its name, what it shows, and the query, which is written by
+/// what is chosen until somebody writes it.
+class _ViewForm extends StatefulWidget {
+  const _ViewForm(this.page, this.v);
+  final DesignerPageState page;
+  final PlanTable v;
+
+  static Future<Json?> ask(BuildContext context, DesignerPageState page, PlanTable v) =>
+      showDialog<Json>(context: context, builder: (_) => _ViewForm(page, v));
+
+  @override
+  State<_ViewForm> createState() => _ViewFormState();
+}
+
+class _ViewFormState extends State<_ViewForm> {
+  DesignerPageState get page => widget.page;
+  Plan get plan => page.plan;
+  late final _name = TextEditingController(text: widget.v.name);
+  late final _sql = SqlController(page.widget.w.conn, text: widget.v.sql);
+  late bool _kept = widget.v.kept;
+  String? _wrong;
+
+  /// As the query is now.
+  List<(String, String)> _reads = const [];
+  List<String> _shows = const [];
+  List<PlanTable>? _made;
+
+  @override
+  void initState() {
+    super.initState();
+    _look();
+    _sql.addListener(_look);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _sql.dispose();
+    super.dispose();
+  }
+
+  String? _seen;
+  void _look() {
+    if (_seen == _sql.text) return;
+    _seen = _sql.text;
+    try {
+      // Beside the others, as a view may read from a view.
+      final others = [
+        for (final o in plan.views)
+          if (o != widget.v) {...o.design}..remove('columns'),
+      ];
+      final all = Core.ask(
+        page._core('drawing_shapes', {
+          'plan': {
+            ...plan.drawing,
+            'views': [
+              ...others,
+              {...widget.v.design, 'sql': _sql.text, 'head': ''}..remove('columns'),
+            ],
+          },
+        }),
+      ) as List;
+      final s = all.last as Json;
+      _reads = [for (final r in (s['reads'] as List).cast<List<dynamic>>()) (r[0] as String, r[1] as String)];
+      _shows = [for (final c in (s['columns'] as List).cast<List<dynamic>>()) c[0] as String];
+    } on CoreError {
+      _reads = const [];
+      _shows = const [];
+    }
+    _made = page._made(widget.v, _sql.text, _reads);
+    if (mounted) setState(() {});
+  }
+
+  void _choose(PlanTable t, bool on) {
+    final of = [..._made!];
+    on ? of.add(t) : of.remove(t);
+    _sql.text = page._joined(of);
+  }
+
+  void _done() {
+    final name = _name.text.trim();
+    final taken = plan.of(name, widget.v.schema);
+    final why = name.isEmpty
+        ? tr('It needs a name.')
+        : taken != null && taken != widget.v
+        ? tr('There is a {0} already.', [name])
+        : _sql.text.trim().isEmpty
+        ? tr('It needs a query: choose what it reads from, or write one.')
+        : null;
+    if (why != null) return setState(() => _wrong = why);
+    Navigator.pop(context, <String, dynamic>{'name': name, 'sql': _sql.text.trim(), 'materialized': _kept});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final quiet = TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final both = page._views.length > 1;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(tr('View')),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 14,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: tr('Name')),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                Text(tr('Reads from')),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in plan.tables)
+                      if (t != widget.v)
+                        FilterChip(
+                          label: Text(t.path),
+                          selected: _reads.contains((t.schema, t.name)),
+                          onSelected: _made == null ? null : (on) => _choose(t, on),
+                        ),
+                  ],
+                ),
+                if (_made == null)
+                  Text(tr('The query was written by hand: what it reads from is changed there.'), style: quiet),
+              ],
+            ),
+            TextField(
+              controller: _sql,
+              minLines: 4,
+              maxLines: 12,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: const TextStyle(fontFamily: codeFont, fontFamilyFallback: codeFonts, fontSize: 13),
+              decoration: InputDecoration(labelText: tr('Query'), hintText: 'SELECT …', alignLabelWithHint: true),
+            ),
+            if (_shows.isNotEmpty) Text(tr('Shows: {0}', [_shows.join(', ')]), style: quiet),
+            if (both || _kept)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(tr('Keeps its rows (materialized)')),
+                subtitle: Text(tr('Quick to read, and as old as its last refresh.')),
+                value: _kept,
+                onChanged: both ? (on) => setState(() => _kept = on) : null,
+              ),
+            if (_wrong case final w?) Wrong(w),
+          ],
+        ),
+      ),
+      actions: [cancelButton(context), MainButton(tr('Done'), _done)],
+    );
+  }
 }

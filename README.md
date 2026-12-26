@@ -63,8 +63,8 @@ Each update is checked against a key built into the app.
   from those the database has — with the SQL in sight before it runs, and
   **the schema drawn** as a diagram that arranges itself, with its views and
   other schemas, saved as SVG or PNG.
-  **Or drawn first**: tables, fields and relations put on paper with the mouse
-  or by taps, each with its properties beside it, kept as a file, and applied
+  **Or drawn first**: tables, fields, relations, views and schemas put on
+  paper with the mouse or by taps, each with its properties beside it, kept as a file, and applied
   when they are right.
 - **Rows changed in place**: type over a cell, set it to `NULL`, add or delete
   rows — a new one starts with what the query's `WHERE` asks for — look at

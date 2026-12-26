@@ -24,11 +24,11 @@ class ComparePage extends StatefulWidget {
   final Workspace w;
 
   /// A diagram it is to be made like, instead of another schema.
-  final List<Json>? plan;
+  final Json? plan;
 
   /// Looks a plan over beside a database and makes it so; which one was
   /// changed, if any.
-  static Future<Workspace?> apply(BuildContext context, AppState app, Workspace w, List<Json> plan) =>
+  static Future<Workspace?> apply(BuildContext context, AppState app, Workspace w, Json plan) =>
       Navigator.of(context).push(MaterialPageRoute<Workspace>(builder: (_) => ComparePage(app, w, plan: plan)));
 
   /// The one it is to be like, if that is known.
@@ -62,6 +62,10 @@ class ComparePageState extends State<ComparePage> {
   bool busy = false;
   String? error;
   List<Json>? _from, _to;
+
+  /// What the database has of the plan's schemas.
+  Json? _there;
+  List<String> get _schemas => (widget.plan!['schemas'] as List).cast();
   Json? found;
 
   /// Those to be made alike.
@@ -83,9 +87,14 @@ class ComparePageState extends State<ComparePage> {
     });
     try {
       final plan = widget.plan;
-      final both = await Future.wait([if (plan == null) _designs(from!), _designs(to)]);
-      _from = plan ?? both.first;
-      _to = both.last;
+      if (plan == null) {
+        final both = await Future.wait([_designs(from!), _designs(to)]);
+        _from = both.first;
+        _to = both.last;
+      } else {
+        final r = await Core.slow({'op': 'drawing', 'conn': to.w.conn, 'schema': to.schema, 'schemas': _schemas});
+        _there = r as Json;
+      }
       await _look(null);
       chosen = {
         for (final t in found!['tables'] as List)
@@ -101,12 +110,18 @@ class ComparePageState extends State<ComparePage> {
 
   Future<void> _look(Set<String>? only) async {
     final r = await Core.slow({
-      'op': 'compare',
-      'plan': widget.plan != null,
       'conn': to.w.conn,
-      'from': _from,
-      'to': _to,
       'only': ?only?.toList(),
+      if (widget.plan == null) ...{
+        'op': 'compare',
+        'from': _from,
+        'to': _to,
+      } else ...{
+        'op': 'drawing_compare',
+        'plan': widget.plan,
+        'there': _there,
+        'home': _schemas.isEmpty ? '' : to.schema,
+      },
     });
     found = r as Json;
   }
@@ -169,7 +184,18 @@ class ComparePageState extends State<ComparePage> {
       context,
       widget.app,
       to.w,
-      {'op': 'compare_apply', 'schema': to.schema, 'to': _to, 'statements': statements},
+      {
+        'schema': to.schema,
+        'statements': statements,
+        if (widget.plan == null) ...{
+          'op': 'compare_apply',
+          'to': _to,
+        } else ...{
+          'op': 'drawing_apply',
+          'to': _there,
+          'schemas': _schemas,
+        },
+      },
       sql: sql,
       done: tr('{0} is changed.', [_name(to)]),
     );
@@ -208,6 +234,7 @@ class ComparePageState extends State<ComparePage> {
     final (word, colour) = switch (t['state']) {
       'new' => (tr('is made'), Colors.green.shade700),
       'gone' when widget.plan != null && !chosen.contains(name) => (tr('is not on the diagram and stays'), c.outline),
+      'gone' when t['view'] == true => (tr('is dropped'), c.error),
       'gone' => (tr('is dropped with its rows'), c.error),
       _ => (tr('is changed'), c.primary),
     };
@@ -216,6 +243,7 @@ class ComparePageState extends State<ComparePage> {
       controlAffinity: ListTileControlAffinity.leading,
       value: chosen.contains(name) && t['problem'] == '',
       onChanged: busy || t['problem'] != '' ? null : (on) => choose(name, on!),
+      secondary: t['view'] == true ? const Icon(Icons.visibility_outlined, size: 18) : null,
       title: Text.rich(
         TextSpan(
           text: '$name ',

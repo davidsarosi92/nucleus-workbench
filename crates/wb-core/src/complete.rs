@@ -156,6 +156,12 @@ pub(crate) fn tables_of<'a>(sql: &str, catalog: &'a Catalog, syntax: &Syntax) ->
     named(sql, &all, catalog, syntax).into_iter().map(|n| n.table).collect()
 }
 
+/// The same, each with the name it goes by in the statement.
+pub(crate) fn sources<'a>(sql: &str, catalog: &'a Catalog, syntax: &Syntax) -> Vec<(&'a Table, String)> {
+    let all: Vec<_> = tokens_in(sql, syntax).into_iter().filter(|t| t.kind != Kind::Comment).collect();
+    named(sql, &all, catalog, syntax).into_iter().map(|n| (n.table, n.alias)).collect()
+}
+
 fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax) -> Vec<Named<'a>> {
     let is_name = |t: &Token| matches!(t.kind, Kind::Word | Kind::Quoted);
     let mut out = Vec::new();

@@ -598,13 +598,19 @@ class AppState extends ChangeNotifier {
   /// A new page beside [of] with [text] in its editor, in the same [schema];
   /// nothing is run.
   Workspace page(Workspace of, String text, {String? schema}) {
-    final w = another(of), wanted = schema ?? of.schema;
+    final w = another(of), wanted = schema ?? of.schema, there = of.schemas;
     w.sql.text = text;
     late final VoidCallback look;
     look = () {
       if (w.linkState == 'connecting') return;
       w.removeListener(look);
-      if (w.schema != wanted && w.schemas.contains(wanted)) scheduleMicrotask(() => w.chooseSchema(wanted));
+      // Its own list may not be read yet; it is the same server's. What is run
+      // after this is run in that schema: they are done one after another.
+      if (w.schema != wanted && there.contains(wanted)) {
+        scheduleMicrotask(() {
+          if (!w._disposed) w.chooseSchema(wanted);
+        });
+      }
     };
     w.addListener(look);
     return w;

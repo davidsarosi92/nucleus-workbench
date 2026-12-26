@@ -533,13 +533,53 @@ one.  The database stays as it is until you apply the plan.
 
   ![A relation's properties beside the paper](screenshots/desktop-designer-relation.png)
 - **Everything…** opens the whole table: indexes, checks, defaults.
+- **Views**: **View of it…** on a table, or **Add a view…** in the menu.
+  Choose what it reads from and the query is written, joined by the
+  relations; its fields are what the query shows.  A table let go over a view
+  is joined to it too.  Once you have written the query by hand it is yours:
+  it is changed in **Its query…** only.  Where the database has both kinds, a
+  switch makes it a materialized one.
+
+  ![A view's query, written by what it reads from](screenshots/desktop-designer-view.png)
+- **Schemas…**, where a database has several: which of them the diagram is
+  about, new ones too.  Each has a frame.  A table's **Schema** button moves
+  it to another, and the relations and names follow; a relation may go from
+  one schema to another.  A diagram of one schema names none, and can be
+  applied to any.
+
+  ![Two schemas on one paper](screenshots/desktop-designer-schemas.png)
 - **Take back** (⌘Z) and **Do again** (⇧⌘Z) for every step.
 - **Save** writes a small text file (`….diagram.json`) that git can compare.
   On a phone the app keeps it.  It is for one kind of database.
 - **Apply…** compares the plan with the database, of this connection or
   another of its kind, and shows the SQL.  A new name is a new name: the rows
   stay.  A table that is not on the diagram stays too, unless you tick it.
-  What would lose rows is said before you agree.
+  What would lose rows is said before you agree.  Schemas are made first,
+  then tables, then views.  PostgreSQL and nucleus do not change a view in
+  place, or a column under one: such views are dropped and made again, and
+  you are told, for the rights given on them have to be given again.
+
+### Functions and triggers
+
+**Functions and triggers…** (the Schema menu, or ⋯) lists the functions,
+procedures and triggers of the schema in use.  Search by name, table or type,
+or choose one kind.  A line says what a function is given and gives back, and
+when a trigger runs.
+
+- **Run it…** asks for a value for each argument, and shows the SQL that comes
+  of them.  What has a default is left to it until you type something; the
+  arrow in a field gives `NULL`, or the default again.  The result opens on a
+  page of its own, with the values that come back by `OUT` arguments.
+- **The switch** turns a trigger off and on, where the database can.  Off
+  asks first: it is off for everybody, and what changes meanwhile is not made
+  up for.  MySQL and MariaDB have no such switch.
+- **New trigger…**: its table, before or after, at what, once a row or a
+  statement, and the condition.  You get the SQL, to be looked at and run.  On
+  PostgreSQL **When it runs…** changes one that is there the same way.
+- A click opens its SQL, which makes it again in place of the one there when
+  you run it.
+
+![Functions and triggers](screenshots/desktop-routines.png)
 
 ## The server
 

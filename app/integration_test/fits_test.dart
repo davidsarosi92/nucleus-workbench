@@ -38,6 +38,7 @@ import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/reaching.dart';
 import 'package:workbench/types.dart';
+import 'package:workbench/routines.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/updates.dart';
@@ -684,9 +685,111 @@ void main() {
           expect(find.text(tr('Turn it round')), findsOneWidget);
         },
       );
+      // A view among them, in schemas with a frame each.
+      Plan several() {
+        final p = drawn();
+        p.tables.add(
+          PlanTable({
+            'name': 'a_view_with_quite_a_long_name',
+            'sql': 'SELECT * FROM ${table.name}',
+          }, const Offset(500, 400)),
+        );
+        return p..spread(['public', 'another_schema_with_a_long_name'], 'public');
+      }
+
+      await dialog(
+        'designer, a view chosen, in several schemas',
+        (c) => DesignerPage.show(c, app, w, plan: several()),
+        then: () async {
+          await t.pump(const Duration(milliseconds: 300));
+          final paper = t.getTopLeft(find.byType(DesignerPage)) + const Offset(0, kToolbarHeight);
+          await t.tapAt(paper + designer().on('a_view_with_quite_a_long_name') + const Offset(30, 0));
+          await t.pump(const Duration(milliseconds: 300));
+          expect(find.text(tr('Its query…')), findsOneWidget);
+        },
+      );
+      for (final (what, ask) in [
+        ('a view written', (DesignerPageState p) => p.query(p.plan.views.first)),
+        ('its schemas', (DesignerPageState p) => p.chooseSchemas()),
+      ]) {
+        await dialog(
+          'designer, $what',
+          (c) => DesignerPage.show(c, app, w, plan: several()),
+          then: () async {
+            await t.pump(const Duration(milliseconds: 300));
+            ask(designer()).ignore();
+            await t.pump(const Duration(milliseconds: 400));
+            expect(find.byType(AlertDialog), findsOneWidget);
+          },
+        );
+        Navigator.of(t.element(find.byType(Home, skipOffstage: false)), rootNavigator: true).pop();
+        await t.pump(const Duration(milliseconds: 500));
+      }
+      Routine routine(String word, {bool? on}) => Routine({
+        'word': word,
+        'name': 'a_routine_with_quite_a_long_name(integer, timestamp with time zone)',
+        'table': on == null ? '' : table.name,
+        'path': 'a_routine_with_quite_a_long_name(integer, timestamp with time zone)',
+        'id': '1$word',
+        'broken': on == null,
+        'returns': on == null ? 'TABLE(a integer, b timestamp with time zone)' : '',
+        'language': 'plpgsql',
+        'definer': true,
+        'comment': 'What it is for, said by whoever made it in more words than a line has room for.',
+        'args': [
+          for (final n in on == null ? ['how_many_of_them', 'since_when_they_are_counted'] : <String>[])
+            {'name': n, 'type_name': 'timestamp with time zone', 'mode': 'in', 'optional': n.startsWith('s')},
+        ],
+        'on': on,
+        'fires': on == null
+            ? null
+            : {
+                'moment': 'before',
+                'events': ['insert', 'update of a_field_with_a_long_name', 'delete'],
+                'each_row': true,
+                'when': 'new.a_field_with_a_long_name > 1000',
+                'calls': 'a_function_with_a_long_name',
+              },
+        'callable': on == null,
+      });
+      await dialog(
+        'functions and triggers',
+        (c) => RoutinesPage.show(c, app, w),
+        then: () async {
+          final page = t.state<RoutinesPageState>(find.byType(RoutinesPage));
+          await t.until('them', () => page.all != null);
+          page.all = [routine('FUNCTION'), routine('TRIGGER', on: true), routine('EVENT TRIGGER', on: false)];
+          await t.tap(find.widgetWithText(ChoiceChip, tr('All')));
+          await t.pump(const Duration(milliseconds: 300));
+          expect(find.byType(Switch), findsWidgets);
+        },
+      );
+      await dialog(
+        'a function run',
+        (c) => showDialog<void>(context: c, builder: (_) => CallForm(w, routine('FUNCTION'))),
+      );
+      await dialog(
+        'a trigger made',
+        (c) => showDialog<void>(
+          context: c,
+          builder: (_) => TriggerForm(
+            w,
+            functions: const ['a_function_with_a_long_name'],
+            can: const {
+              'moments': ['before', 'after', 'instead of'],
+              'events': ['insert', 'update', 'delete', 'truncate'],
+              'many': true,
+              'statement': true,
+              'row': true,
+              'when': true,
+              'calls': true,
+            },
+          ),
+        ),
+      );
       await dialog(
         'a diagram applied',
-        (c) => ComparePage.apply(c, app, w, drawn().designs),
+        (c) => ComparePage.apply(c, app, w, drawn().drawing),
         then: () async {
           final page = t.state<ComparePageState>(find.byType(ComparePage));
           await t.until('the look', () => !page.busy && page.found != null, told: () => '${page.error}');

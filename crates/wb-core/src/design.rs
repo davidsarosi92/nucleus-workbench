@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver::*;
 use crate::format;
-use crate::sql::{Plain, Syntax};
+use crate::sql::{JOINT, Plain, Syntax, parted};
 use crate::store::ColumnInfo;
 
 /// Whose DDL is written.
@@ -44,10 +44,16 @@ pub struct Rules {
     pub on_update: Vec<&'static str>,
     pub create_schema: bool,
     pub create_database: bool,
+    /// The kinds of view that can be made: `view`, `materialized`.
+    pub views: Vec<&'static str>,
+    /// A diagram can have tables of several schemas.
+    pub plan_schemas: bool,
     /// One script can hold several schemas, each entered by name.
     pub several_schemas: bool,
     /// What a schema has beside tables.
     pub objects: &'static [crate::objects::Sort],
+    /// Its triggers can be made and its routines listed.
+    pub routines: Option<crate::routines::Abilities>,
 }
 
 const ACTIONS: [&str; 5] = ["no action", "restrict", "cascade", "set null", "set default"];
@@ -193,7 +199,14 @@ impl Kind {
             },
             create_schema: matches!(self, Self::Postgres | Self::Sqlserver),
             create_database: !matches!(self, Self::Nucleus | Self::Oracle),
+            views: match self {
+                Self::Nucleus => vec!["materialized"],
+                Self::Postgres | Self::Oracle => vec!["view", "materialized"],
+                _ => vec!["view"],
+            },
+            plan_schemas: self != Self::Nucleus,
             objects: crate::objects::sorts(self),
+            routines: crate::routines::abilities(self),
         }
     }
 }
@@ -263,6 +276,12 @@ pub struct Reference {
 pub struct TableDesign {
     pub was: Option<String>,
     pub name: String,
+    /// On a diagram of several schemas: the one it is in, and was in; empty
+    /// for the one the diagram is applied to.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub schema: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub was_schema: String,
     pub comment: String,
     pub columns: Vec<Column>,
     pub key_name: String,
@@ -929,7 +948,7 @@ impl Writer<'_> {
         let mut s = format!(
             "FOREIGN KEY ({}) REFERENCES {} ({})",
             self.list(&k.columns),
-            self.syntax.path(&k.to_schema, &k.to),
+            if k.to_schema.is_empty() { self.n(&k.to) } else { self.syntax.path(&k.to_schema, &k.to) },
             self.list(&k.to_columns)
         );
         for (on, a) in [("DELETE", &k.on_delete), ("UPDATE", &k.on_update)] {
@@ -948,10 +967,12 @@ impl Writer<'_> {
         let name = if i.name.trim().is_empty() {
             let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>();
             let parts: Vec<String> = i.columns.iter().map(|c| plain(c)).collect();
-            format!("{table}_{}_idx", parts.join("_")).chars().take(60).collect()
+            format!("{}_{}_idx", parted(table).1, parts.join("_")).chars().take(60).collect()
         } else {
             i.name.clone()
         };
+        // Only Oracle would make it in another schema than its table's.
+        let name = if self.kind == Kind::Oracle { beside(table, &name) } else { name };
         let method = match &*i.method {
             "" | "btree" => String::new(),
             m => format!(" USING {m}"),
@@ -973,6 +994,7 @@ impl Writer<'_> {
             let t = self.n(table);
             self.put(format!("DROP INDEX {n} ON {t}"));
         } else {
+            let n = self.n(&beside(table, i.was.as_ref().unwrap_or(&i.name)));
             self.put(format!("DROP INDEX {n}"));
         }
     }
@@ -1237,12 +1259,29 @@ impl Writer<'_> {
         // Names, then columns.
         let t = after.name.as_str();
         if t != was {
-            if self.kind == Kind::Sqlserver {
-                let path = self.syntax.quoted(was);
-                self.sp_rename(&path, t, "");
-            } else {
+            let ((from, old), (to, new)) = (parted(was), parted(t));
+            // Its new name first: the old one may be taken where it goes.
+            if self.kind.mysql() {
                 let n = self.n(t);
                 self.alter(was, &format!("RENAME TO {n}"));
+            } else if old != new && self.kind == Kind::Sqlserver {
+                let path = self.syntax.quoted(was);
+                self.sp_rename(&path, new, "");
+            } else if old != new {
+                let n = self.n(new);
+                self.alter(was, &format!("RENAME TO {n}"));
+            }
+            if from != to {
+                let (s, now) = (self.n(to), beside(was, new));
+                match self.kind {
+                    Kind::Postgres => self.alter(&now, &format!("SET SCHEMA {s}")),
+                    Kind::Sqlserver => {
+                        let n = self.n(&now);
+                        self.put(format!("ALTER SCHEMA {s} TRANSFER {n}"));
+                    }
+                    Kind::Mysql | Kind::Mariadb => {}
+                    _ => return Err(format!("{old} cannot be moved to another schema in this database")),
+                }
             }
             self.warn(format!("Programs and queries that name {was} will not find it."));
         }
@@ -1314,7 +1353,10 @@ impl Writer<'_> {
                             self.sp_rename(&path, &i.name, "INDEX");
                         }
                         _ if i.constraint => self.alter(t, &format!("RENAME CONSTRAINT {a} TO {b}")),
-                        _ => self.put(format!("ALTER INDEX {a} RENAME TO {b}")),
+                        _ => {
+                            let a = self.n(&beside(t, &o.name));
+                            self.put(format!("ALTER INDEX {a} RENAME TO {b}"));
+                        }
                     }
                 }
                 Some(_) => {}
@@ -1349,13 +1391,21 @@ impl Writer<'_> {
     }
 }
 
+/// `name`, in the schema `table` is in.
+fn beside(table: &str, name: &str) -> String {
+    match table.split_once(JOINT) {
+        Some((schema, _)) => format!("{schema}{JOINT}{name}"),
+        None => name.into(),
+    }
+}
+
 /// What is not a table yet: the first thing missing.
 fn complete(t: &TableDesign) -> Result<(), String> {
     let has = |n: &String| n.starts_with('(') || t.columns.iter().any(|c| c.name == *n);
     let called = |what: &str, name: &str| {
         if name.trim().is_empty() { format!("a new {what}") } else { format!("the {what} {name}") }
     };
-    if t.name.trim().is_empty() {
+    if parted(&t.name).1.trim().is_empty() {
         return Err("the table needs a name".into());
     }
     if t.columns.is_empty() {
@@ -1409,9 +1459,11 @@ fn folded(t: &TableDesign, syntax: &Syntax) -> TableDesign {
         return t;
     }
     let fold = |was: &Option<String>, name: &mut String| {
-        let plain = name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        let (schema, own) = parted(name);
+        let plain = own.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if plain && was.as_ref() != Some(name) {
-            name.make_ascii_uppercase();
+            let at = if schema.is_empty() { 0 } else { schema.len() + JOINT.len_utf8() };
+            name[at..].make_ascii_uppercase();
         }
     };
     let own = t.name.clone();

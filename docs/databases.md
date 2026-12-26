@@ -48,10 +48,15 @@ What each has beside its tables, listed under them:
 | | Views | Materialized | Functions, procedures | Triggers | Others |
 |---|---|---|---|---|---|
 | nucleus | | yes | | | sequences, types |
-| PostgreSQL | yes | yes | yes | yes | |
+| PostgreSQL | yes | yes | yes | yes | event triggers |
 | MySQL, MariaDB | yes | | yes | yes | events |
 | SQL Server | yes | | yes | yes | |
 | Oracle | yes | yes | yes | yes | packages |
+
+A trigger can be switched off on PostgreSQL, SQL Server and Oracle.  Running
+a function or procedure by a form, the switch and making a trigger by choices
+are tested on every change on PostgreSQL, MySQL and MariaDB; on SQL Server
+and Oracle they are not tried yet.
 
 ## Copying tables between them
 

@@ -9,6 +9,18 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   list of tables marks them too.
 - **Several schemas in one diagram**, each in a frame of its own, with the
   relations between them (**Schemas shown…**).
+- **Views in the designer**: choose what one reads from, or let a table go
+  over it, and its query is written, joined by the relations.
+- **Several schemas in the designer**, new ones too: tables move between them,
+  and relations go from one to another.  Applying makes the schemas first,
+  then the tables, then the views.  A diagram file with views or schemas is
+  not read by 0.5.2 and older.
+- **Functions and triggers** on a page of their own (the Schema menu): what
+  each is given and gives back, when a trigger runs, a switch to turn it off
+  and on, a form to run a function or procedure, and one to make a trigger.
+  PostgreSQL's event triggers are there too.
+- A page opened beside another is in its schema even when it connects before
+  its list of schemas is read.
 - A relation knows the schema of both its ends: with tables of the same name
   in two schemas it was drawn, completed in `JOIN`s and followed to the wrong
   one.

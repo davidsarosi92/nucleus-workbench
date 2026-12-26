@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use crate::design::{self, Index, Kind, Reference, Script, TableDesign};
-use crate::sql::Syntax;
+use crate::sql::{JOINT, Syntax, parted};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Difference {
@@ -20,6 +20,8 @@ pub struct Difference {
     pub what: Vec<String>,
     /// Why it cannot be made so: the script is without it.
     pub problem: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub view: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -272,7 +274,13 @@ pub fn compare(
             _ => None,
         };
         let fine = problem.is_none();
-        out.tables.push(Difference { name: name.clone(), state, what, problem: problem.unwrap_or_default() });
+        out.tables.push(Difference {
+            name: name.clone(),
+            state,
+            what,
+            problem: problem.unwrap_or_default(),
+            view: false,
+        });
         if chosen && fine && state != "same" {
             warnings.append(&mut said);
             pairs.push((old, new));
@@ -396,8 +404,15 @@ fn plainly(kind: Kind, t: &str) -> String {
 fn settled(kind: Kind, syntax: &Syntax, plan: &[TableDesign], to: &[TableDesign]) -> Vec<TableDesign> {
     let capitals = syntax.plain == crate::sql::Plain::Upper;
     let fold = |n: &str, known: bool| {
-        let plain = n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-        if capitals && plain && !known { n.to_ascii_uppercase() } else { n.to_string() }
+        let (schema, own) = parted(n);
+        let plain = own.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !capitals || !plain || known {
+            n.to_string()
+        } else if schema.is_empty() {
+            own.to_ascii_uppercase()
+        } else {
+            format!("{schema}{JOINT}{}", own.to_ascii_uppercase())
+        }
     };
     let table = |n: &str| fold(n, to.iter().any(|t| t.name == n));
     let column = |t: &str, n: &str| {
@@ -474,6 +489,53 @@ fn settled(kind: Kind, syntax: &Syntax, plan: &[TableDesign], to: &[TableDesign]
     plan
 }
 
+/// PostgreSQL takes a table's indexes with it to another schema: one whose
+/// name is taken there is given another before.
+fn make_room(
+    kind: Kind,
+    syntax: &Syntax,
+    t: &mut TableDesign,
+    goes_to: &str,
+    to: &[TableDesign],
+) -> Vec<String> {
+    let ((from, old), (schema, new)) = (parted(&t.name), parted(goes_to));
+    if kind != Kind::Postgres || from == schema {
+        return Vec::new();
+    }
+    let mut taken: HashSet<String> = to
+        .iter()
+        .filter(|o| parted(&o.name).0 == schema)
+        .flat_map(|o| o.indexes.iter().map(|i| i.name.clone()).chain([o.key_name.clone()]))
+        .collect();
+    let mut out = Vec::new();
+    let (from, old) = (from.to_string(), old.to_string());
+    let own: HashSet<String> = t.indexes.iter().map(|i| i.name.clone()).chain([t.key_name.clone()]).collect();
+    for name in t.indexes.iter_mut().map(|i| &mut i.name).chain([&mut t.key_name]) {
+        if name.is_empty() || !taken.contains(name) {
+            continue;
+        }
+        let base = match name.strip_prefix(&old) {
+            Some(rest) => format!("{new}{rest}"),
+            None => format!("{new}_{name}"),
+        };
+        let mut free = base.clone();
+        for i in 2.. {
+            if !taken.contains(&free) && !own.contains(&free) {
+                break;
+            }
+            free = format!("{base}_{i}");
+        }
+        taken.insert(free.clone());
+        let was = if from.is_empty() { name.clone() } else { format!("{from}{JOINT}{name}") };
+        out.push(format!("ALTER INDEX {} RENAME TO {}", syntax.name(&was), syntax.name(&free)));
+        *name = free;
+    }
+    for i in &mut t.indexes {
+        i.was = Some(i.name.clone());
+    }
+    out
+}
+
 /// What makes `to` as it was planned. Unlike two schemas, a plan knows what
 /// its tables and columns were called when it took them from the database: a
 /// new name is a new name, not a table lost and another made.
@@ -500,7 +562,9 @@ pub fn planned(
             .as_ref()
             .filter(|w| **w != t.name && !free(w) && free(&t.name) && !plan.iter().any(|p| p.name == **w));
         let Some(at) = to.iter().position(|o| o.name == *was.unwrap_or(&t.name)) else { continue };
-        let old = &to[at];
+        let mut old = to[at].clone();
+        let aside = make_room(kind, syntax, &mut old, &t.name, to);
+        let old = &old;
         let mut names: Vec<(String, String)> = Vec::new();
         for c in &t.columns {
             let has = |n: &String| old.columns.iter().any(|o| o.name == *n);
@@ -556,6 +620,7 @@ pub fn planned(
         if only.is_none_or(needed) {
             script = design::script(kind, syntax, to, Some(old), Some(&new))
                 .map_err(|e| format!("{}: {e}", old.name))?;
+            script.statements.splice(0..0, aside);
         }
         said.push((t.name.clone(), what, script));
         // From here on it is as if it had been called so.

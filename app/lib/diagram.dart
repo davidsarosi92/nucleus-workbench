@@ -21,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 import 'compare.dart';
 import 'core.dart';
 import 'design.dart';
+import 'editor.dart' show SqlController;
 import 'export.dart';
 import 'files.dart';
 import 'model.dart';
@@ -786,13 +787,16 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
   /// The same tables where they stand, to be changed beside the database.
   Future<void> _plan() async {
     try {
-      final all = await readDesign(w);
+      final several = _only == null && w.design!['plan_schemas'] == true && _schemas.length > 1;
+      final all = await readDrawing(w, several ? _schemas : const []);
       if (!mounted) return;
       final places = {for (final t in drawing!.tables) t.table.path: t.place};
+      // The one in use is not named in the drawing.
+      String key(PlanTable t) => t.schema == w.schema ? t.name : t.path;
       final plan = Plan(w.design!['kind'] as String, [
         for (final t in all)
-          if (_only == null || places.containsKey(t['name'])) PlanTable(t, places[t['name']] ?? Offset.zero),
-      ]);
+          if (places.containsKey(key(t)) || _only == null && !t.isView) t..place = places[key(t)] ?? Offset.zero,
+      ], several ? [..._schemas] : null);
       await DesignerPage.show(context, widget.app, w, plan: plan);
     } on CoreError catch (e) {
       if (mounted) fail(context, e.message);

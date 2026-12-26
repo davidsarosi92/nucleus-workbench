@@ -79,6 +79,11 @@ pub fn sorts(kind: Kind) -> &'static [Sort] {
                         "Triggers",
                         "-- The function it calls returns trigger.\nCREATE TRIGGER new_trigger\nBEFORE INSERT OR UPDATE ON …\nFOR EACH ROW EXECUTE FUNCTION …();\n",
                     ),
+                    sort(
+                        "EVENT TRIGGER",
+                        "Event triggers",
+                        "-- The function it calls returns event_trigger.\nCREATE EVENT TRIGGER new_event_trigger\nON ddl_command_end\nEXECUTE FUNCTION …();\n",
+                    ),
                 ]
             }
         }
@@ -184,7 +189,9 @@ fn question(kind: Kind) -> &'static str {
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') \
              UNION ALL SELECT 'TRIGGER', tgname::text, c.relname::text, quote_ident(tgname) || ' ON ' || quote_ident(c.relname), g.oid::text, '' \
              FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid \
-             WHERE NOT g.tgisinternal AND c.relnamespace = quote_ident(current_schema())::regnamespace"
+             WHERE NOT g.tgisinternal AND c.relnamespace = quote_ident(current_schema())::regnamespace \
+             UNION ALL SELECT 'EVENT TRIGGER', evtname::text, '', quote_ident(evtname), e.oid::text, '' FROM pg_event_trigger e \
+             WHERE NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_event_trigger'::regclass AND d.objid = e.oid AND d.deptype = 'e')"
         }
         Kind::Mysql | Kind::Mariadb => {
             "SELECT 'VIEW', TABLE_NAME, '', '', TABLE_NAME, '' FROM information_schema.VIEWS WHERE TABLE_SCHEMA = DATABASE() \
@@ -314,6 +321,14 @@ pub fn definition(s: &mut dyn Session, o: &Object) -> Result<String, Failure> {
                 "TRIGGER" => {
                     let sql = format!("SELECT pg_get_triggerdef({id}, true)");
                     ended(&replacing(&one(&sql, 0)?, &syntax, "OR REPLACE"), kind, word)
+                }
+                "EVENT TRIGGER" => {
+                    let sql = format!(
+                        "SELECT 'CREATE EVENT TRIGGER ' || quote_ident(evtname) || E'\\nON ' || evtevent || \
+                         coalesce(E'\\nWHEN TAG IN (' || (SELECT string_agg(quote_literal(t), ', ') FROM unnest(evttags) t) || ')', '') || \
+                         E'\\nEXECUTE FUNCTION ' || evtfoid::regproc || '()' FROM pg_event_trigger WHERE oid = {id}"
+                    );
+                    again(&one(&sql, 0)?)
                 }
                 _ => ended(&one(&format!("SELECT pg_get_functiondef({id})"), 0)?, kind, word),
             }
