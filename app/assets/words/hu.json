@@ -430,6 +430,8 @@
 "More than is shown here": "Több, mint ami itt látszik",
 "Unique": "Egyedi",
 "Kind": "Fajta",
+"Only rows where": "Csak azok a sorok, ahol",
+"All of them; or deleted_at IS NULL": "Mind; vagy deleted_at IS NULL",
 "Add index": "Index hozzáadása",
 "This table refers to no other.": "Ez a tábla nem hivatkozik másikra.",
 "Refers to": "Hivatkozott tábla",

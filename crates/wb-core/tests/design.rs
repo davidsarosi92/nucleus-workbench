@@ -203,11 +203,53 @@ fn late(s: &mut dyn Session, kind: Kind) {
     }
 }
 
+/// An index of some of the rows, as an ordinary one: made, read back,
+/// changed; unique among those alone.
+fn partial(s: &mut dyn Session, kind: Kind) {
+    _ = s.run("DROP TABLE wbd_some", &mut Nowhere);
+    s.run("CREATE TABLE wbd_some (id int PRIMARY KEY, a int, gone bool)", &mut Nowhere).unwrap();
+    let made = find(s, kind, "wbd_some");
+    let mut new = made.clone();
+    new.indexes = vec![Index {
+        name: "wbd_some_a".into(),
+        columns: vec!["a".into()],
+        unique: true,
+        condition: "gone IS NULL".into(),
+        ..Index::default()
+    }];
+    to(s, kind, Some(&made), Some(&new));
+    let there = find(s, kind, "wbd_some");
+    let i = &there.indexes[0];
+    assert!(
+        i.unique && !i.special && i.condition.contains("gone") && !i.condition.contains("WHERE"),
+        "{i:?}"
+    );
+    s.run("INSERT INTO wbd_some VALUES (1, 1, NULL), (2, 1, true), (3, 1, true)", &mut Nowhere).unwrap();
+    assert!(s.run("INSERT INTO wbd_some VALUES (4, 1, NULL)", &mut Nowhere).is_err(), "{kind:?}");
+    let plan = |s: &mut dyn Session, b: &TableDesign| {
+        let all = read(s, kind).unwrap();
+        script(kind, &s.caps().syntax, &all, Some(&there), Some(b)).unwrap().statements
+    };
+    assert!(plan(s, &there).is_empty(), "{kind:?}");
+    let mut named = there.clone();
+    named.indexes[0].name = "wbd_some_b".into();
+    let sql = plan(s, &named);
+    assert!(sql.len() == 1 && sql[0].contains("RENAME"), "{sql:?}");
+    let mut other = there.clone();
+    other.indexes[0].condition = "a > 1".into();
+    to(s, kind, Some(&there), Some(&other));
+    assert!(find(s, kind, "wbd_some").indexes[0].condition.contains("a > 1"), "{kind:?}");
+    s.run("DROP TABLE wbd_some", &mut Nowhere).unwrap();
+}
+
 fn works(s: &mut dyn Session) {
     let rules = s.caps().design.expect("it has a designer");
     let kind = rules.kind;
     if rules.late {
         late(s, kind);
+    }
+    if rules.partial {
+        partial(s, kind);
     }
     // Typed in small letters, there in capitals: written so to compare.
     let f = |n: &str| if kind == Kind::Oracle { n.to_uppercase() } else { n.to_string() };

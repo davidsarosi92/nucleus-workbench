@@ -556,6 +556,7 @@ impl Session for Nucleus {
                 plan_schemas: self.schemas,
                 create_schema: self.schemas,
                 late: self.schemas,
+                partial: self.schemas,
                 ..crate::design::Kind::Nucleus.rules()
             }),
             syntax: Default::default(),

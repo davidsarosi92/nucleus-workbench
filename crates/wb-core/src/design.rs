@@ -45,6 +45,8 @@ pub struct Rules {
     /// A relation can wait for the transaction's end, and it and a check can
     /// be there without what is there already having been looked at.
     pub late: bool,
+    /// An index can hold for some of the rows only.
+    pub partial: bool,
     pub create_schema: bool,
     pub create_database: bool,
     /// The kinds of view that can be made: `view`, `materialized`.
@@ -203,6 +205,7 @@ impl Kind {
                 _ => actions(&[]),
             },
             late: self == Self::Postgres,
+            partial: self == Self::Postgres,
             create_schema: matches!(self, Self::Postgres | Self::Sqlserver),
             create_database: !matches!(self, Self::Nucleus | Self::Oracle),
             views: match self {
@@ -250,6 +253,9 @@ pub struct Index {
     pub unique: bool,
     pub method: String,
     pub constraint: bool,
+    /// It holds for the rows that meet this; empty: for all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub condition: String,
     /// It has more than the fields above say: it is kept or dropped, not
     /// changed.
     pub special: bool,
@@ -412,10 +418,10 @@ const POSTGRES: Questions = Questions {
     keys: "SELECT c.relname::text, x.relname::text, coalesce(k.contype::text, 'i'), \
         CASE WHEN i.indisunique THEN 'y' ELSE '' END, m.amname::text, \
         coalesce(a.attname::text, '(' || pg_get_indexdef(i.indexrelid, n, true) || ')'), \
-        CASE WHEN i.indpred IS NOT NULL OR i.indnatts <> i.indnkeyatts \
+        CASE WHEN i.indnatts <> i.indnkeyatts \
           OR EXISTS (SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) o JOIN pg_opclass p ON p.oid = i.indclass[o] \
                      WHERE i.indoption[o] <> 0 OR NOT p.opcdefault) THEN 'y' ELSE '' END, \
-        pg_get_indexdef(i.indexrelid) \
+        pg_get_indexdef(i.indexrelid), coalesce(pg_get_expr(i.indpred, i.indrelid, true), '') \
         FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_class x ON x.oid = i.indexrelid \
         JOIN pg_am m ON m.oid = x.relam \
         LEFT JOIN pg_constraint k ON k.conindid = i.indexrelid AND k.contype IN ('p', 'u') AND k.conrelid = c.oid \
@@ -462,7 +468,7 @@ const NUCLEUS_SCHEMAS: Questions = Questions {
     columns: "SELECT table_name, name, type, CASE WHEN nullable THEN 'y' ELSE '' END, default_expr, comment, \
         generation_expr, '', '' FROM nc_catalog.columns WHERE schema_name = current_schema() ORDER BY table_name, position",
     keys: "SELECT table_name, name, CASE WHEN is_primary THEN 'p' ELSE 'i' END, \
-        CASE WHEN is_unique THEN 'y' ELSE '' END, method, columns, orderings, opclasses, options \
+        CASE WHEN is_unique THEN 'y' ELSE '' END, method, columns, orderings, opclasses, options, predicate \
         FROM nc_catalog.indexes WHERE schema_name = current_schema() ORDER BY table_name, name",
     checks: "SELECT table_name, name, definition, CASE WHEN is_validated THEN '' ELSE 'y' END \
         FROM nc_catalog.constraints \
@@ -854,6 +860,13 @@ fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failur
                 unique: r[3] == "y",
                 method: r[4].clone(),
                 constraint: r[2] == "u",
+                condition: match kind {
+                    Kind::Postgres => r.get(8),
+                    Kind::Nucleus => r.get(9),
+                    _ => None,
+                }
+                .cloned()
+                .unwrap_or_default(),
                 special,
                 definition: match kind {
                     Kind::Nucleus => {
@@ -1044,8 +1057,12 @@ impl Writer<'_> {
             "" | "btree" => String::new(),
             m => format!(" USING {m}"),
         };
+        let some = match i.condition.trim() {
+            "" => String::new(),
+            c => format!(" WHERE {c}"),
+        };
         self.put(format!(
-            "CREATE {}INDEX {} ON {}{method} ({})",
+            "CREATE {}INDEX {} ON {}{method} ({}){some}",
             if i.unique { "UNIQUE " } else { "" },
             self.n(&name),
             self.n(table),
@@ -1286,7 +1303,9 @@ impl Writer<'_> {
         };
         let kept_foreign = |k: &Reference| after.foreign_keys.iter().any(|a| a.was == k.was && same(a, k));
         // An index under another name only is renamed, not built again.
-        let body = |i: &Index| (i.columns.clone(), i.unique, i.method.clone(), i.constraint);
+        let body = |i: &Index| {
+            (i.columns.clone(), i.unique, i.method.clone(), i.constraint, i.condition.trim().to_string())
+        };
         let kept_index = |i: &Index| after.indexes.iter().find(|a| a.was == i.was && body(a) == body(i));
         // MySQL gives up no index a relation stands on: the relation steps
         // aside and comes back with one of its own.

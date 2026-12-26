@@ -31,11 +31,11 @@ pub struct Comparison {
 }
 
 /// Without what is another in every schema: the schema's own name in it.
-fn body(i: &Index) -> (&[String], bool, &str, bool, &str) {
+fn body(i: &Index) -> (&[String], bool, &str, bool, &str, &str) {
     let own = if i.special { i.definition.split_once(" USING ").map_or(&*i.definition, |d| d.1) } else { "" };
     // The usual kind goes without saying.
     let method = if i.method == "btree" { "" } else { &*i.method };
-    (&i.columns, i.unique, method, i.constraint, own)
+    (&i.columns, i.unique, method, i.constraint, own, &i.condition)
 }
 
 fn follows(a: &str) -> &str {

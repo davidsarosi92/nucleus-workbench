@@ -430,6 +430,8 @@
 "More than is shown here": "Contiene più di quanto mostrato qui",
 "Unique": "Univoco",
 "Kind": "Tipo",
+"Only rows where": "Solo le righe dove",
+"All of them; or deleted_at IS NULL": "Tutte; oppure deleted_at IS NULL",
 "Add index": "Aggiungi indice",
 "This table refers to no other.": "Questa tabella non fa riferimento a nessun’altra.",
 "Refers to": "Fa riferimento a",

@@ -430,6 +430,8 @@
 "More than is shown here": "Umfasst mehr, als hier angezeigt wird",
 "Unique": "Eindeutig",
 "Kind": "Art",
+"Only rows where": "Nur Zeilen mit",
+"All of them; or deleted_at IS NULL": "Alle; oder deleted_at IS NULL",
 "Add index": "Index hinzufügen",
 "This table refers to no other.": "Diese Tabelle verweist auf keine andere.",
 "Refers to": "Verweist auf",

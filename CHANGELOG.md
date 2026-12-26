@@ -24,6 +24,10 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   `NOT VALID`), in the table's form and in the designer: on PostgreSQL, and
   on nucleus from 0.5.0.  A backup and a comparison of schemas keep them: in a
   backup of a PostgreSQL they were lost.
+- **Indexes of some of the rows** (`WHERE`) made and changed in the table's
+  form, on PostgreSQL and on nucleus from 0.5.0.  Copied to a database that
+  has none they are left out and named, as is told of the others.
+- `FOR UPDATE SKIP LOCKED`, `NOWAIT` and the like are coloured as what they are.
 - A view of nucleus's gets new column names when its query is changed in the
   designer: it held on to the old ones.
 - **A server's databases** (The server › Databases), of PostgreSQL, MySQL and

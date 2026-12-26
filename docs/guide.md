@@ -537,7 +537,9 @@ one.  The database stays as it is until you apply the plan.
     belonged together is not copied to the new field or table.
 
   ![A relation's properties beside the paper](screenshots/desktop-designer-relation.png)
-- **Everything…** opens the whole table: indexes, checks, defaults.
+- **Everything…** opens the whole table: indexes, checks, defaults.  Where the
+  database has it (PostgreSQL, nucleus from 0.5.0) an index can be of some
+  rows only: **Only rows where** `deleted_at IS NULL`, unique among those.
 - **Views**: **View of it…** on a table, or **Add a view…** in the menu.
   Choose what it reads from and the query is written, joined by the
   relations; its fields are what the query shows.  A table let go over a view

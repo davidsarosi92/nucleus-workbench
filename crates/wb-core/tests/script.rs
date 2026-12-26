@@ -137,6 +137,7 @@ fn made(kind: Kind) -> Vec<String> {
     }
     if kind == Kind::Postgres {
         out.push("CREATE INDEX bk_part ON bk_a (t DESC) WHERE b".into());
+        out.push("CREATE UNIQUE INDEX bk_some ON bk_a (t) WHERE other > 5".into());
     }
     if kind == Kind::Sqlserver {
         out.push("SET IDENTITY_INSERT bk_a ON".into());
@@ -634,6 +635,7 @@ fn one_schema_into_another() {
         "CREATE TABLE bk_from.boss (id int PRIMARY KEY DEFAULT nextval('bk_from.numbers'), m bk_from.mood)",
         "CREATE TABLE bk_from.worker (id int PRIMARY KEY, boss int CONSTRAINT to_boss REFERENCES bk_from.boss (id))",
         "CREATE INDEX by_boss ON bk_from.worker (boss)",
+        "CREATE UNIQUE INDEX some ON bk_from.worker (boss) WHERE id > 5",
         "INSERT INTO bk_from.boss (m) VALUES ('good'), ('bad')",
         "INSERT INTO bk_from.worker VALUES (1, 2)",
         "ALTER TABLE bk_from.worker ADD CONSTRAINT late FOREIGN KEY (boss) REFERENCES bk_from.boss (id) \
@@ -659,8 +661,10 @@ fn one_schema_into_another() {
         assert!(types.iter().any(|t| t.name == n), "{n}: {types:?}");
     }
     let there = read(&mut s, Kind::Nucleus).unwrap();
+    let some = there.iter().flat_map(|t| &t.indexes).find(|i| i.name == "some").unwrap();
+    assert!(some.unique && some.condition.contains("id > 5"), "{some:?}");
     let worker = there.iter().find(|t| t.name == "worker").unwrap();
-    assert_eq!((worker.foreign_keys.len(), worker.indexes.len()), (2, 1), "{worker:?}\n{file}");
+    assert_eq!((worker.foreign_keys.len(), worker.indexes.len()), (2, 2), "{worker:?}\n{file}");
     assert!(worker.foreign_keys.iter().any(|k| k.late == "deferred" && k.unchecked), "{worker:?}");
     assert!(worker.checks.iter().any(|c| c.unchecked), "{worker:?}\n{file}");
     assert_eq!((&*worker.foreign_keys[0].to_schema, &*worker.foreign_keys[0].to), ("", "boss"));

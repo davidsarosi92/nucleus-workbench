@@ -553,7 +553,13 @@ fn translated(
             notes.push(format!("the index {} is left out: it is of this database's own kind", i.name));
             continue;
         }
+        // Unique among some of the rows is not unique among all.
+        if !i.condition.is_empty() && !(same && rules.partial) {
+            notes.push(format!("the index {} is left out: it is of some of the rows only", i.name));
+            continue;
+        }
         let mut n = design::Index {
+            condition: i.condition.clone(),
             name: f(&i.name),
             columns: all(&i.columns),
             unique: i.unique,

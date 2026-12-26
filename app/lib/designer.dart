@@ -113,7 +113,12 @@ class PlanTable {
   /// Whether what these hold together is there once.
   bool once(List<String> columns) =>
       setEquals({...key}, {...columns}) ||
-      indexes.any((i) => i['unique'] == true && setEquals({...i['columns'] as List}, {...columns}));
+      indexes.any(
+        (i) =>
+            i['unique'] == true &&
+            '${i['condition'] ?? ''}'.isEmpty &&
+            setEquals({...i['columns'] as List}, {...columns}),
+      );
 
   /// Whether each value of it is there once.
   bool single(String column) => once([column]);

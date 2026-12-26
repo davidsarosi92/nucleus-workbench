@@ -2731,6 +2731,40 @@ void main() {
     await t.pump();
   });
 
+  testWidgets('An index of some of the rows is made in the form', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+    final w = t.workspace;
+    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+    await t.run('DROP TABLE IF EXISTS wbi');
+    await t.run('CREATE TABLE wbi (id int PRIMARY KEY, a int, gone date)');
+    DesignPage.show(t.element(find.byType(Home)), app, w, table: 'wbi').ignore();
+    await t.pumpUntilSettled();
+    final page = t.state<DesignPageState>(find.byType(DesignPage));
+    await t.until('the table', () => page.draft != null);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Indexes'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Add index'));
+    await t.pumpUntilSettled();
+    await t.tap(find.widgetWithText(FilterChip, 'a'));
+    await t.enterText(find.widgetWithText(TextFormField, 'Only rows where'), 'gone IS NULL');
+    await t.until('its SQL', () => page.statements.any((s) => s.contains('WHERE gone IS NULL')));
+    await t.run(page.statements.single);
+    Navigator.of(t.element(find.byType(DesignPage))).popUntil((r) => r.isFirst);
+    await t.pumpUntilSettled();
+    final there = (await readDesign(w)).firstWhere((x) => x['name'] == 'wbi');
+    expect(((there['indexes'] as List).single as Map)['condition'], 'gone IS NULL');
+    await t.run('DROP TABLE wbi');
+    app.close(w);
+    await t.pump();
+  });
+
   testWidgets('Tables of several schemas are planned together', skip: jdbc.isEmpty, (t) async {
     await start(t);
     final app = t.state<HomeState>(find.byType(Home)).app;

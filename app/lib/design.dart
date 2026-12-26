@@ -673,6 +673,15 @@ class DesignPageState extends State<DesignPage> {
                 width: 120,
               ),
             _pick(d, i.columns),
+            if (_rules['partial'] == true && i.json['constraint'] != true)
+              _text(
+                i,
+                tr('Only rows where'),
+                '${i.json['condition'] ?? ''}',
+                (s) => i.json['condition'] = s,
+                width: 420,
+                hint: tr('All of them; or deleted_at IS NULL'),
+              ),
           ],
         ]),
       ),
