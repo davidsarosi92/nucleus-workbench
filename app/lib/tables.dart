@@ -265,7 +265,11 @@ class _TablesPanelState extends State<TablesPanel> {
                           children: [
                             Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: c.outline),
                             const SizedBox(width: 4),
-                            Icon(Icons.table_chart_outlined, size: touch ? 18 : 14, color: c.primary),
+                            Icon(
+                              t.isView ? Icons.visibility_outlined : Icons.table_chart_outlined,
+                              size: touch ? 18 : 14,
+                              color: t.isView ? c.tertiary : c.primary,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: _Meant(

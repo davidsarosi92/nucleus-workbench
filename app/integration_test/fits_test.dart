@@ -591,6 +591,18 @@ void main() {
           page.go(table.name);
         },
       );
+      await dialog(
+        'diagram, schemas to show',
+        (c) => DiagramPage.show(c, app, w),
+        then: () async {
+          final page = t.state<DiagramPageState>(find.byType(DiagramPage));
+          await t.until('the drawing', () => page.drawing != null);
+          w.schemas = ['public', for (var i = 0; i < 14; i++) 'a_schema_with_a_rather_long_name_$i'];
+          page.chooseSchemas().ignore();
+          await t.until('the choice', () => find.byType(CheckboxListTile).evaluate().isNotEmpty);
+          w.schemas = [];
+        },
+      );
       DesignerPageState designer() => t.state<DesignerPageState>(find.byType(DesignerPage));
       await dialog('designer, empty', (c) => DesignerPage.show(c, app, w));
       await dialog(

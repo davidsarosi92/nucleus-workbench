@@ -371,7 +371,13 @@ impl Session for Jdbc {
             c.schemas.push(b.text()?);
         }
         for _ in 0..b.number()? {
-            let mut t = Table { schema: b.text()?, name: b.text()?, columns: Vec::new() };
+            let (schema, name) = (b.text()?, b.text()?);
+            let kind = match b.byte()? {
+                1 => TableKind::View,
+                2 => TableKind::Materialized,
+                _ => TableKind::Table,
+            };
+            let mut t = Table { schema, name, kind, columns: Vec::new() };
             for _ in 0..b.number()? {
                 let (name, mut type_name) = (b.text()?, b.text()?);
                 // SQL Server's driver tells there that it numbers itself.
@@ -388,8 +394,8 @@ impl Session for Jdbc {
             c.tables.push(t);
         }
         for _ in 0..b.number()? {
-            let (seq, table, column, references, referenced) =
-                (b.number()?, b.text()?, b.text()?, b.text()?, b.text()?);
+            let (seq, schema, table, column) = (b.number()?, b.text()?, b.text()?, b.text()?);
+            let (references_schema, references, referenced) = (b.text()?, b.text()?, b.text()?);
             // A key's columns follow each other, counted from 1.
             match c.foreign_keys.last_mut() {
                 Some(k) if seq > 1 => {
@@ -397,8 +403,10 @@ impl Session for Jdbc {
                     k.referenced_columns.push(referenced);
                 }
                 _ => c.foreign_keys.push(ForeignKey {
+                    schema,
                     table,
                     columns: vec![column],
+                    references_schema,
                     references,
                     referenced_columns: vec![referenced],
                 }),

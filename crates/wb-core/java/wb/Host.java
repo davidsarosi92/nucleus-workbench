@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.UnaryOperator;
 import java.util.jar.*;
 
 /**
@@ -589,6 +590,12 @@ public final class Host {
             && !k.contains("TEMPORARY");
     }
 
+    /** What it is: 0 a table, 1 a view, 2 one that keeps its rows. */
+    private static int sort(String kind) {
+        String k = kind.toUpperCase(Locale.ROOT);
+        return !k.contains("VIEW") ? 0 : k.contains("MATERIALI") || k.contains("INDEXED") ? 2 : 1;
+    }
+
     /** The columns of those tables, after what they have. */
     private void columns(DatabaseMetaData m, String catalog, String schema, String name,
         Map<List<String>, List<String[]>> tables) throws SQLException {
@@ -627,13 +634,16 @@ public final class Host {
         schemas.removeIf(this::hidden);
         String only = ownSchemaOnly ? home : null;
         Map<List<String>, List<String[]>> tables = new LinkedHashMap<>();
+        Map<List<String>, Integer> sorts = new HashMap<>();
         asked(() -> {
             tables.clear();
             try (ResultSet r = m.getTables(here, only, "%", null)) {
                 while (r.next()) {
                     if (!readable(r.getString("TABLE_TYPE"))) continue;
                     if (r.getString("TABLE_SCHEM") != null && hidden(r.getString("TABLE_SCHEM"))) continue;
-                    tables.put(Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME")), new ArrayList<>());
+                    List<String> k = Arrays.asList(r.getString("TABLE_SCHEM"), r.getString("TABLE_NAME"));
+                    tables.put(k, new ArrayList<>());
+                    sorts.put(k, sort(r.getString("TABLE_TYPE")));
                 }
             }
         });
@@ -664,6 +674,9 @@ public final class Host {
         // How many tables one after another it could not tell this of.
         int noPrimary = 0, noForeign = 0;
         String current = databases ? here : home;
+        String own = home;
+        // Empty for the one names are looked up in.
+        UnaryOperator<String> of = s -> s == null || s.equals(databases ? here : own) ? "" : s;
         if (fixedSchema) schemas.clear();
         f.text(current);
         f.number(schemas.size());
@@ -682,19 +695,21 @@ public final class Host {
                     }
                 });
                 boolean k = noForeign < 3 && told(() -> {
-                    Frame own = new Frame();
+                    Frame its = new Frame();
                     int n = 0;
                     try (ResultSet r = m.getImportedKeys(here, schema, name)) {
                         while (r.next()) {
-                            own.number(r.getInt("KEY_SEQ"));
-                            own.text(name);
-                            own.text(r.getString("FKCOLUMN_NAME"));
-                            own.text(r.getString("PKTABLE_NAME"));
-                            own.text(r.getString("PKCOLUMN_NAME"));
+                            its.number(r.getInt("KEY_SEQ"));
+                            its.text(of.apply(schema));
+                            its.text(name);
+                            its.text(r.getString("FKCOLUMN_NAME"));
+                            its.text(of.apply(r.getString(databases ? "PKTABLE_CAT" : "PKTABLE_SCHEM")));
+                            its.text(r.getString("PKTABLE_NAME"));
+                            its.text(r.getString("PKCOLUMN_NAME"));
                             n++;
                         }
                     }
-                    keys.writeBytes(own.toByteArray());
+                    keys.writeBytes(its.toByteArray());
                     foreign[0] += n;
                 });
                 // The driver cannot tell, or this one table is gone: then
@@ -704,8 +719,9 @@ public final class Host {
                 noForeign = k ? 0 : noForeign + 1;
             }
             count++;
-            all.text(schema == null || schema.equals(home) ? "" : schema);
+            all.text(of.apply(schema));
             all.text(name);
+            all.write(sorts.getOrDefault(t.getKey(), 0));
             all.number(t.getValue().size());
             for (String[] c : t.getValue()) {
                 all.text(c[0]);

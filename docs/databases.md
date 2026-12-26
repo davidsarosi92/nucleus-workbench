@@ -87,7 +87,7 @@ four lines: it adds plans, and that SQLite writes a day as a text.
 | connecting, several pages, the log | tables designed |
 | queries, Stop, results of any size, sorting | the server page |
 | results filtered; SQL laid out | views and functions listed, schemas compared |
-| tables, columns and keys in the list, in completion and in the diagram | plans (type its own `EXPLAIN` and run it) |
+| tables, views, columns and keys in the list, in completion and in the diagram, its schemas beside each other | plans (type its own `EXPLAIN` and run it) |
 | export, as `INSERT`s for a database you choose too | backups |
 | queries kept, with parameters | being copied into, files imported |
 | its tables copied into any of the six above | live queries, branches, tables as they were |
@@ -96,6 +96,9 @@ What to know about it:
 
 - What its driver cannot tell is missing, and the rest is there.  DuckDB's
   tells no relations, so none are offered in `JOIN`s, drawn or copied.
+- What a view reads from is taken from its text, where the database keeps that
+  in `information_schema.views` or, as SQLite, in `sqlite_master`.  Else views
+  are drawn without lines.
 - Copied from it are columns, the primary key, rows, and relations if they
   are told; the report says that indexes, defaults and checks are not taken.
 - Days and times given for parameters are written as `DATE '2024-02-29'` and

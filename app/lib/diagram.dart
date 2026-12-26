@@ -24,6 +24,7 @@ import 'design.dart';
 import 'export.dart';
 import 'files.dart';
 import 'model.dart';
+import 'objects.dart';
 import 'types.dart';
 import 'words.dart';
 import 'ui.dart';
@@ -34,8 +35,19 @@ const _head = 30.0;
 const _line = 20.0;
 
 class DiagramTable {
-  DiagramTable(this.table, this.columns);
+  DiagramTable(this.table, this.columns, {this.frame});
   final DbTable table;
+
+  /// The schema it is framed with, where there are several; the number is
+  /// for its colour.
+  final ({String name, int hue})? frame;
+
+  /// What it is, if it is no table.
+  String? get mark => switch (table.kind) {
+    'view' => tr('view'),
+    'materialized' => tr('materialized'),
+    _ => null,
+  };
 
   /// Those shown.
   final List<({String name, String type, bool key, bool refers})> columns;
@@ -51,8 +63,9 @@ class DiagramTable {
   }
 }
 
-/// [one]: a row there is referred to by one here at most.
-typedef Relation = ({int from, int to, List<String> columns, List<String> toColumns, bool one});
+/// [one]: a row there is referred to by one here at most. [reads]: no key,
+/// but a view and what it reads from.
+typedef Relation = ({int from, int to, List<String> columns, List<String> toColumns, bool one, bool reads});
 
 /// The colours of a picture.
 class DiagramColors {
@@ -61,11 +74,20 @@ class DiagramColors {
       box = c.surfaceContainerLow,
       head = c.secondaryContainer,
       onHead = c.onSecondaryContainer,
+      view = c.tertiaryContainer,
+      onView = c.onTertiaryContainer,
+      dark = c.brightness == Brightness.dark,
       text = c.onSurface,
       faint = c.outline,
       line = c.outline,
       strong = c.primary;
-  final Color paper, box, head, onHead, text, faint, line, strong;
+  final Color paper, box, head, onHead, view, onView, text, faint, line, strong;
+  final bool dark;
+
+  static const _hues = [210.0, 30.0, 140.0, 280.0, 345.0, 180.0, 55.0, 0.0];
+
+  /// A schema's.
+  Color frame(int n) => HSLColor.fromAHSL(1, _hues[n % _hues.length], 0.5, dark ? 0.65 : 0.4).toColor();
 }
 
 /// The tables in their places: drawn on the screen, and into files.
@@ -87,6 +109,7 @@ class Drawing {
   void measure() {
     for (final t in tables) {
       var w = _text(t.table.name, _font.copyWith(fontWeight: FontWeight.w600)).width + 24;
+      if (t.mark case final m?) w += _text(m, _font.copyWith(fontSize: 10)).width + 28;
       for (final c in t.columns) {
         w = max(w, _text(c.name, _font).width + min(_text(c.type, _font).width, 120) + 52);
       }
@@ -94,14 +117,49 @@ class Drawing {
     }
   }
 
-  Rect get bounds =>
-      tables.isEmpty ? Rect.zero : tables.map((t) => t.rect).reduce((a, b) => a.expandToInclude(b)).inflate(24);
+  Rect get bounds => tables.isEmpty
+      ? Rect.zero
+      : [...tables.map((t) => t.rect), ...frames.values].reduce((a, b) => a.expandToInclude(b)).inflate(24);
+
+  /// Around each schema's tables, with room for its name above.
+  Map<({String name, int hue}), Rect> get frames {
+    final out = <({String name, int hue}), Rect>{};
+    for (final t in tables) {
+      if (t.frame case final f?) out[f] = out[f]?.expandToInclude(t.rect) ?? t.rect;
+    }
+    return out.map((f, r) => MapEntry(f, Rect.fromLTRB(r.left - 20, r.top - 44, r.right + 20, r.bottom + 20)));
+  }
+
+  static Path _dashed(Path whole, [double on = 6, double off = 4]) {
+    final out = Path();
+    for (final m in whole.computeMetrics()) {
+      for (var at = 0.0; at < m.length; at += on + off) {
+        out.addPath(m.extractPath(at, min(at + on, m.length)), Offset.zero);
+      }
+    }
+    return out;
+  }
+
+  /// An eye: what is seen of other tables.
+  static void _eye(Canvas canvas, Offset at, Color c) {
+    canvas
+      ..drawPath(
+        Path()
+          ..moveTo(at.dx - 6, at.dy)
+          ..quadraticBezierTo(at.dx, at.dy - 7, at.dx + 6, at.dy)
+          ..quadraticBezierTo(at.dx, at.dy + 7, at.dx - 6, at.dy),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..color = c,
+      )
+      ..drawCircle(at, 1.7, Paint()..color = c);
+  }
 
   /// From the column that refers to the one referred to: start, end, and
   /// to which side the line leaves each.
   (Offset, Offset, double, double) ends(Relation r) {
     final a = tables[r.from], b = tables[r.to];
-    final ay = a.lineOf(r.columns.first), by = b.lineOf(r.toColumns.first);
+    final ay = a.lineOf(r.columns.firstOrNull ?? ''), by = b.lineOf(r.toColumns.firstOrNull ?? '');
     if (r.from != r.to && b.rect.right + 24 <= a.rect.left) {
       return (Offset(a.rect.left, ay), Offset(b.rect.right, by), -1, 1);
     }
@@ -124,6 +182,24 @@ class Drawing {
       },
     };
     final pen = Paint()..style = PaintingStyle.stroke;
+    for (final MapEntry(key: f, value: r) in frames.entries) {
+      final box = RRect.fromRectAndRadius(r, const Radius.circular(10)), color = c.frame(f.hue);
+      canvas
+        ..drawRRect(box, Paint()..color = color.withValues(alpha: 0.06))
+        ..drawRRect(
+          box,
+          pen
+            ..color = color.withValues(alpha: 0.6)
+            ..strokeWidth = 1.2 / min(scale, 1),
+        );
+      final name = _text(
+        f.name,
+        TextStyle(fontSize: min(13 / min(scale, 1), 22), fontWeight: FontWeight.w600, color: color, height: 1),
+        width: max(20, r.width - 24),
+      );
+      name.paint(canvas, r.topLeft + Offset(12, (24 - name.height).clamp(2, 24) / 2 + 2));
+      name.dispose();
+    }
     for (final strong in [false, true]) {
       for (final r in relations) {
         if ((r.from == chosen || r.to == chosen) != strong) continue;
@@ -133,12 +209,14 @@ class Drawing {
         pen
           ..color = strong ? c.strong : c.line.withValues(alpha: chosen == null ? 0.8 : 0.25)
           ..strokeWidth = (strong ? 2 : 1.2) / min(scale, 1);
-        canvas.drawPath(
-          Path()
-            ..moveTo(a.dx, a.dy)
-            ..cubicTo(a.dx + sa * reach, a.dy, b.dx + sb * reach, b.dy, b.dx, b.dy),
-          pen,
-        );
+        final curve = Path()
+          ..moveTo(a.dx, a.dy)
+          ..cubicTo(a.dx + sa * reach, a.dy, b.dx + sb * reach, b.dy, b.dx, b.dy);
+        canvas.drawPath(r.reads && scale >= 0.15 ? _dashed(curve) : curve, pen);
+        if (r.reads) {
+          canvas.drawCircle(b, 3 / min(scale, 1), Paint()..color = pen.color);
+          continue;
+        }
         if (scale < 0.4) continue;
         // Many here or one, one there.
         final foot = a.translate(sa * 9, 0);
@@ -163,10 +241,11 @@ class Drawing {
 
   void _table(Canvas canvas, DiagramTable t, DiagramColors c, double scale, {required bool strong}) {
     final box = RRect.fromRectAndRadius(t.rect, const Radius.circular(6));
+    final (head, onHead) = t.table.isView ? (c.view, c.onView) : (c.head, c.onHead);
     canvas.drawRRect(box, Paint()..color = c.box);
     if (scale < 0.4) {
       // From afar: only the name, as large as it can be read.
-      canvas.drawRRect(box, Paint()..color = c.head);
+      canvas.drawRRect(box, Paint()..color = head);
       final large = min(11 / scale, 44.0);
       final full = _text(t.table.name, TextStyle(fontSize: large));
       // On one line, smaller where it has to be.
@@ -174,7 +253,7 @@ class Drawing {
       full.dispose();
       final name = _text(
         t.table.name,
-        TextStyle(fontSize: large * fits.clamp(0.55, 1.0), color: c.onHead, height: 1.1),
+        TextStyle(fontSize: large * fits.clamp(0.55, 1.0), color: onHead, height: 1.1),
         width: t.size.width - 8,
       );
       name.paint(canvas, t.rect.center - Offset(name.width / 2, name.height / 2));
@@ -183,19 +262,25 @@ class Drawing {
       final texts = t._texts ??= [
         _text(
           t.table.name,
-          _font.copyWith(fontWeight: FontWeight.w600, color: c.onHead),
-          width: t.size.width - 20,
+          _font.copyWith(fontWeight: FontWeight.w600, color: onHead),
+          width: t.size.width - 20 - (t.mark == null ? 0 : _text(t.mark!, _font.copyWith(fontSize: 10)).width + 24),
         ),
         for (final l in t.columns) ...[
           _text(l.name, _font.copyWith(color: c.text, fontWeight: l.key ? FontWeight.w600 : null), width: 250),
           _text(l.type, _font.copyWith(color: c.faint, fontSize: 11), width: 120),
         ],
+        if (t.mark case final m?) _text(m, _font.copyWith(color: onHead, fontSize: 10)),
       ];
       canvas
         ..save()
         ..clipRRect(box)
-        ..drawRect(Rect.fromLTWH(t.place.dx, t.place.dy, t.size.width, _head), Paint()..color = c.head);
+        ..drawRect(Rect.fromLTWH(t.place.dx, t.place.dy, t.size.width, _head), Paint()..color = head);
       texts[0].paint(canvas, t.place + const Offset(10, 8));
+      if (t.mark != null) {
+        final m = texts.last, left = t.rect.right - 10 - m.width;
+        m.paint(canvas, Offset(left, t.place.dy + 9));
+        _eye(canvas, Offset(left - 10, t.place.dy + _head / 2), onHead);
+      }
       for (final (i, l) in t.columns.indexed) {
         final y = t.place.dy + _head + 4 + i * _line;
         if (l.key || l.refers) {
@@ -214,11 +299,12 @@ class Drawing {
       }
       canvas.restore();
     }
-    canvas.drawRRect(
-      box,
+    final edge = Path()..addRRect(box);
+    canvas.drawPath(
+      t.table.isView && scale >= 0.15 ? _dashed(edge) : edge,
       Paint()
         ..style = PaintingStyle.stroke
-        ..color = strong ? c.strong : c.line.withValues(alpha: 0.6)
+        ..color = strong ? c.strong : c.line.withValues(alpha: t.table.isView ? 0.9 : 0.6)
         ..strokeWidth = (strong ? 2.5 : 1) / min(scale, 1),
     );
   }
@@ -244,11 +330,32 @@ class Drawing {
         'viewBox="${n(b.left)} ${n(b.top)} ${n(b.width)} ${n(b.height)}" '
         'font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="12">',
       )
-      ..writeln('<rect x="${n(b.left)}" y="${n(b.top)}" width="100%" height="100%" fill="${hex(c.paper)}"/>')
-      ..writeln('<g fill="none" stroke="${hex(c.line)}" stroke-width="1.2">');
+      ..writeln('<rect x="${n(b.left)}" y="${n(b.top)}" width="100%" height="100%" fill="${hex(c.paper)}"/>');
+    for (final MapEntry(key: f, value: r) in frames.entries) {
+      final color = hex(c.frame(f.hue));
+      out
+        ..writeln(
+          '<rect x="${n(r.left)}" y="${n(r.top)}" width="${n(r.width)}" height="${n(r.height)}" rx="10" '
+          'fill="$color" fill-opacity="0.06" stroke="$color" stroke-opacity="0.6" stroke-width="1.2"/>',
+        )
+        ..writeln(
+          '<text x="${n(r.left + 12)}" y="${n(r.top + 18)}" font-size="13" font-weight="600" fill="$color">${plain(f.name)}</text>',
+        );
+    }
+    out.writeln('<g fill="none" stroke="${hex(c.line)}" stroke-width="1.2">');
     for (final r in relations) {
       final (p, q, sp, sq) = ends(r);
       final reach = _reach(p, q, sp, sq);
+      if (r.reads) {
+        final title = tr('{0} reads from {1}', [tables[r.from].table.name, tables[r.to].table.name]);
+        out
+          ..writeln(
+            '<path stroke-dasharray="6 4" d="M${n(p.dx)} ${n(p.dy)}C${n(p.dx + sp * reach)} ${n(p.dy)} '
+            '${n(q.dx + sq * reach)} ${n(q.dy)} ${n(q.dx)} ${n(q.dy)}"><title>${plain(title)}</title></path>',
+          )
+          ..writeln('<circle cx="${n(q.dx)}" cy="${n(q.dy)}" r="3" fill="${hex(c.line)}" stroke="none"/>');
+        continue;
+      }
       final title =
           '${tables[r.from].table.name}.${r.columns.join(', ')} → ${tables[r.to].table.name}.${r.toColumns.join(', ')}';
       out.writeln(
@@ -261,6 +368,7 @@ class Drawing {
     out.writeln('</g>');
     for (final (i, t) in tables.indexed) {
       final x = t.place.dx, y = t.place.dy, w = t.size.width;
+      final (head, onHead) = t.table.isView ? (c.view, c.onView) : (c.head, c.onHead);
       out
         ..writeln(
           '<g><clipPath id="t$i"><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(t.size.height)}" rx="6"/></clipPath>',
@@ -268,10 +376,15 @@ class Drawing {
         ..writeln(
           '<g clip-path="url(#t$i)"><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(t.size.height)}" fill="${hex(c.box)}"/>',
         )
-        ..writeln('<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="$_head" fill="${hex(c.head)}"/>')
+        ..writeln('<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="$_head" fill="${hex(head)}"/>')
         ..writeln(
-          '<text x="${n(x + 10)}" y="${n(y + 19)}" font-weight="600" fill="${hex(c.onHead)}">${plain(t.table.name)}</text>',
+          '<text x="${n(x + 10)}" y="${n(y + 19)}" font-weight="600" fill="${hex(onHead)}">${plain(t.table.name)}</text>',
         );
+      if (t.mark case final m?) {
+        out.writeln(
+          '<text x="${n(x + w - 10)}" y="${n(y + 18)}" text-anchor="end" font-size="10" fill="${hex(onHead)}">${plain(m)}</text>',
+        );
+      }
       for (final (k, l) in t.columns.indexed) {
         final m = y + _head + 4 + (k + 0.5) * _line;
         if (l.key || l.refers) {
@@ -288,7 +401,8 @@ class Drawing {
           );
       }
       out.writeln(
-        '</g><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(t.size.height)}" rx="6" fill="none" stroke="${hex(c.line)}" stroke-opacity="0.6"/></g>',
+        '</g><rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(t.size.height)}" rx="6" fill="none" stroke="${hex(c.line)}" '
+        '${t.table.isView ? 'stroke-dasharray="6 4"' : 'stroke-opacity="0.6"'}/></g>',
       );
     }
     out.writeln('</svg>');
@@ -422,12 +536,24 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
 
   /// Shown alone with its neighbours.
   String? _only;
+
+  /// The schemas shown, the one in use first; whether views are, and lines
+  /// to what they read from.
+  late List<String> _schemas = [w.schema];
+  bool _views = true, _lines = true;
+  bool _knowsShown = false;
+
+  /// What views read from, as [DbTable.path]s; and of which reading.
+  List<(String, String)> _reads = [];
+  Object? _readsOf;
   Object? _of;
   int _asked = 0;
 
   Workspace get w => widget.w;
-  String get _title => tr('{0} diagram', [w.schema.isEmpty ? w.title : w.schema]);
-  String get _key => 'diagram:${w.address}:${w.branch}:${w.schema}';
+  String get _names => w.schema.isEmpty ? w.title : _schemas.join(', ');
+  String get _title => tr('{0} diagram', [_names]);
+  String get _place => '${w.address}:${w.branch}:${w.schema}';
+  String get _key => 'diagram:$_place${_schemas.length > 1 ? ':${_schemas.join(',')}' : ''}';
 
   @override
   void initState() {
@@ -450,39 +576,95 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     unawaited(_draw());
   }
 
+  Future<void> _shownBefore() async {
+    if (_knowsShown) return;
+    _knowsShown = true;
+    try {
+      final had = await Core.slow({'op': 'setting', 'name': 'diagram-shown:$_place'});
+      if (had is! Map) return;
+      _views = had['views'] != false;
+      _lines = had['reads'] != false;
+      _schemas = [
+        w.schema,
+        for (final s in had['schemas'] as List? ?? const [])
+          if (s != w.schema && w.schemas.contains(s)) s as String,
+      ];
+    } on CoreError {
+      // as when it is seen first
+    }
+  }
+
+  Future<void> _show(VoidCallback change) async {
+    change();
+    _fit = true;
+    unawaited(
+      Core.slow({
+        'op': 'set_setting',
+        'name': 'diagram-shown:$_place',
+        'value': {'views': _views, 'reads': _lines, 'schemas': _schemas},
+      }).then<void>((_) {}, onError: (_) {}),
+    );
+    await _draw();
+  }
+
+  Future<void> _readViews() async {
+    final of = w.tables;
+    if (identical(of, _readsOf) || !of.any((t) => t.isView)) return;
+    _readsOf = of;
+    _reads = [];
+    try {
+      final all = await Core.slow({'op': 'views', 'conn': w.conn, 'schema': w.schemas.isEmpty ? '' : w.schema}) as List;
+      _reads = [
+        for (final r in all.cast<Json>())
+          (
+            DbTable.pathOf(r['schema'] as String, r['view'] as String),
+            DbTable.pathOf(r['of_schema'] as String, r['of'] as String),
+          ),
+      ];
+    } on CoreError {
+      // The views stand there without lines.
+    }
+  }
+
   Future<void> _draw({bool anew = false}) async {
     final n = ++_asked;
+    await _shownBefore();
+    if (_views && _lines) await _readViews();
+    if (!mounted || n != _asked) return;
     // As the list of tables: the chosen schema's.
     var shown = [
       for (final t in w.tables)
-        if (w.schemas.isEmpty || t.schema.isEmpty) t,
+        if (t.isView ? _views : true)
+          if (w.schemas.isEmpty || t.schema.isEmpty || _schemas.contains(t.schema)) t,
     ];
-    final links = w.foreignKeys;
+    final links = w.foreignKeys, reads = _views && _lines ? _reads : const <(String, String)>[];
     if (_only case final only?) {
       final near = {
         only,
         for (final k in links)
-          if (k.table == only) k.references else if (k.references == only) k.table,
+          if (k.from == only) k.to else if (k.to == only) k.from,
+        for (final (view, of) in reads)
+          if (view == only) of else if (of == only) view,
       };
-      shown = shown.where((t) => near.contains(t.name)).toList();
+      shown = shown.where((t) => near.contains(t.path)).toList();
     }
     final refers = {
       for (final k in links)
-        for (final c in k.columns) (k.table, c),
+        for (final c in k.columns) (k.from, c),
     };
     final tables = [
       for (final t in shown)
         DiagramTable(t, [
           if (_detail != Detail.names)
             for (final c in t.columns)
-              if (_detail == Detail.all || c.key || refers.contains((t.name, c.name)))
-                (name: c.name, type: c.type, key: c.key, refers: refers.contains((t.name, c.name))),
-        ]),
+              if (_detail == Detail.all || c.key || refers.contains((t.path, c.name)))
+                (name: c.name, type: c.type, key: c.key, refers: refers.contains((t.path, c.name))),
+        ], frame: _schemas.length < 2 ? null : _frame(t)),
     ];
-    final places = {for (final (i, t) in tables.indexed) t.table.name: i};
+    final places = {for (final (i, t) in tables.indexed) t.table.path: i};
     final d = Drawing(tables, [
       for (final k in links)
-        if ((places[k.table], places[k.references]) case (final a?, final b?))
+        if ((places[k.from], places[k.to]) case (final a?, final b?))
           (
             from: a,
             to: b,
@@ -495,7 +677,11 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                   if (c.key) c.name,
               },
             ),
+            reads: false,
           ),
+      for (final (view, of) in reads)
+        if ((places[view], places[of]) case (final a?, final b?))
+          (from: a, to: b, columns: const [], toColumns: const [], one: false, reads: true),
     ])..measure();
     try {
       final kept = anew || _only != null ? null : await Core.slow({'op': 'setting', 'name': _key});
@@ -507,21 +693,22 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
         'links': [
           for (final r in d.relations) [r.from, r.to],
         ],
+        'groups': [for (final t in tables) t.frame?.hue ?? 0],
       }) as List;
       if (!mounted || n != _asked) return;
-      final old = kept is Map && tables.any((t) => kept[t.table.name] is List) ? kept : null;
+      final old = kept is Map && tables.any((t) => kept[t.table.path] is List) ? kept : null;
       // Those that are new stand under the rest.
       var below = 0.0;
       if (old != null) {
         for (final t in tables) {
-          if (old[t.table.name] case [final num x, final num y]) {
+          if (old[t.table.path] case [final num x, final num y]) {
             t.place = Offset(x.toDouble(), y.toDouble());
             below = max(below, t.rect.bottom + 60);
           }
         }
       }
       for (final (i, t) in tables.indexed) {
-        if (old?[t.table.name] is List) continue;
+        if (old?[t.table.path] is List) continue;
         final p = places[i] as List;
         t.place = Offset((p[0] as num).toDouble(), (p[1] as num).toDouble() + below);
       }
@@ -530,13 +717,58 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
       return;
     }
     setState(() {
-      final chosen = _chosen == null ? null : drawing?.tables[_chosen!].table.name;
+      final chosen = _chosen == null ? null : drawing?.tables[_chosen!].table.path;
       drawing?.forget();
       drawing = d;
       _chosen = chosen == null ? null : places[chosen];
       if (anew || _view.isEmpty) _fit = true;
     });
   }
+
+  ({String name, int hue}) _frame(DbTable t) {
+    final name = t.schema.isEmpty ? w.schema : t.schema;
+    return (name: name, hue: max(0, w.schemas.indexOf(name)));
+  }
+
+  Future<void> chooseSchemas() async {
+    final chosen = {..._schemas};
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, set) => AlertDialog(
+          title: Text(tr('Schemas shown')),
+          content: SizedBox(
+            width: 360,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final s in w.schemas)
+                  CheckboxListTile(
+                    dense: true,
+                    title: Text(s),
+                    subtitle: s == w.schema ? Text(tr('the one in use')) : null,
+                    value: chosen.contains(s),
+                    onChanged: s == w.schema ? null : (v) => set(() => v! ? chosen.add(s) : chosen.remove(s)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [cancelButton(context), MainButton(tr('Show'), () => Navigator.pop(context, true))],
+        ),
+      ),
+    );
+    if (yes != true || !mounted) return;
+    await showSchemas([
+      for (final s in w.schemas)
+        if (chosen.contains(s)) s,
+    ]);
+  }
+
+  /// These beside the one in use.
+  Future<void> showSchemas(List<String> all) => _show(() {
+    _only = null;
+    _schemas = [w.schema, ...all.where((s) => s != w.schema)];
+  });
 
   void _keep() {
     if (_only != null) return;
@@ -545,7 +777,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
         'op': 'set_setting',
         'name': _key,
         'value': {
-          for (final t in drawing!.tables) t.table.name: [t.place.dx.round(), t.place.dy.round()],
+          for (final t in drawing!.tables) t.table.path: [t.place.dx.round(), t.place.dy.round()],
         },
       }).then<void>((_) {}, onError: (_) {}),
     );
@@ -556,7 +788,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     try {
       final all = await readDesign(w);
       if (!mounted) return;
-      final places = {for (final t in drawing!.tables) t.table.name: t.place};
+      final places = {for (final t in drawing!.tables) t.table.path: t.place};
       final plan = Plan(w.design!['kind'] as String, [
         for (final t in all)
           if (_only == null || places.containsKey(t['name'])) PlanTable(t, places[t['name']] ?? Offset.zero),
@@ -569,7 +801,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
 
   /// Brings a table to the middle.
   void go(String name) {
-    final i = drawing!.tables.indexWhere((t) => t.table.name == name);
+    final i = drawing!.tables.indexWhere((t) => t.table.path == name);
     if (i < 0) return;
     setState(() {
       _chosen = i;
@@ -584,7 +816,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     final d = drawing;
     final narrow = MediaQuery.sizeOf(context).width < 700;
     _lit(t.brightness);
-    final names = [for (final n in d?.tables ?? const <DiagramTable>[]) n.table.name];
+    final names = [for (final n in d?.tables ?? const <DiagramTable>[]) n.table.path];
     final search = SizedBox(
       width: narrow ? 150 : 240,
       child: Autocomplete<String>(
@@ -603,7 +835,7 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
     );
     return Scaffold(
       appBar: AppBar(
-        title: Text(narrow ? tr('Diagram') : tr('Diagram · {0}', [w.schema.isEmpty ? w.title : w.schema])),
+        title: Text(narrow ? tr('Diagram') : tr('Diagram · {0}', [_names]), overflow: TextOverflow.ellipsis),
         actions: [
           search,
           PopupMenuButton<VoidCallback>(
@@ -623,7 +855,22 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                   },
                   child: Text(name),
                 ),
+              if (w.tables.any((t) => t.isView)) ...[
+                const PopupMenuDivider(),
+                CheckedPopupMenuItem(
+                  checked: _views,
+                  value: () => unawaited(_show(() => _views = !_views)),
+                  child: Text(tr('Views')),
+                ),
+                if (_views)
+                  CheckedPopupMenuItem(
+                    checked: _lines,
+                    value: () => unawaited(_show(() => _lines = !_lines)),
+                    child: Text(tr('What views read from')),
+                  ),
+              ],
               const PopupMenuDivider(),
+              if (w.schemas.length > 1) PopupMenuItem(value: chooseSchemas, child: Text(tr('Schemas shown…'))),
               if (w.design != null) PopupMenuItem(value: _plan, child: Text(tr('Change it on paper…'))),
               PopupMenuItem(
                 value: () async {
@@ -704,8 +951,9 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
   /// What the chosen table is, and what can be done with it.
   Widget _about(Drawing d, int i) {
     final table = d.tables[i].table;
-    final to = d.relations.where((r) => r.from == i).length;
-    final from = d.relations.where((r) => r.to == i).length;
+    int many(bool Function(Relation) which) => d.relations.where(which).length;
+    final to = many((r) => r.from == i && !r.reads), from = many((r) => r.to == i && !r.reads);
+    final reads = many((r) => r.from == i && r.reads), read = many((r) => r.to == i && r.reads);
     return Card(
       elevation: 4,
       child: Padding(
@@ -716,7 +964,12 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
           children: [
             Text(table.name, style: const TextStyle(fontWeight: FontWeight.w600)),
             Text(
-              tr('{0} columns · refers to {1} · referred to by {2}', [table.columns.length, to, from]),
+              [
+                table.isView
+                    ? tr('{0} columns · reads from {1}', [table.columns.length, reads])
+                    : tr('{0} columns · refers to {1} · referred to by {2}', [table.columns.length, to, from]),
+                if (read > 0) tr('views reading it: {0}', [read]),
+              ].join(' · '),
               style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.outline),
             ),
             TextButton(
@@ -728,15 +981,23 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
                     },
               child: Text(tr('Show rows')),
             ),
-            if (w.design != null)
+            if (w.design != null && table.isView)
+              TextButton(
+                onPressed: () {
+                  final home = Navigator.of(context)..pop();
+                  unawaited(openView(home.context, widget.app, w, table));
+                },
+                child: Text(tr('Open its SQL')),
+              ),
+            if (w.design != null && !table.isView && table.schema.isEmpty)
               TextButton(
                 onPressed: () => DesignPage.show(context, widget.app, w, table: table.name),
                 child: Text(tr('Change…')),
               ),
-            if (_only == null && to + from > 0)
+            if (_only == null && to + from + reads + read > 0)
               TextButton(
                 onPressed: () {
-                  _only = table.name;
+                  _only = table.path;
                   _fit = true;
                   unawaited(_draw());
                 },

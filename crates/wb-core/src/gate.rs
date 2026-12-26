@@ -946,11 +946,11 @@ impl Inner {
                 };
                 out += &format!("  {}: {}{key}{null}{hidden}{}\n", x.name, x.type_name, note(&x.name));
             }
-            for f in all.foreign_keys.iter().filter(|f| f.table == t.name) {
+            for f in all.foreign_keys.iter().filter(|f| f.of(t)) {
                 let (from, to) = (f.columns.join(", "), f.referenced_columns.join(", "));
                 out += &format!("  ({from}) refers to {} ({to})\n", f.references);
             }
-            for f in all.foreign_keys.iter().filter(|f| f.references == t.name && f.table != t.name) {
+            for f in all.foreign_keys.iter().filter(|f| f.to(t) && !f.of(t)) {
                 out += &format!("  referred to by {} ({})\n", f.table, f.columns.join(", "));
             }
         }

@@ -452,6 +452,7 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
                 columns: (k['columns'] as List).cast<String>(),
                 toColumns: (k['to_columns'] as List).cast<String>(),
                 one: t.once((k['columns'] as List).cast<String>()),
+                reads: false,
               ),
     ])..measure();
   }

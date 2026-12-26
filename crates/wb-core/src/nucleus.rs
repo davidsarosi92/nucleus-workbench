@@ -352,6 +352,20 @@ impl Session for Nucleus {
                 primary_key: r[4] == Value::Bool(true),
             });
         }
+        // Materialized views have their columns among the tables'.
+        for r in self
+            .client
+            .rows(
+                "SELECT name, kind FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')",
+                &[],
+            )
+            .unwrap_or_default()
+        {
+            let (name, kept) = (r[0].to_string(), r[1].to_string() != "view");
+            if let Some(t) = c.tables.iter_mut().find(|t| t.name == name) {
+                t.kind = if kept { TableKind::Materialized } else { TableKind::View };
+            }
+        }
         let texts = |v: &Value| match v {
             Value::Array(a) => a.iter().map(ToString::to_string).collect(),
             v => v.to_string().split(',').map(|s| s.trim().to_string()).collect(),
@@ -370,6 +384,7 @@ impl Session for Nucleus {
                 columns: texts(&r[1]),
                 references: r[2].to_string(),
                 referenced_columns: texts(&r[3]),
+                ..ForeignKey::default()
             });
         }
         // A server before branches is no failure.

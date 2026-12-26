@@ -17,6 +17,50 @@ struct Graph<'a> {
     from: Vec<Vec<usize>>,
 }
 
+/// Around the tables of one schema, and above them for its name.
+const FRAME: f64 = 24.0;
+const FRAME_HEAD: f64 = 28.0;
+
+/// As `layout`, each of `groups` (one number a table) by itself, so that a
+/// frame around one has no table of another in it.
+pub fn grouped(sizes: &[(f64, f64)], links: &[(usize, usize)], groups: &[usize]) -> Vec<(f64, f64)> {
+    let mut all: Vec<usize> = groups.to_vec();
+    all.sort_unstable();
+    all.dedup();
+    if all.len() < 2 || groups.len() != sizes.len() {
+        return layout(sizes, links);
+    }
+    let mut place = vec![(0.0, 0.0); sizes.len()];
+    let mut boxes = Vec::new();
+    for g in all {
+        let own: Vec<usize> = (0..sizes.len()).filter(|&i| groups[i] == g).collect();
+        let at = |i: usize| own.iter().position(|&o| o == i);
+        let inner: Vec<_> = links.iter().filter_map(|&(a, b)| Some((at(a)?, at(b)?))).collect();
+        let sizes: Vec<_> = own.iter().map(|&i| sizes[i]).collect();
+        let (mut w, mut h) = (0f64, 0f64);
+        for ((&i, (x, y)), size) in own.iter().zip(layout(&sizes, &inner)).zip(&sizes) {
+            place[i] = (x + FRAME, y + FRAME + FRAME_HEAD);
+            (w, h) = (w.max(x + size.0), h.max(y + size.1));
+        }
+        boxes.push((own, w + 2.0 * FRAME, h + 2.0 * FRAME + FRAME_HEAD));
+    }
+    // In rows, about as wide as they are high.
+    let area: f64 = boxes.iter().map(|b| (b.1 + GROUPS) * (b.2 + GROUPS)).sum();
+    let wide = boxes.iter().map(|b| b.1).fold((area * 1.6).sqrt(), f64::max);
+    let (mut x, mut y, mut high) = (0.0, 0.0, 0f64);
+    for (own, w, h) in boxes {
+        if x > 0.0 && x + w > wide {
+            (x, y, high) = (0.0, y + high + GROUPS, 0.0);
+        }
+        for i in own {
+            place[i] = (place[i].0 + x, place[i].1 + y);
+        }
+        x += w + GROUPS;
+        high = high.max(h);
+    }
+    place
+}
+
 /// The top left corner of each table; `links` go from the one that refers.
 pub fn layout(sizes: &[(f64, f64)], links: &[(usize, usize)]) -> Vec<(f64, f64)> {
     let n = sizes.len();

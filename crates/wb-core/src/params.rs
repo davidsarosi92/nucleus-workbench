@@ -556,6 +556,7 @@ mod tests {
         Catalog {
             tables: vec![Table {
                 name: "orders".into(),
+                kind: Default::default(),
                 columns: vec![
                     c("id", "int"),
                     c("placed", "timestamp"),

@@ -61,7 +61,8 @@ Each update is checked against a key built into the app.
   offered to be kept.  They are shared as plain `.sql` files.
 - **Tables designed** — columns, keys, indexes, relations, checks, types chosen
   from those the database has — with the SQL in sight before it runs, and
-  **the schema drawn** as a diagram that arranges itself, saved as SVG or PNG.
+  **the schema drawn** as a diagram that arranges itself, with its views and
+  other schemas, saved as SVG or PNG.
   **Or drawn first**: tables, fields and relations put on paper with the mouse
   or by taps, each with its properties beside it, kept as a file, and applied
   when they are right.

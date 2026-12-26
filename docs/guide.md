@@ -409,6 +409,12 @@ columns.  A cell that cannot be changed says why when it is opened.
   does not have is told of under the field.
 - **Diagram** draws the schema.  Tables can be dragged, found, and one's
   relations lit; it is saved as SVG or PNG.
+  - **Views** have a dashed frame, a colour of their own and an eye; dashed
+    lines go to what they read from.  ⋯ leaves out the lines, or the views.
+    A click on one offers its rows and its SQL.
+  - **Schemas shown…** (⋯, where the database has several) puts others beside
+    the one in use, each in a frame with its name.  What is shown, and where
+    the tables stand, is kept.
 - **Design a diagram…** is paper for a schema that is not there yet, or not
   so: [below](#a-schema-drawn).
 - **Views, functions, procedures, triggers…** are under the tables, in a

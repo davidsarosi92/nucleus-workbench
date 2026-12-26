@@ -122,7 +122,7 @@ pub fn look(
         *p.note.lock().unwrap() = c.name.clone();
         let one = Column { name: &c.name, sql: syntax.name(&c.name), from: &from };
         let key = c.primary_key && keys == 1;
-        let refers = all.foreign_keys.iter().any(|f| f.table == t.name && f.columns.contains(&c.name));
+        let refers = all.foreign_keys.iter().any(|f| f.of(t) && f.columns.contains(&c.name));
         match column(s, kind, &syntax, &one, &c.type_name, (key, refers), out.rows, today) {
             Ok(f) => out.findings.extend(f),
             // One type it has no order for, say; the others are looked at.
@@ -131,8 +131,8 @@ pub fn look(
         }
         p.step(1).map_err(|e| Failure::new(e.to_string()))?;
     }
-    for f in all.foreign_keys.iter().filter(|f| f.table == t.name) {
-        let Some(to) = all.tables.iter().find(|x| x.name == f.references) else { continue };
+    for f in all.foreign_keys.iter().filter(|f| f.of(t)) {
+        let Some(to) = all.referred(f) else { continue };
         let pairs: Vec<String> = (f.columns.iter().zip(&f.referenced_columns))
             .map(|(a, b)| format!("p.{} = {from}.{}", syntax.name(b), syntax.name(a)))
             .collect();

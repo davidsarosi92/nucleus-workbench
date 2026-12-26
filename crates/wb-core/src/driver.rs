@@ -260,11 +260,30 @@ pub struct Catalog {
     pub foreign_keys: Vec<ForeignKey>,
 }
 
+impl Catalog {
+    /// The table a key refers to, if it is one of those here.
+    pub fn referred(&self, k: &ForeignKey) -> Option<&Table> {
+        self.tables.iter().find(|t| k.to(t))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TableKind {
+    #[default]
+    Table,
+    View,
+    /// Its rows are kept.
+    Materialized,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Table {
-    /// Empty where the database has none.
+    /// Empty where the database has none, and for the one names are looked
+    /// up in.
     pub schema: String,
     pub name: String,
+    pub kind: TableKind,
     pub columns: Vec<TableColumn>,
 }
 
@@ -278,8 +297,23 @@ pub struct TableColumn {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ForeignKey {
+    /// As a table's: empty for the one names are looked up in.
+    pub schema: String,
     pub table: String,
     pub columns: Vec<String>,
+    pub references_schema: String,
     pub references: String,
     pub referenced_columns: Vec<String>,
+}
+
+impl ForeignKey {
+    /// Whether it is a key of `t`.
+    pub fn of(&self, t: &Table) -> bool {
+        self.table == t.name && self.schema == t.schema
+    }
+
+    /// Whether it refers to `t`.
+    pub fn to(&self, t: &Table) -> bool {
+        self.references == t.name && self.references_schema == t.schema
+    }
 }

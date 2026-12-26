@@ -2,6 +2,19 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## Unreleased
+
+- **Views in the diagram**: told from tables by their frame, colour and an
+  eye, with dashed lines to what they read from.  Both can be left out.  The
+  list of tables marks them too.
+- **Several schemas in one diagram**, each in a frame of its own, with the
+  relations between them (**Schemas shown…**).
+- A relation knows the schema of both its ends: with tables of the same name
+  in two schemas it was drawn, completed in `JOIN`s and followed to the wrong
+  one.
+- A table named with its schema (`crm.customer`) completes that one's columns,
+  where another schema has a table of that name.
+
 ## 0.5.2 — 2026-12-25
 
 - A new row starts with what the query's `WHERE` asks for: `city = 'Pécs'`

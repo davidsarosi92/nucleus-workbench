@@ -43,6 +43,7 @@ class DbTable {
     : schema = j['schema'] as String,
       name = j['name'] as String,
       sql = j['sql'] as String,
+      kind = j['kind'] as String? ?? 'table',
       columns = [
         for (final c in j['columns'] as List)
           (name: (c as Map)['name'] as String, type: c['type_name'] as String, key: c['primary_key'] as bool),
@@ -55,6 +56,14 @@ class DbTable {
 
   /// Its name as this database wants it written.
   final String sql;
+
+  /// `table`, `view`, or `materialized`: a view that keeps its rows.
+  final String kind;
+  bool get isView => kind != 'table';
+
+  /// Tells it from one of the same name in another schema.
+  String get path => pathOf(schema, name);
+  static String pathOf(String schema, String name) => schema.isEmpty ? name : '$schema.$name';
 
   /// As nucleus wants a name written.
   static String quoted(String s) => RegExp(r'^[a-z_][a-z0-9_]*$').hasMatch(s) ? s : '"${s.replaceAll('"', '""')}"';
@@ -940,7 +949,10 @@ class Workspace extends ChangeNotifier {
   late final sql = SqlController(conn);
   Map<String, dynamic>? link;
   List<DbTable> tables = [];
-  List<({String table, List<String> columns, String references, List<String> toColumns})> foreignKeys = [];
+
+  /// [from] and [to] as [DbTable.path] has them.
+  List<({String table, String from, List<String> columns, String references, String to, List<String> toColumns})>
+  foreignKeys = [];
   List<String> schemas = [];
   String schema = '';
   List<String> branches = [];
@@ -1940,8 +1952,10 @@ class Workspace extends ChangeNotifier {
         for (final k in c['foreign_keys'] as List)
           (
             table: (k as Map)['table'] as String,
+            from: DbTable.pathOf(k['schema'] as String, k['table'] as String),
             columns: (k['columns'] as List).cast<String>(),
             references: k['references'] as String,
+            to: DbTable.pathOf(k['references_schema'] as String, k['references'] as String),
             toColumns: (k['referenced_columns'] as List).cast<String>(),
           ),
       ];

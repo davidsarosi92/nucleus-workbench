@@ -524,6 +524,132 @@ void main() {
     await t.pump();
   });
 
+  Future<DiagramPageState> diagram(WidgetTester t, Workspace w) async {
+    unawaited(DiagramPage.show(t.element(find.byType(Home)), t.state<HomeState>(find.byType(Home)).app, w));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final page = t.state<DiagramPageState>(find.byType(DiagramPage));
+    await t.until('the drawing', () => page.drawing != null);
+    await t.pump();
+    return page;
+  }
+
+  testWidgets('A view is told from a table in the diagram', (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final w = app.scratch('Views');
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE TABLE sales (id int PRIMARY KEY, city text, amount int)');
+    await t.run('CREATE MATERIALIZED VIEW by_city AS SELECT city, count(*) AS n FROM sales GROUP BY city');
+    await t.until('both', () => w.tables.length == 2);
+    expect([for (final x in w.tables) (x.name, x.isView)], unorderedEquals([('sales', false), ('by_city', true)]));
+
+    final page = await diagram(t, w);
+    final names = [for (final x in page.drawing!.tables) x.table.name];
+    final line = page.drawing!.relations.single;
+    expect((names[line.from], names[line.to], line.reads), ('by_city', 'sales', true));
+    final colors = DiagramColors(Theme.of(t.element(find.byType(DiagramPage))).colorScheme);
+    expect(page.drawing!.svg(colors), allOf(contains('by_city reads from sales'), contains('>materialized</text>')));
+
+    // Without the lines, and without views at all.
+    Future<void> choose(String what, int tables, int lines) async {
+      await t.tap(find.descendant(of: find.byType(DiagramPage), matching: find.byTooltip('More')));
+      await t.pumpAndSettle();
+      await t.tap(find.text(what));
+      await t.pumpAndSettle();
+      await t.until(what, () => page.drawing!.tables.length == tables && page.drawing!.relations.length == lines);
+    }
+
+    await choose('What views read from', 2, 0);
+    await choose('Views', 1, 0);
+    await choose('Views', 2, 0);
+    await choose('What views read from', 2, 1);
+
+    // Its SQL is what it is changed by.
+    page.go('by_city');
+    await t.pumpAndSettle();
+    final pages = app.open.length;
+    await t.tap(find.text('Open its SQL'));
+    await t.until('its SQL', () => app.open.length > pages && find.byType(DiagramPage).evaluate().isEmpty);
+    await t.pumpAndSettle();
+    expect(t.workspace.sql.text, contains('CREATE MATERIALIZED VIEW by_city'));
+  });
+
+  /// A PostgreSQL's address and its driver's jar.
+  const jdbc = String.fromEnvironment('JDBC'), jar = String.fromEnvironment('JAR');
+
+  testWidgets('Schemas stand beside each other in the diagram', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+    final w = t.workspace;
+    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+    for (final sql in [
+      'DROP SCHEMA IF EXISTS wbd_crm CASCADE',
+      'DROP SCHEMA IF EXISTS wbd_shop CASCADE',
+      'CREATE SCHEMA wbd_crm',
+      'CREATE SCHEMA wbd_shop',
+      'CREATE TABLE wbd_crm.customer (id int PRIMARY KEY, name text, city text)',
+      'CREATE TABLE wbd_crm.contact (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, email text)',
+      'CREATE TABLE wbd_shop.product (id int PRIMARY KEY, name text, price numeric(10,2))',
+      'CREATE TABLE wbd_shop.customer (id int PRIMARY KEY, nick text)',
+      'CREATE TABLE wbd_shop.orders (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, product int REFERENCES wbd_shop.product, n int)',
+      'CREATE VIEW wbd_shop.income AS SELECT c.city, sum(o.n * p.price) AS total FROM wbd_shop.orders o '
+          'JOIN wbd_shop.product p ON p.id = o.product JOIN wbd_crm.customer c ON c.id = o.customer GROUP BY c.city',
+      'CREATE MATERIALIZED VIEW wbd_crm.best AS SELECT * FROM wbd_shop.income',
+    ]) {
+      await t.run(sql);
+    }
+    await t.until('them', () => w.schemas.contains('wbd_shop') && w.tables.any((x) => x.name == 'best'));
+    w.chooseSchema('wbd_shop');
+    await t.until('the schema', () => w.schema == 'wbd_shop' && w.tables.any((x) => x.path == 'wbd_crm.customer'));
+    final page = await diagram(t, w);
+    expect(page.drawing!.tables, hasLength(4));
+    expect(page.drawing!.frames, isEmpty);
+    // Its key goes to the other schema's customer, not to this one's.
+    List<String> lines() => [
+      for (final r in page.drawing!.relations)
+        '${page.drawing!.tables[r.from].table.path} ${r.reads ? '<' : '>'} ${page.drawing!.tables[r.to].table.path}',
+    ];
+    expect(lines(), unorderedEquals(['orders > product', 'income < orders', 'income < product']));
+    await page.showSchemas(['wbd_crm']);
+    await t.pumpAndSettle();
+    expect(page.drawing!.tables, hasLength(7));
+    expect(
+      lines(),
+      unorderedEquals([
+        'orders > product',
+        'orders > wbd_crm.customer',
+        'wbd_crm.contact > wbd_crm.customer',
+        'income < orders',
+        'income < product',
+        'income < wbd_crm.customer',
+        'wbd_crm.best < income',
+      ]),
+    );
+    final [a, b] = page.drawing!.frames.values.toList();
+    expect(a.overlaps(b), isFalse);
+    final colors = DiagramColors(Theme.of(t.element(find.byType(DiagramPage))).colorScheme);
+    const shots = String.fromEnvironment('SEEN');
+    if (shots.isNotEmpty) {
+      await t.runAsync(() async => File('$shots/schemas.png').writeAsBytes(await page.drawing!.png(colors)));
+      File('$shots/schemas.svg').writeAsStringSync(page.drawing!.svg(colors));
+    }
+    Navigator.pop(t.element(find.byType(DiagramPage)));
+    await t.pumpAndSettle();
+    // It is known the next time.
+    final again = await diagram(t, w);
+    expect(again.drawing!.frames, hasLength(2));
+    Navigator.pop(t.element(find.byType(DiagramPage)));
+    await t.pumpAndSettle();
+    await t.run('DROP SCHEMA wbd_crm CASCADE');
+    await t.run('DROP SCHEMA wbd_shop CASCADE');
+  });
+
   testWidgets('a new row as the query asks, NULL and an empty text', (t) async {
     await t.pumpWidget(const WorkbenchApp());
     await t.until('what is saved', () => t.app.trouble == null);

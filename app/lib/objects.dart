@@ -36,6 +36,20 @@ Future<void> openObject(BuildContext context, AppState app, Workspace w, Json ob
   }
 }
 
+/// A view's SQL, from wherever it is seen as a table.
+Future<void> openView(BuildContext context, AppState app, Workspace w, DbTable view) async {
+  final schema = view.schema.isEmpty ? w.schema : view.schema;
+  try {
+    final all = await Core.slow({'op': 'objects', 'conn': w.conn, 'schema': schema}) as List;
+    final object = all.cast<Json>().where((o) => '${o['word']}'.endsWith('VIEW') && o['name'] == view.name).firstOrNull;
+    if (object == null) throw CoreError(tr('{0} is not there any more.', [view.name]));
+    final sql = await Core.slow({'op': 'object_text', 'conn': w.conn, 'schema': schema, 'object': object}) as String;
+    app.page(w, sql, schema: schema);
+  } on CoreError catch (e) {
+    if (context.mounted) fail(context, e.message);
+  }
+}
+
 Future<void> dropObject(BuildContext context, AppState app, Workspace w, Json object) async {
   final sql = 'DROP ${object['word']} ${object['path']}';
   final yes = await showDialog<bool>(

@@ -832,7 +832,7 @@ pub fn migrate(
                      indexes, defaults and checks are not taken"
                         .into(),
                 );
-                for k in source.foreign_keys.iter().filter(|k| t.schema.is_empty() && k.table == t.name) {
+                for k in source.foreign_keys.iter().filter(|k| t.schema.is_empty() && k.of(t)) {
                     let Some(other) = known(&k.references) else { continue };
                     let mut one = m.table.clone();
                     let all = |v: &[String]| v.iter().map(|n| fold(n, &names)).collect::<Vec<_>>();

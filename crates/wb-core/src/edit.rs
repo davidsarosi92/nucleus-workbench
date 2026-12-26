@@ -500,12 +500,7 @@ pub fn related(
     let (table, columns) = origin(text, syntax, catalog, &set.columns, false)?;
     let Some(Some(this)) = columns.get(column) else { return Ok(Vec::new()) };
     // The rows of `to` whose columns have the values of this row's `own`.
-    let find = |to: &str, theirs: &[String], own: &[String]| -> Result<Option<String>, String> {
-        let there = catalog
-            .tables
-            .iter()
-            .filter(|t| t.name == to)
-            .max_by_key(|t| t.schema.is_empty() || t.schema == catalog.schema);
+    let find = |there: Option<&Table>, theirs: &[String], own: &[String]| -> Result<Option<String>, String> {
         let Some(there) = there else { return Ok(None) };
         let mut parts = Vec::new();
         for (theirs, own) in theirs.iter().zip(own) {
@@ -519,16 +514,14 @@ pub fn related(
         Ok(Some(format!("SELECT * FROM {path} WHERE {}", parts.join(" AND "))))
     };
     let mut out = Vec::new();
-    for k in catalog.foreign_keys.iter().filter(|k| k.table == table.name && k.columns.contains(&this.name)) {
-        if let Some(sql) = find(&k.references, &k.referenced_columns, &k.columns)? {
+    for k in catalog.foreign_keys.iter().filter(|k| k.of(table) && k.columns.contains(&this.name)) {
+        if let Some(sql) = find(catalog.referred(k), &k.referenced_columns, &k.columns)? {
             out.push(Related { label: format!("Its row in {}", k.references), sql });
         }
     }
-    let to_this = |k: &&crate::driver::ForeignKey| {
-        k.references == table.name && k.referenced_columns.contains(&this.name)
-    };
+    let to_this = |k: &&crate::driver::ForeignKey| k.to(table) && k.referenced_columns.contains(&this.name);
     for k in catalog.foreign_keys.iter().filter(to_this) {
-        if let Some(sql) = find(&k.table, &k.columns, &k.referenced_columns)? {
+        if let Some(sql) = find(catalog.tables.iter().find(|t| k.of(t)), &k.columns, &k.referenced_columns)? {
             out.push(Related { label: format!("Rows of {} by {}", k.table, k.columns.join(", ")), sql });
         }
     }
@@ -745,13 +738,19 @@ mod tests {
                 Table {
                     schema: "public".into(),
                     name: "orders".into(),
+                    kind: Default::default(),
                     columns: vec![
                         c("id", "int", true),
                         c("Név", "text", false),
                         c("total", "numeric(10,2)", false),
                     ],
                 },
-                Table { schema: "public".into(), name: "log".into(), columns: vec![c("a", "int", false)] },
+                Table {
+                    schema: "public".into(),
+                    name: "log".into(),
+                    columns: vec![c("a", "int", false)],
+                    ..Table::default()
+                },
             ],
             ..Catalog::default()
         }
@@ -809,7 +808,12 @@ mod tests {
             nullable: !key,
             primary_key: key,
         };
-        let table = |name: &str, columns| Table { schema: "public".into(), name: name.into(), columns };
+        let table = |name: &str, columns| Table {
+            schema: "public".into(),
+            name: name.into(),
+            columns,
+            ..Table::default()
+        };
         let catalog = Catalog {
             schema: "public".into(),
             tables: vec![

@@ -706,6 +706,20 @@ fn answer(q: &Value) -> Result<Value, String> {
             let r = job(number("job")?, |p| migrate::migrate(&mut *from, &mut *to, &plan, p));
             json(&r.map_err(|e| e.message)?)
         }
+        // What each view reads from: of any database, in a session of its own.
+        "views" => {
+            let opener = app()
+                .openers
+                .get(&number("conn")?)
+                .cloned()
+                .ok_or_else(|| "no such connection".to_string())?;
+            let mut s = opener().map_err(|e| e.message)?;
+            if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
+                s.choose_schema(name).map_err(|e| e.message)?;
+            }
+            let all = s.catalog().map_err(|e| e.message)?;
+            json(&wb_core::views::reads(&mut *s, &all).map_err(|e| e.message)?)
+        }
         // Tables designed: in a session of its own, off the UI's thread.
         "design" | "design_apply" | "create" | "compare_apply" | "types" | "objects" | "object_text"
         | "object_drop" => {
@@ -928,7 +942,8 @@ fn answer(q: &Value) -> Result<Value, String> {
                 serde_json::from_value(q["sizes"].clone()).map_err(|e| e.to_string())?;
             let links: Vec<(usize, usize)> =
                 serde_json::from_value(q["links"].clone()).map_err(|e| e.to_string())?;
-            json(&diagram::layout(&sizes, &links))
+            let groups: Vec<usize> = serde_json::from_value(q["groups"].clone()).unwrap_or_default();
+            json(&diagram::grouped(&sizes, &links, &groups))
         }
         "copy" => {
             let set = shown(number("run")?).ok_or("no result")?;

@@ -129,15 +129,31 @@ fn bare(s: &str) -> String {
     s.trim_matches(['"', '`', '[', ']']).replace("\"\"", "\"")
 }
 
-/// The table a token names: without quotes in whatever case.
-fn table<'a>(sql: &str, t: &Token, catalog: &'a Catalog) -> Option<&'a Table> {
+/// The table a token names: without quotes in whatever case. Of the schema
+/// said before it, else one of the schema in use before another's.
+fn table<'a>(sql: &str, schema: Option<&Token>, t: &Token, catalog: &'a Catalog) -> Option<&'a Table> {
     let s = &sql[t.span.clone()];
-    let all = &catalog.tables;
+    let of = schema.map(|t| bare(&sql[t.span.clone()])).filter(|_| !catalog.schema.is_empty());
+    let mut all: Vec<&Table> = catalog
+        .tables
+        .iter()
+        .filter(|t| {
+            let own = if t.schema.is_empty() { &catalog.schema } else { &t.schema };
+            of.as_ref().is_none_or(|s| own.eq_ignore_ascii_case(s))
+        })
+        .collect();
+    all.sort_by_key(|t| !t.schema.is_empty());
     if t.kind == Kind::Quoted {
         let name = bare(s);
-        return all.iter().find(|t| t.name == name);
+        return all.into_iter().find(|t| t.name == name);
     }
-    all.iter().find(|t| t.name == s).or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(s)))
+    all.iter().find(|t| t.name == s).or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(s))).copied()
+}
+
+/// The tables a statement reads or writes.
+pub(crate) fn tables_of<'a>(sql: &str, catalog: &'a Catalog, syntax: &Syntax) -> Vec<&'a Table> {
+    let all: Vec<_> = tokens_in(sql, syntax).into_iter().filter(|t| t.kind != Kind::Comment).collect();
+    named(sql, &all, catalog, syntax).into_iter().map(|n| n.table).collect()
 }
 
 fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax) -> Vec<Named<'a>> {
@@ -159,6 +175,10 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax)
         if t.kind == Kind::Word && matches!(&*upper, "WHERE" | "GROUP" | "ORDER" | "SELECT" | "SET") {
             in_from = false;
         }
+        // `FROM (a JOIN b …)`: the first is still to come.
+        if text == "(" && expects && in_from {
+            continue;
+        }
         if text == "," && in_from {
             expects = true;
             continue;
@@ -168,12 +188,13 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax)
             continue;
         }
         expects = false;
-        let mut name = t;
+        let (mut name, mut schema) = (t, None);
         while i + 1 < tokens.len() && &sql[tokens[i].span.clone()] == "." && is_name(&tokens[i + 1]) {
+            schema = Some(name);
             name = &tokens[i + 1];
             i += 2;
         }
-        let Some(table) = table(sql, name, catalog) else {
+        let Some(table) = table(sql, schema, name, catalog) else {
             continue;
         };
         let mut alias = syntax.name(&table.name);
@@ -193,13 +214,13 @@ fn named<'a>(sql: &str, tokens: &[Token], catalog: &'a Catalog, syntax: &Syntax)
 }
 
 /// The foreign keys between `new` (called `alias`) and a table named already.
-fn conditions(c: &Catalog, syntax: &Syntax, new: &str, alias: &str, others: &[Named<'_>]) -> Vec<String> {
+fn conditions(c: &Catalog, syntax: &Syntax, new: &Table, alias: &str, others: &[Named<'_>]) -> Vec<String> {
     let mut out = Vec::new();
     for k in &c.foreign_keys {
         for o in others {
-            let (mine, theirs) = if k.table == new && k.references == o.table.name {
+            let (mine, theirs) = if k.of(new) && k.to(o.table) {
                 (&k.columns, &k.referenced_columns)
-            } else if k.references == new && k.table == o.table.name {
+            } else if k.to(new) && k.of(o.table) {
                 (&k.referenced_columns, &k.columns)
             } else {
                 continue;
@@ -285,7 +306,7 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog, syntax: &Syntax) 
             let earlier = named(sql, &before, catalog, syntax);
             for t in &catalog.tables {
                 let name = syntax.name(&t.name);
-                for on in conditions(catalog, syntax, &t.name, &name, &earlier) {
+                for on in conditions(catalog, syntax, t, &name, &earlier) {
                     let text = format!("{name} ON {on}");
                     items.push(Item {
                         label: text.clone(),
@@ -301,7 +322,7 @@ pub fn complete(script: &str, caret: usize, catalog: &Catalog, syntax: &Syntax) 
         if word(1) == "ON"
             && let Some((new, others)) = named(sql, &before, catalog, syntax).split_last()
         {
-            for on in conditions(catalog, syntax, &new.table.name, &new.alias, others) {
+            for on in conditions(catalog, syntax, new.table, &new.alias, others) {
                 items.push(Item {
                     label: on.clone(),
                     insert: on,
@@ -364,6 +385,7 @@ mod tests {
         let table = |name: &str, columns: &[&str]| Table {
             schema: String::new(),
             name: name.into(),
+            kind: Default::default(),
             columns: columns
                 .iter()
                 .map(|c| TableColumn { name: (*c).into(), type_name: "int".into(), ..Default::default() })
@@ -379,6 +401,7 @@ mod tests {
                 columns: vec!["customer_id".into()],
                 references: "customers".into(),
                 referenced_columns: vec!["id".into()],
+                ..ForeignKey::default()
             }],
             ..Catalog::default()
         }

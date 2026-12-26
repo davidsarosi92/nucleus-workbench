@@ -41,6 +41,7 @@ pub mod store;
 pub mod tunnel;
 pub mod types;
 pub mod update;
+pub mod views;
 
 use driver::{Failure, Session, Target};
 

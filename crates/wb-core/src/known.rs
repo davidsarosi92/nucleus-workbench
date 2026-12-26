@@ -271,7 +271,7 @@ pub fn told(notes: &[Note], catalog: &Catalog, near: &str, most: usize) -> Strin
             // as one called ordered_date.
             one += &format!("  {}: {}{key}{null}{}\n", x.name, x.type_name, note(&x.name));
         }
-        for f in catalog.foreign_keys.iter().filter(|f| f.table == t.name) {
+        for f in catalog.foreign_keys.iter().filter(|f| f.of(t)) {
             let (from, to) = (f.columns.join(", "), f.referenced_columns.join(", "));
             one += &format!("  ({from}) refers to {} ({to})\n", f.references);
         }
@@ -560,6 +560,7 @@ mod tests {
     fn catalog() -> Catalog {
         let table = |name: &str, columns: &[(&str, &str)]| Table {
             name: name.into(),
+            kind: Default::default(),
             columns: columns
                 .iter()
                 .map(|(n, t)| TableColumn {

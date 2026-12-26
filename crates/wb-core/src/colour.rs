@@ -292,6 +292,7 @@ mod tests {
         let table = |name: &str, columns: &[&str]| Table {
             schema: "shop".into(),
             name: name.into(),
+            kind: Default::default(),
             columns: columns
                 .iter()
                 .map(|c| TableColumn { name: (*c).into(), ..Default::default() })
