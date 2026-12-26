@@ -2731,133 +2731,155 @@ void main() {
     await t.pump();
   });
 
-  testWidgets('An index of some of the rows is made in the form', skip: jdbc.isEmpty, (t) async {
-    await start(t);
-    final app = t.state<HomeState>(find.byType(Home)).app;
-    final d = await Core.slow({
-      'op': 'driver_add',
-      'files': [jar],
-    }) as Map<String, dynamic>;
-    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
-    final w = t.workspace;
-    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
-    await t.run('DROP TABLE IF EXISTS wbi');
-    await t.run('CREATE TABLE wbi (id int PRIMARY KEY, a int, gone date)');
-    DesignPage.show(t.element(find.byType(Home)), app, w, table: 'wbi').ignore();
-    await t.pumpUntilSettled();
-    final page = t.state<DesignPageState>(find.byType(DesignPage));
-    await t.until('the table', () => page.draft != null);
-    await t.pumpUntilSettled();
-    await t.tap(find.text('Indexes'));
-    await t.pumpUntilSettled();
-    await t.tap(find.text('Add index'));
-    await t.pumpUntilSettled();
-    await t.tap(find.widgetWithText(FilterChip, 'a'));
-    await t.enterText(find.widgetWithText(TextFormField, 'Only rows where'), 'gone IS NULL');
-    await t.until('its SQL', () => page.statements.any((s) => s.contains('WHERE gone IS NULL')));
-    await t.run(page.statements.single);
-    Navigator.of(t.element(find.byType(DesignPage))).popUntil((r) => r.isFirst);
-    await t.pumpUntilSettled();
-    final there = (await readDesign(w)).firstWhere((x) => x['name'] == 'wbi');
-    expect(((there['indexes'] as List).single as Map)['condition'], 'gone IS NULL');
-    await t.run('DROP TABLE wbi');
-    app.close(w);
-    await t.pump();
-  });
-
-  testWidgets('Tables of several schemas are planned together', skip: jdbc.isEmpty, (t) async {
-    await start(t);
-    final app = t.state<HomeState>(find.byType(Home)).app;
-    final d = await Core.slow({
-      'op': 'driver_add',
-      'files': [jar],
-    }) as Map<String, dynamic>;
-    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
-    final w = t.workspace;
-    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
-    await t.run('DROP SCHEMA IF EXISTS wbp_a CASCADE');
-    await t.run('DROP SCHEMA IF EXISTS wbp_b CASCADE');
-    DesignerPage.show(t.element(find.byType(Home)), app, w).ignore();
-    await t.pumpUntilSettled();
-    final page = t.state<DesignerPageState>(find.byType(DesignerPage));
-    page.chooseSchemas().ignore();
-    await t.pumpUntilSettled();
-    for (final n in ['wbp_a', 'wbp_b']) {
-      await t.enterText(find.widgetWithText(TextField, 'A new schema'), n);
-      await t.testTextInput.receiveAction(TextInputAction.done);
+  // What nucleus has from 0.5.0 as well (`NEWER`, the port of such a server).
+  const newer = int.fromEnvironment('NEWER');
+  final both = <(String, bool, Future<Map<String, Object?>> Function())>[
+    (
+      'PostgreSQL',
+      jdbc.isNotEmpty,
+      () async {
+        final d = await Core.slow({
+          'op': 'driver_add',
+          'files': [jar],
+        }) as Map<String, dynamic>;
+        return {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'};
+      },
+    ),
+    (
+      'nucleus',
+      newer > 0,
+      () async => {
+        'driver': 'nucleus',
+        'host': '127.0.0.1',
+        'port': newer,
+        'user': 'nucleus',
+        'password': 'nucleus',
+        'database': 'nucleus',
+        'tls': false,
+      },
+    ),
+  ];
+  for (final (on, given, target) in both) {
+    testWidgets('An index of some of the rows is made in the form, $on', skip: !given, (t) async {
+      await start(t);
+      final app = t.state<HomeState>(find.byType(Home)).app;
+      app.connect(on, target: await target());
+      final w = t.workspace;
+      await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+      await t.run('DROP TABLE IF EXISTS wbi');
+      await t.run('CREATE TABLE wbi (id int PRIMARY KEY, a int, gone date)');
+      DesignPage.show(t.element(find.byType(Home)), app, w, table: 'wbi').ignore();
       await t.pumpUntilSettled();
-    }
-    await t.tap(find.widgetWithText(FilledButton, 'Done'));
-    await t.pumpUntilSettled();
-    expect(page.plan.schemas, ['public', 'wbp_a', 'wbp_b']);
-    PlanTable one(String schema, String name) => PlanTable({
-      'name': name,
-      'schema': schema,
-      'columns': [
-        {'name': 'id', 'type_name': 'integer'},
-      ],
-      'key': ['id'],
-    }, Offset.zero);
-    page.change(() {
-      page.plan.tables.addAll([one('wbp_a', 'thing'), one('wbp_b', 'thing'), one('wbp_b', 'part')]);
-      page.plan.refer(page.plan.of('part')!, page.plan.of('thing', 'wbp_a')!);
+      final page = t.state<DesignPageState>(find.byType(DesignPage));
+      await t.until('the table', () => page.draft != null);
+      await t.pumpUntilSettled();
+      await t.tap(find.text('Indexes'));
+      await t.pumpUntilSettled();
+      await t.tap(find.text('Add index'));
+      await t.pumpUntilSettled();
+      await t.tap(find.widgetWithText(FilterChip, 'a'));
+      await t.enterText(find.widgetWithText(TextFormField, 'Only rows where'), 'gone IS NULL');
+      await t.until('its SQL', () => page.statements.any((s) => s.contains('WHERE gone IS NULL')));
+      await t.run(page.statements.single);
+      Navigator.of(t.element(find.byType(DesignPage))).popUntil((r) => r.isFirst);
+      await t.pumpUntilSettled();
+      final there = (await readDesign(w)).firstWhere((x) => x['name'] == 'wbi');
+      expect(((there['indexes'] as List).single as Map)['condition'], 'gone IS NULL');
+      await t.run('DROP TABLE wbi');
+      app.close(w);
+      await t.pump();
     });
-    await t.pumpUntilSettled();
-    final k = page.plan.of('part')!.relations.single;
-    expect((k['to_schema'], k['to']), ('wbp_a', 'thing'));
-    expect(page.drawing!.frames.keys.map((f) => f.name), unorderedEquals(['wbp_a', 'wbp_b']));
-    // To where its name is taken it does not go; under another it does.
-    page.move(page.plan.of('thing', 'wbp_a')!, 'wbp_b');
-    expect(page.plan.of('thing', 'wbp_a'), isNotNull);
-    await t.pumpUntilSettled();
-    page.change(() => page.plan.renameTable(page.plan.of('thing', 'wbp_a')!, 'whole'));
-    page.move(page.plan.of('whole')!, 'wbp_b');
-    await t.pumpUntilSettled();
-    expect((k['to_schema'], k['to']), ('', 'whole'));
-    page.move(page.plan.of('part')!, 'wbp_a');
-    await t.pumpUntilSettled();
-    expect(page.plan.of('part')!.relations.single['to_schema'], 'wbp_b');
-    // It waits for the end, and is not asked of the rows there are.
-    ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
-    page.line = 0;
-    page.change(() {});
-    await t.pumpUntilSettled();
-    if (find.text('Properties…').evaluate().isNotEmpty) await t.tap(find.text('Properties…'));
-    await t.pumpUntilSettled();
-    await t.reach(find.text('At once').last);
-    await t.pumpUntilSettled();
-    await t.tap(find.text('When the transaction ends (deferred)').last);
-    await t.pumpUntilSettled();
-    await t.reach(find.text('Existing rows too'));
-    await t.pumpUntilSettled();
-    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
-      Navigator.pop(t.element(find.byType(BottomSheet)));
+
+    testWidgets('Tables of several schemas are planned together, $on', skip: !given, (t) async {
+      await start(t);
+      final app = t.state<HomeState>(find.byType(Home)).app;
+      app.connect(on, target: await target());
+      final w = t.workspace;
+      await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+      await t.run('DROP SCHEMA IF EXISTS wbp_a CASCADE');
+      await t.run('DROP SCHEMA IF EXISTS wbp_b CASCADE');
+      DesignerPage.show(t.element(find.byType(Home)), app, w).ignore();
       await t.pumpUntilSettled();
-    }
-    final late = page.plan.of('part')!.relations.single;
-    expect((late['late'], late['unchecked']), ('deferred', true));
-    page.apply().ignore();
-    await t.until('what is to be done', () => find.text('Apply…').hitTestable().evaluate().isNotEmpty);
-    await t.pumpUntilSettled();
-    await t.tap(find.text('Apply…').hitTestable());
-    await t.pumpUntilSettled();
-    await t.tap(find.widgetWithText(FilledButton, 'Apply'));
-    await t.until('them', () => w.tables.any((x) => x.path == 'wbp_a.part'));
-    await t.pumpUntilSettled();
-    expect(w.tables.map((x) => x.path), containsAll(['wbp_a.part', 'wbp_b.whole', 'wbp_b.thing']));
-    final there = await Core.slow({
-      'op': 'drawing',
-      'conn': w.conn,
-      'schema': w.schema,
-      'schemas': ['wbp_a', 'wbp_b'],
-    }) as Map<String, dynamic>;
-    final kept = ((there['tables'] as List).firstWhere((x) => x['name'] == 'part')['foreign_keys'] as List).single;
-    expect((kept['late'], kept['unchecked']), ('deferred', true));
-    Navigator.pop(t.element(find.byType(DesignerPage)));
-    await t.pumpUntilSettled();
-    await t.run('DROP SCHEMA wbp_a CASCADE');
-    await t.run('DROP SCHEMA wbp_b CASCADE');
-  });
+      final page = t.state<DesignerPageState>(find.byType(DesignerPage));
+      page.chooseSchemas().ignore();
+      await t.pumpUntilSettled();
+      for (final n in ['wbp_a', 'wbp_b']) {
+        await t.enterText(find.widgetWithText(TextField, 'A new schema'), n);
+        await t.testTextInput.receiveAction(TextInputAction.done);
+        await t.pumpUntilSettled();
+      }
+      await t.tap(find.widgetWithText(FilledButton, 'Done'));
+      await t.pumpUntilSettled();
+      expect(page.plan.schemas, ['public', 'wbp_a', 'wbp_b']);
+      PlanTable one(String schema, String name) => PlanTable({
+        'name': name,
+        'schema': schema,
+        'columns': [
+          {'name': 'id', 'type_name': 'integer'},
+        ],
+        'key': ['id'],
+      }, Offset.zero);
+      page.change(() {
+        page.plan.tables.addAll([one('wbp_a', 'thing'), one('wbp_b', 'thing'), one('wbp_b', 'part')]);
+        page.plan.refer(page.plan.of('part')!, page.plan.of('thing', 'wbp_a')!);
+      });
+      await t.pumpUntilSettled();
+      final k = page.plan.of('part')!.relations.single;
+      expect((k['to_schema'], k['to']), ('wbp_a', 'thing'));
+      expect(page.drawing!.frames.keys.map((f) => f.name), unorderedEquals(['wbp_a', 'wbp_b']));
+      // To where its name is taken it does not go; under another it does.
+      page.move(page.plan.of('thing', 'wbp_a')!, 'wbp_b');
+      expect(page.plan.of('thing', 'wbp_a'), isNotNull);
+      await t.pumpUntilSettled();
+      page.change(() => page.plan.renameTable(page.plan.of('thing', 'wbp_a')!, 'whole'));
+      page.move(page.plan.of('whole')!, 'wbp_b');
+      await t.pumpUntilSettled();
+      expect((k['to_schema'], k['to']), ('', 'whole'));
+      page.move(page.plan.of('part')!, 'wbp_a');
+      await t.pumpUntilSettled();
+      expect(page.plan.of('part')!.relations.single['to_schema'], 'wbp_b');
+      // It waits for the end, and is not asked of the rows there are.
+      ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
+      page.line = 0;
+      page.change(() {});
+      await t.pumpUntilSettled();
+      if (find.text('Properties…').evaluate().isNotEmpty) await t.tap(find.text('Properties…'));
+      await t.pumpUntilSettled();
+      await t.reach(find.text('At once').last);
+      await t.pumpUntilSettled();
+      await t.tap(find.text('When the transaction ends (deferred)').last);
+      await t.pumpUntilSettled();
+      await t.reach(find.text('Existing rows too'));
+      await t.pumpUntilSettled();
+      if (find.byType(BottomSheet).evaluate().isNotEmpty) {
+        Navigator.pop(t.element(find.byType(BottomSheet)));
+        await t.pumpUntilSettled();
+      }
+      final late = page.plan.of('part')!.relations.single;
+      expect((late['late'], late['unchecked']), ('deferred', true));
+      page.apply().ignore();
+      await t.until('what is to be done', () => find.text('Apply…').hitTestable().evaluate().isNotEmpty);
+      await t.pumpUntilSettled();
+      await t.tap(find.text('Apply…').hitTestable());
+      await t.pumpUntilSettled();
+      await t.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await t.until('them', () => w.tables.any((x) => x.path == 'wbp_a.part'));
+      await t.pumpUntilSettled();
+      expect(w.tables.map((x) => x.path), containsAll(['wbp_a.part', 'wbp_b.whole', 'wbp_b.thing']));
+      final there = await Core.slow({
+        'op': 'drawing',
+        'conn': w.conn,
+        'schema': w.schema,
+        'schemas': ['wbp_a', 'wbp_b'],
+      }) as Map<String, dynamic>;
+      final kept = ((there['tables'] as List).firstWhere((x) => x['name'] == 'part')['foreign_keys'] as List).single;
+      expect((kept['late'], kept['unchecked']), ('deferred', true));
+      Navigator.pop(t.element(find.byType(DesignerPage)));
+      await t.pumpUntilSettled();
+      await t.run('DROP SCHEMA wbp_a CASCADE');
+      await t.run('DROP SCHEMA wbp_b CASCADE');
+    });
+  }
 
   testWidgets('Functions are run by a form, triggers switched and made by choices', skip: jdbc.isEmpty, (t) async {
     await start(t);
