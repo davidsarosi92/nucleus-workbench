@@ -37,6 +37,12 @@ Changing a table is done whole or not at all on nucleus, PostgreSQL and SQL
 Server.  MySQL, MariaDB and Oracle commit each step by themselves: after an
 error the app says how far it came.
 
+A server's **databases** are listed, made and dropped on PostgreSQL, MySQL
+and MariaDB, tested on every change.  Owner, limit of connections, a new name
+and who may enter are PostgreSQL's; another database is opened there as
+another connection with the same login.  SQL Server's and Oracle's are not
+looked after yet.
+
 The **Server** page is tested on every change on nucleus, PostgreSQL, MySQL
 and MariaDB, and by hand on SQL Server 2022 and Oracle 26ai.  On Oracle it
 needs an account that may read the dictionary (`SELECT ANY DICTIONARY`), as
@@ -57,6 +63,10 @@ A trigger can be switched off on PostgreSQL, SQL Server and Oracle.  Running
 a function or procedure by a form, the switch and making a trigger by choices
 are tested on every change on PostgreSQL, MySQL and MariaDB; on SQL Server
 and Oracle they are not tried yet.
+
+**Schedules** are MySQL's and MariaDB's events, and PostgreSQL's `pg_cron`
+jobs of the database in use.  SQL Server's Agent and Oracle's scheduler are
+not shown yet.
 
 ## Copying tables between them
 

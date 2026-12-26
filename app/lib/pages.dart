@@ -138,6 +138,7 @@ extension KeptPages on AppState {
       target: t,
       saved: p['saved'] as String?,
       branch: p['branch'] as String?,
+      database: p['database'] as String?,
       asleep: true,
     );
     return w.._show(p);
@@ -151,7 +152,7 @@ extension KeptPages on AppState {
     final own = held.where((p) => _placeOf((p['target'] as Map).cast()) == place).toList();
     if (own.isEmpty) return;
     held = [...held.where((p) => !own.contains(p))];
-    final first = own.where((p) => p['branch'] == w._openedBranch).firstOrNull;
+    final first = own.where((p) => p['branch'] == w._openedBranch && p['database'] == w._openedDatabase).firstOrNull;
     if (first != null) {
       own.remove(first);
       w._show(first);
@@ -222,7 +223,7 @@ extension KeptPages on AppState {
 extension KeptPage on Workspace {
   /// What is kept for its database, whichever page of it asks: its key.
   bool get passing => _inMemory(_target);
-  String get keptUnder => _saved ?? _placeOf(_target);
+  String get keptUnder => [_saved ?? _placeOf(_target), ?_openedDatabase].join(' · ');
 
   /// What there is to keep of it; null: nothing.
   Map<String, Object?>? _kept() {
@@ -237,6 +238,7 @@ extension KeptPage on Workspace {
       'target': ?bare,
       if (!enough) 'locked': true,
       'branch': ?_openedBranch,
+      'database': ?_openedDatabase,
       'schema': ?_chosenSchema,
       'sql': sql.text,
       if (s.isValid) 'at': [s.baseOffset, s.extentOffset],

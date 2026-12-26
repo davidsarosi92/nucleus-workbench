@@ -11,20 +11,22 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:workbench/cells.dart';
-import 'package:workbench/grid.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/assistant.dart';
-import 'package:workbench/compare.dart';
+import 'package:workbench/cells.dart';
 import 'package:workbench/closing.dart';
+import 'package:workbench/compare.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/costs.dart';
+import 'package:workbench/dashboard.dart';
+import 'package:workbench/databases.dart';
 import 'package:workbench/design.dart';
 import 'package:workbench/diagram.dart';
 import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/migrations.dart';
@@ -34,19 +36,19 @@ import 'package:workbench/ollama.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/reaching.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
-import 'package:workbench/reaching.dart';
-import 'package:workbench/types.dart';
 import 'package:workbench/routines.dart';
+import 'package:workbench/schedules.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
-import 'package:workbench/updates.dart';
 import 'package:workbench/similar.dart';
-import 'package:workbench/tour.dart';
-import 'package:workbench/watch.dart';
-import 'package:workbench/dashboard.dart';
 import 'package:workbench/timed.dart';
+import 'package:workbench/tour.dart';
+import 'package:workbench/types.dart';
+import 'package:workbench/updates.dart';
+import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -788,6 +790,64 @@ void main() {
         ),
       );
       await dialog(
+        'schedules',
+        (c) => SchedulesPage.show(c, app, w),
+        then: () async {
+          final page = t.state<SchedulesPageState>(find.byType(SchedulesPage));
+          await t.until('them', () => page.all != null || page.error != null);
+          page.show(trouble: 'asleep', [
+            for (final (on, result) in [(true, 'failed'), (false, '')])
+              Schedule({
+                'name': 'a_schedule_with_quite_a_long_name_$on',
+                'id': '$on',
+                'when': {'how': 'every', 'count': 15, 'unit': 'quarter', 'from': ''},
+                'sql': 'DELETE FROM ${table.name} WHERE a_field_with_a_long_name < now()',
+                'on': on,
+                'state': '',
+                'comment': 'What it is for, said by whoever made it in more words than a line has room for.',
+                'zone': 'America/Argentina/Buenos_Aires',
+                'last': '2026-12-26 03:00:00',
+                'next': on ? '2026-12-27 03:00:00' : '',
+                'result': result,
+              }),
+          ]);
+          await t.pump(const Duration(milliseconds: 300));
+          expect(find.byType(Switch), findsWidgets);
+        },
+      );
+      for (final how in ['cron', 'every', 'once']) {
+        await dialog(
+          'a schedule made: $how',
+          (c) => showDialog<void>(
+            context: c,
+            builder: (_) => ScheduleForm(
+              w,
+              zone: 'GMT',
+              can: const {
+                'cron': true,
+                'once': true,
+                'units': ['day', 'quarter'],
+                'from': true,
+                'comment': true,
+                'history': true,
+              },
+              of: Schedule({
+                'name': 'a_schedule_with_quite_a_long_name',
+                'id': '1',
+                'when': switch (how) {
+                  'cron' => {'how': how, 'line': '*/15 2-4 * * mon-fri'},
+                  'once' => {'how': how, 'at': '2027-01-31 03:00:00'},
+                  _ => {'how': how, 'count': 15, 'unit': 'quarter', 'from': '2027-01-31 03:00:00'},
+                },
+                'sql': 'DELETE FROM ${table.name} WHERE a_field_with_a_long_name < now()',
+                'on': true,
+                'comment': 'what for',
+              }),
+            ),
+          ),
+        );
+      }
+      await dialog(
         'a diagram applied',
         (c) => ComparePage.apply(c, app, w, drawn().drawing),
         then: () async {
@@ -830,6 +890,31 @@ void main() {
         },
       );
       if (find.byType(ServerPage).evaluate().isNotEmpty) {
+        // As a PostgreSQL has them.
+        final can = {
+          for (final k in ['owner', 'limit', 'rename', 'enter', 'open', 'apart', 'force']) k: true,
+        };
+        final one = {
+          'name': long,
+          'owner': long,
+          'current': false,
+          'enter': true,
+          'bytes': 7 << 30,
+          'connections': 12,
+          'limit': 100,
+        };
+        final server = page().server;
+        for (final d in [null, one]) {
+          await dialog(
+            d == null ? 'a new database' : 'a database',
+            (c) =>
+                Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => DatabasePage(server, can, d, const []))),
+            then: () async {
+              if (d == null) await t.tap(find.byType(ChoiceChip).last);
+              await t.pump(const Duration(milliseconds: 300));
+            },
+          );
+        }
         await dialog(
           'rights',
           (c) => showDialog<void>(

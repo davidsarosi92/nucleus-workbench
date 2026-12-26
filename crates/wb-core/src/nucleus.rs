@@ -62,6 +62,8 @@ pub struct Nucleus {
     _local: Option<Arc<nucleus_embedded::Database>>,
     /// What leads to the server.
     _tunnel: Option<Tunnel>,
+    /// The server has more schemas than one: from 0.5.0.
+    schemas: bool,
 }
 
 fn failure(e: Error) -> Failure {
@@ -182,7 +184,9 @@ impl Nucleus {
                 stop: Arc::default(),
                 _local: None,
                 _tunnel: tunnel,
-            });
+                schemas: false,
+            }
+            .looked_at());
         }
         let mut last = Failure::lost(format!("{host}: no address"));
         let addresses: Vec<_> = match near {
@@ -220,7 +224,9 @@ impl Nucleus {
                 stop: Arc::default(),
                 _local: None,
                 _tunnel: tunnel,
-            });
+                schemas: false,
+            }
+            .looked_at());
         }
         Err(last)
     }
@@ -267,12 +273,27 @@ impl Nucleus {
             Ok(Box::new(db.connect().map_err(io::Error::other)?))
         };
         let client = Client::over_dialed(dial, config).map_err(failure)?;
-        Ok(Self { client, breaker: None, stop: Arc::default(), _local: Some(db), _tunnel: None })
+        let s = Self {
+            client,
+            breaker: None,
+            stop: Arc::default(),
+            _local: Some(db),
+            _tunnel: None,
+            schemas: false,
+        };
+        Ok(s.looked_at())
     }
 
     pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
         let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
         Self::session(Arc::new(db), "nucleus")
+    }
+
+    /// What this server can that an older one cannot. Asked before anything
+    /// else is run: no transaction is open that it could break.
+    fn looked_at(mut self) -> Self {
+        self.schemas = self.client.rows("SELECT owner FROM nc_catalog.schemas LIMIT 1", &[]).is_ok();
+        self
     }
 
     pub fn client(&mut self) -> &mut Client {
@@ -332,18 +353,42 @@ impl Session for Nucleus {
 
     fn catalog(&mut self) -> Result<Catalog, Failure> {
         let mut c = Catalog::default();
+        if self.schemas {
+            let all = self
+                .client
+                .rows(
+                    "SELECT name, name = current_schema() FROM nc_catalog.schemas \
+                     WHERE name NOT IN ('nc_catalog', 'pg_catalog', 'information_schema') \
+                     ORDER BY name <> 'public', name",
+                    &[],
+                )
+                .map_err(failure)?;
+            for r in all {
+                if r[1] == Value::Bool(true) {
+                    c.schema = r[0].to_string();
+                }
+                c.schemas.push(r[0].to_string());
+            }
+        }
+        // Before there were any all is in the one that is not named.
+        let of = if self.schemas { "schema_name" } else { "''" };
+        let to = if self.schemas { "referenced_schema" } else { "''" };
+        let here = c.schema.clone();
+        let schema = |v: &Value| Some(v.to_string()).filter(|s| *s != here).unwrap_or_default();
         let rows = self
             .client
             .rows(
-                "SELECT table_name, name, type, nullable, in_primary_key \
-                 FROM nc_catalog.columns ORDER BY table_name, position",
+                &format!(
+                    "SELECT table_name, name, type, nullable, in_primary_key, {of} \
+                     FROM nc_catalog.columns ORDER BY {of}, table_name, position"
+                ),
                 &[],
             )
             .map_err(failure)?;
         for r in rows {
-            let name = r[0].to_string();
-            if c.tables.last().is_none_or(|t| t.name != name) {
-                c.tables.push(Table { name, ..Table::default() });
+            let (schema, name) = (schema(&r[5]), r[0].to_string());
+            if c.tables.last().is_none_or(|t| t.name != name || t.schema != schema) {
+                c.tables.push(Table { schema, name, ..Table::default() });
             }
             c.tables.last_mut().expect("just made").columns.push(TableColumn {
                 name: r[1].to_string(),
@@ -356,13 +401,16 @@ impl Session for Nucleus {
         for r in self
             .client
             .rows(
-                "SELECT name, kind FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')",
+                &format!(
+                    "SELECT name, kind, {of} FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')"
+                ),
                 &[],
             )
             .unwrap_or_default()
         {
             let (name, kept) = (r[0].to_string(), r[1].to_string() != "view");
-            if let Some(t) = c.tables.iter_mut().find(|t| t.name == name) {
+            let schema = schema(&r[2]);
+            if let Some(t) = c.tables.iter_mut().find(|t| t.name == name && t.schema == schema) {
                 t.kind = if kept { TableKind::Materialized } else { TableKind::View };
             }
         }
@@ -373,8 +421,10 @@ impl Session for Nucleus {
         for r in self
             .client
             .rows(
-                "SELECT table_name, columns, referenced_table, referenced_columns \
-                 FROM nc_catalog.foreign_keys",
+                &format!(
+                    "SELECT table_name, columns, referenced_table, referenced_columns, {of}, {to} \
+                     FROM nc_catalog.foreign_keys"
+                ),
                 &[],
             )
             .map_err(failure)?
@@ -384,7 +434,8 @@ impl Session for Nucleus {
                 columns: texts(&r[1]),
                 references: r[2].to_string(),
                 referenced_columns: texts(&r[3]),
-                ..ForeignKey::default()
+                schema: schema(&r[4]),
+                references_schema: schema(&r[5]),
             });
         }
         // A server before branches is no failure.
@@ -399,6 +450,18 @@ impl Session for Nucleus {
             c.branches.push(r[0].to_string());
         }
         Ok(c)
+    }
+
+    /// What stands in `public` is still found by its name alone, as before.
+    fn choose_schema(&mut self, schema: &str) -> Result<(), Failure> {
+        if !self.schemas {
+            return Err(Failure::new(
+                "this server has no schemas to choose from: nucleus has them from 0.5.0",
+            ));
+        }
+        let name = self.caps().syntax.quoted(schema);
+        let path = if schema == "public" { name } else { format!("{name}, public") };
+        self.client.rows(&format!("SET search_path = {path}"), &[]).map_err(failure).map(|_| ())
     }
 
     fn live(&mut self, sql: &str, tell: &mut dyn FnMut(Option<Changed>) -> Flow) -> Result<Done, Failure> {
@@ -489,7 +552,12 @@ impl Session for Nucleus {
             live: true,
             branches: true,
             receives: true,
-            design: Some(crate::design::Kind::Nucleus.rules()),
+            design: Some(crate::design::Rules {
+                plan_schemas: self.schemas,
+                create_schema: self.schemas,
+                late: self.schemas,
+                ..crate::design::Kind::Nucleus.rules()
+            }),
             syntax: Default::default(),
             check: Some("ANALYZE QUERY".into()),
             explain: Some("EXPLAIN".into()),

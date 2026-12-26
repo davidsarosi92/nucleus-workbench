@@ -50,7 +50,14 @@ const MORE: [(&str, &[&str]); 6] = [
 pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<Type>, Failure> {
     let mut all: Vec<Type> = match kind {
         Kind::Nucleus => {
-            let enums = texts(s, "SELECT type, label FROM nc_catalog.enums ORDER BY type, position")?;
+            // One of another schema by both names.
+            let enums = if crate::design::several(s) {
+                "SELECT type, label, CASE WHEN schema_name IN (current_schema(), 'public') THEN '' ELSE schema_name END \
+                 FROM nc_catalog.enums ORDER BY schema_name, type, position"
+            } else {
+                "SELECT type, label, '' FROM nc_catalog.enums ORDER BY type, position"
+            };
+            let enums = texts(s, enums)?;
             texts(
                 s,
                 "SELECT t.name, a FROM nc_catalog.types t LEFT JOIN LATERAL unnest(t.aliases) AS u(a) ON true ORDER BY t.name",
@@ -66,8 +73,12 @@ pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<Type>, Failure> {
                 all
             })
             .into_iter()
-            .chain(enums.chunk_by(|a, b| a[0] == b[0]).map(|of| Type {
-                name: named(&of[0][0]),
+            .chain(enums.chunk_by(|a, b| a[0] == b[0] && a[2] == b[2]).map(|of| Type {
+                name: if of[0][2].is_empty() {
+                    named(&of[0][0])
+                } else {
+                    format!("{}.{}", named(&of[0][2]), named(&of[0][0]))
+                },
                 also: Vec::new(),
                 own: Some(of.iter().map(|r| r[1].as_str()).collect::<Vec<_>>().join(", ")),
             }))

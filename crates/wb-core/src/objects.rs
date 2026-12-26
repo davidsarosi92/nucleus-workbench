@@ -173,8 +173,12 @@ pub fn sorts(kind: Kind) -> &'static [Sort] {
 }
 
 /// Word, name, table, path, id, broken.
-fn question(kind: Kind) -> &'static str {
+fn question(kind: Kind, several: bool) -> &'static str {
     match kind {
+        Kind::Nucleus if several => {
+            "SELECT upper(kind), name, '', '', name, '' FROM nc_catalog.definitions \
+             WHERE kind IN ('materialized view', 'sequence', 'type') AND schema_name = current_schema()"
+        }
         Kind::Nucleus => {
             "SELECT upper(kind), name, '', '', name, '' FROM nc_catalog.definitions \
              WHERE kind IN ('materialized view', 'sequence', 'type')"
@@ -226,7 +230,8 @@ fn kind_of(s: &dyn Session) -> Result<Kind, Failure> {
 pub fn list(s: &mut dyn Session) -> Result<Vec<Object>, Failure> {
     let kind = kind_of(s)?;
     let syntax = s.caps().syntax;
-    let mut all: Vec<Object> = crate::design::steady(s, kind, |s| texts(s, question(kind)))?
+    let several = crate::design::several(s);
+    let mut all: Vec<Object> = crate::design::steady(s, kind, |s| texts(s, question(kind, several)))?
         .into_iter()
         .map(|r| {
             let mut r = r.into_iter();
@@ -282,6 +287,7 @@ pub fn definition(s: &mut dyn Session, o: &Object) -> Result<String, Failure> {
     let literal = format!("'{}'", o.id.replace('\'', "''"));
     let number = || o.id.parse::<u64>().map_err(|_| Failure::new("not an object's number"));
     let gone = || Failure::new(format!("{} is not there any more, or its text may not be read", o.name));
+    let several = crate::design::several(s);
     let mut one = |sql: &str, column: usize| -> Result<String, Failure> {
         let r = texts(s, sql)?.into_iter().next().and_then(|r| r.into_iter().nth(column));
         r.filter(|t| !t.trim().is_empty()).ok_or_else(gone)
@@ -295,8 +301,9 @@ pub fn definition(s: &mut dyn Session, o: &Object) -> Result<String, Failure> {
     };
     Ok(match kind {
         Kind::Nucleus => {
+            let of = if several { " AND schema_name = current_schema()" } else { "" };
             let sql = format!(
-                "SELECT definition FROM nc_catalog.definitions WHERE kind = '{}' AND name = {literal}",
+                "SELECT definition FROM nc_catalog.definitions WHERE kind = '{}' AND name = {literal}{of}",
                 word.to_lowercase()
             );
             again(&one(&sql, 0)?)

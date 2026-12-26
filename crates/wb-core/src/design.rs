@@ -42,6 +42,9 @@ pub struct Rules {
     pub methods: Vec<&'static str>,
     pub on_delete: Vec<&'static str>,
     pub on_update: Vec<&'static str>,
+    /// A relation can wait for the transaction's end, and it and a check can
+    /// be there without what is there already having been looked at.
+    pub late: bool,
     pub create_schema: bool,
     pub create_database: bool,
     /// The kinds of view that can be made: `view`, `materialized`.
@@ -54,6 +57,8 @@ pub struct Rules {
     pub objects: &'static [crate::objects::Sort],
     /// Its triggers can be made and its routines listed.
     pub routines: Option<crate::routines::Abilities>,
+    /// What it can run by the clock.
+    pub schedules: Option<crate::schedules::Abilities>,
 }
 
 const ACTIONS: [&str; 5] = ["no action", "restrict", "cascade", "set null", "set default"];
@@ -197,6 +202,7 @@ impl Kind {
                 Self::Mysql | Self::Mariadb => actions(&["set default"]),
                 _ => actions(&[]),
             },
+            late: self == Self::Postgres,
             create_schema: matches!(self, Self::Postgres | Self::Sqlserver),
             create_database: !matches!(self, Self::Nucleus | Self::Oracle),
             views: match self {
@@ -207,6 +213,7 @@ impl Kind {
             plan_schemas: self != Self::Nucleus,
             objects: crate::objects::sorts(self),
             routines: crate::routines::abilities(self),
+            schedules: crate::schedules::abilities(self),
         }
     }
 }
@@ -255,6 +262,9 @@ pub struct Check {
     pub was: Option<String>,
     pub name: String,
     pub expression: String,
+    /// Rows from before it may not meet it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -269,6 +279,13 @@ pub struct Reference {
     pub to_columns: Vec<String>,
     pub on_delete: String,
     pub on_update: String,
+    /// When it is looked at: `deferrable`, at once unless a transaction asks
+    /// otherwise; `deferred`, when it ends; empty, always at once.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub late: String,
+    /// Rows from before it may refer to nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -407,12 +424,15 @@ const POSTGRES: Questions = Questions {
         WHERE c.relnamespace = quote_ident(current_schema())::regnamespace \
           AND NOT EXISTS (SELECT 1 FROM pg_constraint e WHERE e.conindid = i.indexrelid AND e.contype = 'x') \
         ORDER BY 1, 2, n",
-    checks: "SELECT c.relname::text, k.conname::text, pg_get_expr(k.conbin, k.conrelid, true) FROM pg_constraint k \
+    checks: "SELECT c.relname::text, k.conname::text, pg_get_expr(k.conbin, k.conrelid, true), \
+        CASE WHEN k.convalidated THEN '' ELSE 'y' END FROM pg_constraint k \
         JOIN pg_class c ON c.oid = k.conrelid WHERE k.contype = 'c' \
         AND c.relnamespace = quote_ident(current_schema())::regnamespace ORDER BY 1, 2",
     foreign: "SELECT c.relname::text, k.conname::text, a.attname::text, \
         CASE WHEN f.relnamespace = c.relnamespace THEN '' ELSE (SELECT x.nspname::text FROM pg_namespace x WHERE x.oid = f.relnamespace) END, \
-        f.relname::text, b.attname::text, k.confdeltype::text, k.confupdtype::text \
+        f.relname::text, b.attname::text, k.confdeltype::text, k.confupdtype::text, \
+        CASE WHEN k.condeferred THEN 'deferred' WHEN k.condeferrable THEN 'deferrable' ELSE '' END, \
+        CASE WHEN k.convalidated THEN '' ELSE 'y' END \
         FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class f ON f.oid = k.confrelid \
         CROSS JOIN LATERAL generate_series(1, array_length(k.conkey, 1)) n \
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.conkey[n] \
@@ -432,6 +452,27 @@ const NUCLEUS: Questions = Questions {
     checks: "SELECT table_name, name, definition FROM nc_catalog.constraints WHERE kind = 'check' ORDER BY table_name, name",
     foreign: "SELECT table_name, name, columns, '', referenced_table, referenced_columns, on_delete, on_update \
         FROM nc_catalog.foreign_keys ORDER BY table_name, name",
+};
+
+/// From 0.5.0, which has more schemas than one: those of the one in use.
+const NUCLEUS_SCHEMAS: Questions = Questions {
+    tables: "SELECT name, comment FROM nc_catalog.tables t WHERE schema_name = current_schema() AND NOT EXISTS \
+        (SELECT 1 FROM nc_catalog.definitions d WHERE d.kind = 'materialized view' AND d.name = t.name \
+           AND d.schema_name = t.schema_name) ORDER BY name",
+    columns: "SELECT table_name, name, type, CASE WHEN nullable THEN 'y' ELSE '' END, default_expr, comment, \
+        generation_expr, '', '' FROM nc_catalog.columns WHERE schema_name = current_schema() ORDER BY table_name, position",
+    keys: "SELECT table_name, name, CASE WHEN is_primary THEN 'p' ELSE 'i' END, \
+        CASE WHEN is_unique THEN 'y' ELSE '' END, method, columns, orderings, opclasses, options \
+        FROM nc_catalog.indexes WHERE schema_name = current_schema() ORDER BY table_name, name",
+    checks: "SELECT table_name, name, definition, CASE WHEN is_validated THEN '' ELSE 'y' END \
+        FROM nc_catalog.constraints \
+        WHERE kind = 'check' AND schema_name = current_schema() ORDER BY table_name, name",
+    foreign: "SELECT table_name, name, columns, \
+          CASE WHEN referenced_schema = current_schema() THEN '' ELSE referenced_schema END, \
+          referenced_table, referenced_columns, on_delete, on_update, \
+          CASE WHEN is_deferred THEN 'deferred' WHEN is_deferrable THEN 'deferrable' ELSE '' END, \
+          CASE WHEN is_validated THEN '' ELSE 'y' END \
+        FROM nc_catalog.foreign_keys WHERE schema_name = current_schema() ORDER BY table_name, name",
 };
 
 const MYSQL: Questions = Questions {
@@ -623,8 +664,23 @@ fn mysql_default(kind: Kind, r: &[String]) -> String {
     }
 }
 
-fn questions(kind: Kind) -> Questions {
+/// Whether it has more schemas than one: a nucleus before 0.5.0 has not.
+pub(crate) fn several(s: &dyn Session) -> bool {
+    s.caps().design.is_some_and(|d| d.plan_schemas)
+}
+
+/// What a relation says of when it is looked at.
+fn late(when: &str) -> &'static str {
+    match when {
+        "deferrable" => " DEFERRABLE INITIALLY IMMEDIATE",
+        "deferred" => " DEFERRABLE INITIALLY DEFERRED",
+        _ => "",
+    }
+}
+
+fn questions(s: &dyn Session, kind: Kind) -> Questions {
     match kind {
+        Kind::Nucleus if several(s) => NUCLEUS_SCHEMAS,
         Kind::Nucleus => NUCLEUS,
         Kind::Postgres => POSTGRES,
         Kind::Mysql => MYSQL,
@@ -636,7 +692,8 @@ fn questions(kind: Kind) -> Questions {
 
 /// Only the names of the tables [`read`] gives.
 pub(crate) fn names(s: &mut dyn Session, kind: Kind) -> Result<Vec<String>, Failure> {
-    Ok(texts(s, questions(kind).tables)?.into_iter().map(|mut r| r.remove(0)).collect())
+    let q = questions(s, kind);
+    Ok(texts(s, q.tables)?.into_iter().map(|mut r| r.remove(0)).collect())
 }
 
 /// Whether it failed since another session changed or dropped what was just
@@ -704,7 +761,7 @@ pub fn read(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure
 }
 
 fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
-    let q = questions(kind);
+    let q = questions(s, kind);
     let mut tables: Vec<TableDesign> = texts(s, q.tables)?
         .into_iter()
         .map(|r| TableDesign {
@@ -764,7 +821,8 @@ fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failur
         tables[t].columns.push(c);
     }
     let definitions = if kind == Kind::Nucleus {
-        texts(s, "SELECT name, definition FROM nc_catalog.definitions WHERE kind = 'index'")?
+        let of = if several(s) { "AND schema_name = current_schema()" } else { "" };
+        texts(s, &format!("SELECT name, definition FROM nc_catalog.definitions WHERE kind = 'index' {of}"))?
     } else {
         Vec::new()
     };
@@ -810,7 +868,13 @@ fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failur
         let Some(t) = at(&r[0]) else { continue };
         let e = r[2].strip_prefix("CHECK ").filter(|_| kind == Kind::Nucleus).unwrap_or(&r[2]);
         let e = if kind == Kind::Mysql { unescaped(e) } else { e.into() };
-        tables[t].checks.push(Check { was: Some(r[1].clone()), name: r[1].clone(), expression: bare(&e) });
+        let e = e.trim_end().strip_suffix(" NOT VALID").filter(|_| kind == Kind::Nucleus).unwrap_or(&e);
+        tables[t].checks.push(Check {
+            was: Some(r[1].clone()),
+            name: r[1].clone(),
+            expression: bare(e),
+            unchecked: r.get(3).is_some_and(|u| u == "y"),
+        });
     }
     if kind == Kind::Mariadb {
         for r in texts(s, OWN_CHECKS)? {
@@ -838,6 +902,8 @@ fn read_once(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failur
                 to_columns,
                 on_delete: action(&r[6]),
                 on_update: action(&r[7]),
+                late: r.get(8).cloned().unwrap_or_default(),
+                unchecked: r.get(9).is_some_and(|u| u == "y"),
             }),
         }
     }
@@ -956,6 +1022,7 @@ impl Writer<'_> {
                 s += &format!(" ON {on} {}", a.to_ascii_uppercase());
             }
         }
+        s += late(&k.late);
         self.named(&k.name, &s)
     }
 
@@ -999,6 +1066,13 @@ impl Writer<'_> {
         }
     }
 
+    /// The rows from before it are looked at now.
+    fn validate(&mut self, table: &str, name: &str) {
+        let n = self.n(name);
+        self.alter(table, &format!("VALIDATE CONSTRAINT {n}"));
+        self.warn(format!("{name}: a row that does not meet it stops this."));
+    }
+
     fn drop_reference(&mut self, table: &str, name: &str) {
         let what = if self.kind.mysql() { "DROP FOREIGN KEY" } else { "DROP CONSTRAINT" };
         let n = self.n(name);
@@ -1035,10 +1109,10 @@ impl Writer<'_> {
         for i in t.indexes.iter().filter(|i| i.constraint) {
             parts.push(self.named(&i.name, &format!("UNIQUE ({})", self.list(&i.columns))));
         }
-        for c in &t.checks {
+        for c in t.checks.iter().filter(|c| !c.unchecked) {
             parts.push(self.named(&c.name, &format!("CHECK ({})", c.expression.trim())));
         }
-        for k in &t.foreign_keys {
+        for k in t.foreign_keys.iter().filter(|k| !k.unchecked) {
             parts.push(self.reference(k));
         }
         let name = self.n(&t.name);
@@ -1050,6 +1124,15 @@ impl Writer<'_> {
         self.put(format!("CREATE TABLE {name} (\n  {}\n){comment}", parts.join(",\n  ")));
         for i in t.indexes.iter().filter(|i| !i.constraint) {
             self.index(&t.name, i);
+        }
+        // Within the table it would count as looked at.
+        for c in t.checks.iter().filter(|c| c.unchecked) {
+            let what = self.named(&c.name, &format!("CHECK ({})", c.expression.trim()));
+            self.alter(&t.name, &format!("ADD {what} NOT VALID"));
+        }
+        for k in t.foreign_keys.iter().filter(|k| k.unchecked) {
+            let what = self.reference(k);
+            self.alter(&t.name, &format!("ADD {what} NOT VALID"));
         }
         if !self.kind.mysql() && self.kind != Kind::Sqlserver {
             if !t.comment.is_empty() {
@@ -1198,6 +1281,8 @@ impl Writer<'_> {
                 == (&b.name, &b.columns, &b.to_schema, &b.to, &b.to_columns)
                 && plain(&a.on_delete) == plain(&b.on_delete)
                 && plain(&a.on_update) == plain(&b.on_update)
+                // What was looked at once cannot be taken for not.
+                && (!a.unchecked || b.unchecked)
         };
         let kept_foreign = |k: &Reference| after.foreign_keys.iter().any(|a| a.was == k.was && same(a, k));
         // An index under another name only is renamed, not built again.
@@ -1213,7 +1298,10 @@ impl Writer<'_> {
         for k in foreign.iter().filter(|k| !kept_foreign(k) || aside.contains(&k.was)) {
             self.drop_reference(was, &k.name);
         }
-        let kept_check = |k: &Check| after.checks.iter().any(|a| a == k);
+        let same_check = |a: &Check, b: &Check| {
+            (&a.name, &a.expression) == (&b.name, &b.expression) && (!a.unchecked || b.unchecked)
+        };
+        let kept_check = |k: &Check| after.checks.iter().any(|a| a.was == k.was && same_check(a, k));
         for k in before.checks.iter().filter(|k| !kept_check(k)) {
             let n = self.n(&k.name);
             self.alter(was, &format!("DROP CONSTRAINT {n}"));
@@ -1274,7 +1362,7 @@ impl Writer<'_> {
             if from != to {
                 let (s, now) = (self.n(to), beside(was, new));
                 match self.kind {
-                    Kind::Postgres => self.alter(&now, &format!("SET SCHEMA {s}")),
+                    Kind::Postgres | Kind::Nucleus => self.alter(&now, &format!("SET SCHEMA {s}")),
                     Kind::Sqlserver => {
                         let n = self.n(&now);
                         self.put(format!("ALTER SCHEMA {s} TRANSFER {n}"));
@@ -1368,14 +1456,31 @@ impl Writer<'_> {
                 }
             }
         }
-        for c in after.checks.iter().filter(|c| !before.checks.contains(c)) {
+        for c in &after.checks {
+            if let Some(o) = before.checks.iter().find(|o| o.was == c.was && same_check(c, o)) {
+                if o.unchecked && !c.unchecked {
+                    self.validate(t, &c.name);
+                }
+                continue;
+            }
             let what = self.named(&c.name, &format!("CHECK ({})", c.expression.trim()));
-            self.alter(t, &format!("ADD {what}"));
+            self.alter(t, &format!("ADD {what}{}", if c.unchecked { " NOT VALID" } else { "" }));
         }
         for k in &after.foreign_keys {
-            if aside.contains(&k.was) || !foreign.iter().any(|o| o.was == k.was && same(o, k)) {
+            let old =
+                foreign.iter().find(|o| o.was == k.was && same(k, o)).filter(|_| !aside.contains(&k.was));
+            let Some(o) = old else {
                 let what = self.reference(k);
-                self.alter(t, &format!("ADD {what}"));
+                self.alter(t, &format!("ADD {what}{}", if k.unchecked { " NOT VALID" } else { "" }));
+                continue;
+            };
+            if o.late != k.late {
+                let n = self.n(&k.name);
+                let how = if k.late.is_empty() { " NOT DEFERRABLE" } else { late(&k.late) };
+                self.alter(t, &format!("ALTER CONSTRAINT {n}{how}"));
+            }
+            if o.unchecked && !k.unchecked {
+                self.validate(t, &k.name);
             }
         }
         if before.comment != after.comment {

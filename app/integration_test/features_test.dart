@@ -49,10 +49,12 @@ import 'package:workbench/result_chart.dart';
 import 'package:workbench/results.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/routines.dart';
+import 'package:workbench/schedules.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/watch.dart';
 import 'package:workbench/dashboard.dart';
+import 'package:workbench/databases.dart';
 import 'package:workbench/timed.dart';
 import 'package:workbench/ui.dart' hide fail;
 import 'package:workbench/words.dart';
@@ -973,6 +975,23 @@ void main() {
     expect(app.log.any((e) => e.sql.contains('secret')), isFalse);
     await t.tap(find.text('anna'));
     await t.pumpUntilSettled();
+    // The last administrator who can log in stays one.
+
+    await t.tap(find.text('Administrator'));
+    await t.pump();
+    await reach(find.text('Save…'));
+    await t.tap(find.text('Save…'));
+    await sure('Apply', 'SUPERUSER');
+    await t.until('the notice', () => find.textContaining('the last administrator').evaluate().isNotEmpty);
+    expect(t.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.delete_outline)).onPressed, isNull);
+
+    await server.change({'what': 'create', 'name': 'bea', 'password': 'x', 'login': true, 'superuser': true}, ['bea']);
+    Navigator.of(t.element(find.byType(RolePage))).pop();
+    await t.pumpUntilSettled();
+    await t.until('the other', () => find.text('bea').evaluate().isNotEmpty);
+    await t.tap(find.text('anna'));
+    await t.pumpUntilSettled();
+    expect(find.textContaining('the last administrator'), findsNothing);
     await reach(find.text('Add'));
     await t.tap(find.text('Add'));
     await t.pumpUntilSettled();
@@ -1033,6 +1052,11 @@ void main() {
     themeMode.value = ThemeMode.system;
     await t.app.load();
     expect(themeMode.value, ThemeMode.light);
+    // Chosen while the settings are still being read: it stays.
+    final read = t.app.load();
+    await t.app.setTheme(ThemeMode.dark);
+    await read;
+    expect(themeMode.value, ThemeMode.dark);
     await t.app.setTheme(ThemeMode.system);
   });
 
@@ -2594,6 +2618,119 @@ void main() {
     await t.pumpUntilSettled();
   });
 
+  testWidgets('A database is made, entered, closed to others and dropped', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
+    final w = t.workspace;
+    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+    await t.run('DROP DATABASE IF EXISTS "wbd one" WITH (FORCE)');
+    await t.run('DROP DATABASE IF EXISTS "wbd two" WITH (FORCE)');
+    await t.run('DROP ROLE IF EXISTS wbd_in');
+    await t.run('CREATE ROLE wbd_in LOGIN');
+
+    Future<void> list() async {
+      ServerPage.show(t.element(find.byType(Home)), app, t.workspace).ignore();
+      await t.pumpUntilSettled();
+      final page = t.state<ServerPageState>(find.byType(ServerPage));
+      await t.until('the server', () => page.server.databaseRules != null);
+      page.go('Databases');
+      await t.pump();
+      await t.until('the list', () => find.text('postgres').evaluate().isNotEmpty);
+    }
+
+    Future<void> sure(String button, String shown) async {
+      Finder asked() => find.descendant(of: find.byType(AlertDialog), matching: find.textContaining(shown));
+      await t.until('what is asked: $shown', () => asked().evaluate().isNotEmpty);
+      await t.pumpUntilSettled();
+      await t.tap(find.widgetWithText(FilledButton, button));
+      await t.until('its end', () => find.byType(AlertDialog).evaluate().isEmpty);
+      await t.pumpUntilSettled();
+    }
+
+    Future<void> tapOn(Finder f) async {
+      ScaffoldMessenger.of(t.element(find.byType(DatabasePage))).clearSnackBars();
+      await t.scrollUntilVisible(
+        f,
+        120,
+        scrollable: find.descendant(of: find.byType(DatabasePage), matching: find.byType(Scrollable)).first,
+      );
+      await t.pumpUntilSettled();
+      await t.tap(f);
+      await t.pumpUntilSettled();
+    }
+
+    await list();
+    expect(find.textContaining('this one'), findsOneWidget);
+    await t.tap(find.text('New database'));
+    await t.pumpUntilSettled();
+    await t.tap(find.text('Create…'));
+    await t.pump();
+    expect(find.text('It needs a name.'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'wbd one');
+    await tapOn(find.widgetWithText(ChoiceChip, 'Only those chosen'));
+    await t.until('the roles', () => find.widgetWithText(FilterChip, 'wbd_in').evaluate().isNotEmpty);
+    await tapOn(find.widgetWithText(FilterChip, 'wbd_in'));
+    await t.tap(find.text('Create…'));
+    await sure('Apply', 'REVOKE CONNECT, TEMPORARY ON DATABASE "wbd one" FROM PUBLIC');
+    await t.until('the new one', () => find.text('wbd one').evaluate().isNotEmpty);
+
+    // Entered with the same login; another page of it is in it too.
+    await t.tap(
+      find.descendant(of: find.widgetWithText(ListTile, 'wbd one'), matching: find.byTooltip('A page in it')),
+    );
+    await t.until('a page in it', () => app.active != w && app.active?.linkState == 'ready');
+    await t.pumpUntilSettled();
+    expect(find.byType(ServerPage), findsNothing);
+    final there = app.active!;
+    expect(there.title, 'Postgres · wbd one');
+    await t.run('CREATE TABLE here (id int)');
+    expect(there.sameDatabase(w), isFalse);
+    final more = app.another(there);
+    await t.until('another', () => more.linkState == 'ready' && more.tables.any((x) => x.name == 'here'));
+    app
+      ..close(more)
+      ..close(there)
+      ..show(w);
+    await t.pumpUntilSettled();
+
+    await list();
+    await t.tap(find.text('wbd one'));
+    await t.pumpUntilSettled();
+    await t.until('who may enter', () => find.text('wbd_in').evaluate().isNotEmpty);
+    final everybody = find.ancestor(of: find.text('everybody'), matching: find.byType(Wrap)).first;
+    await tapOn(find.descendant(of: everybody, matching: find.widgetWithText(FilterChip, 'Enter')));
+    await sure('Apply', 'GRANT CONNECT ON DATABASE "wbd one" TO PUBLIC');
+    await t.until('everybody', () => find.textContaining('Everybody who can log in').evaluate().isNotEmpty);
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'wbd two');
+    await t.enterText(find.widgetWithText(TextField, 'Most connections at once'), '7');
+    await t.tap(find.text('Save…'));
+    await sure('Apply', 'RENAME TO "wbd two"');
+    await t.until('its new name', () => find.text('wbd two').evaluate().isNotEmpty);
+    expect(find.textContaining('of 7'), findsOneWidget);
+
+    await t.tap(find.text('wbd two'));
+    await t.pumpUntilSettled();
+    await t.tap(find.byTooltip('Drop'));
+    await t.pumpUntilSettled();
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Go on…')).onPressed, isNull);
+    await t.enterText(find.widgetWithText(TextField, 'Type its name to drop it'), 'wbd two');
+    await t.pump();
+    await t.tap(find.widgetWithText(FilledButton, 'Go on…'));
+    await sure('Drop', 'DROP DATABASE "wbd two"');
+    await t.until('it gone', () => find.byType(DatabasePage).evaluate().isEmpty);
+    await t.until('the list without it', () => find.text('wbd two').evaluate().isEmpty);
+    Navigator.of(t.element(find.byType(ServerPage))).pop();
+    await t.pumpUntilSettled();
+    await t.run('DROP ROLE wbd_in');
+    app.close(w);
+    await t.pump();
+  });
+
   testWidgets('Tables of several schemas are planned together', skip: jdbc.isEmpty, (t) async {
     await start(t);
     final app = t.state<HomeState>(find.byType(Home)).app;
@@ -2646,6 +2783,25 @@ void main() {
     page.move(page.plan.of('part')!, 'wbp_a');
     await t.pumpUntilSettled();
     expect(page.plan.of('part')!.relations.single['to_schema'], 'wbp_b');
+    // It waits for the end, and is not asked of the rows there are.
+    ScaffoldMessenger.of(t.element(find.byType(DesignerPage))).clearSnackBars();
+    page.line = 0;
+    page.change(() {});
+    await t.pumpUntilSettled();
+    if (find.text('Properties…').evaluate().isNotEmpty) await t.tap(find.text('Properties…'));
+    await t.pumpUntilSettled();
+    await t.reach(find.text('At once').last);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('When the transaction ends (deferred)').last);
+    await t.pumpUntilSettled();
+    await t.reach(find.text('Existing rows too'));
+    await t.pumpUntilSettled();
+    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
+      Navigator.pop(t.element(find.byType(BottomSheet)));
+      await t.pumpUntilSettled();
+    }
+    final late = page.plan.of('part')!.relations.single;
+    expect((late['late'], late['unchecked']), ('deferred', true));
     page.apply().ignore();
     await t.until('what is to be done', () => find.text('Apply…').hitTestable().evaluate().isNotEmpty);
     await t.pumpUntilSettled();
@@ -2655,6 +2811,14 @@ void main() {
     await t.until('them', () => w.tables.any((x) => x.path == 'wbp_a.part'));
     await t.pumpUntilSettled();
     expect(w.tables.map((x) => x.path), containsAll(['wbp_a.part', 'wbp_b.whole', 'wbp_b.thing']));
+    final there = await Core.slow({
+      'op': 'drawing',
+      'conn': w.conn,
+      'schema': w.schema,
+      'schemas': ['wbp_a', 'wbp_b'],
+    }) as Map<String, dynamic>;
+    final kept = ((there['tables'] as List).firstWhere((x) => x['name'] == 'part')['foreign_keys'] as List).single;
+    expect((kept['late'], kept['unchecked']), ('deferred', true));
     Navigator.pop(t.element(find.byType(DesignerPage)));
     await t.pumpUntilSettled();
     await t.run('DROP SCHEMA wbp_a CASCADE');
@@ -2742,6 +2906,72 @@ void main() {
     expect(ran.sql.text.trim(), 'SELECT * FROM price(200);');
     expect(ran.rows, 1);
     await t.run('DROP SCHEMA wbf CASCADE');
+  });
+
+  testWidgets('What runs by the clock is made, changed, switched and dropped', skip: jdbc.isEmpty, (t) async {
+    await start(t);
+    final app = t.state<HomeState>(find.byType(Home)).app;
+    final d = await Core.slow({
+      'op': 'driver_add',
+      'files': [jar],
+    }) as Map<String, dynamic>;
+    // One without pg_cron says what is missing; one with it does it all.
+    const cron = String.fromEnvironment('CRON');
+    for (final url in [jdbc, if (cron.isNotEmpty) cron]) {
+      app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': url, 'user': 'wb'});
+      final w = t.workspace;
+      await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty && w.design != null);
+      SchedulesPage.show(t.element(find.byType(Home)), app, w).ignore();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      final page = t.state<SchedulesPageState>(find.byType(SchedulesPage));
+      await t.until('them', () => page.all != null || page.error != null);
+      await t.pumpUntilSettled();
+      expect(page.error, isNull);
+      if (url != cron) {
+        expect(find.textContaining('pg_cron'), findsOneWidget);
+        await t.pageBack();
+        await t.pumpUntilSettled();
+        continue;
+      }
+      Schedule? mine() => page.all!.where((s) => s.name == 'wba_night').firstOrNull;
+      if (mine() case final old?) {
+        await Core.slow({
+          'op': 'schedule_apply',
+          'conn': w.conn,
+          'schema': w.schema,
+          'what': 'drop',
+          'schedule': old.json,
+        });
+      }
+      page.edit().ignore();
+      await t.pumpUntilSettled();
+      final fields = find.descendant(of: find.byType(ScheduleForm), matching: find.byType(TextField));
+      await t.enterText(fields.at(0), 'wba_night');
+      await t.enterText(fields.at(1), '61 * * * *');
+      await t.pumpUntilSettled();
+      expect(find.byType(Wrong), findsOneWidget);
+      await t.enterText(fields.at(1), '30 2 * * mon');
+      await t.enterText(fields.at(2), 'SELECT 1;');
+      await t.pumpUntilSettled();
+      expect(find.textContaining('02:30'), findsOneWidget);
+      await t.tap(find.widgetWithText(FilledButton, 'Save'));
+      await t.until('it is there', () => mine() != null);
+      await t.pumpUntilSettled();
+      expect((mine()!.says, mine()!.sql, mine()!.on), ('30 2 * * mon', 'SELECT 1', true));
+      expect(mine()!.next, endsWith('02:30'));
+
+      page.turn(mine()!, false).ignore();
+      await t.pumpUntilSettled();
+      await t.tap(find.widgetWithText(FilledButton, 'Switch off'));
+      await t.until('it is off', () => mine()!.on == false);
+      await t.pumpUntilSettled();
+      page.drop(mine()!).ignore();
+      await t.pumpUntilSettled();
+      await t.tap(find.widgetWithText(FilledButton, 'Drop'));
+      await t.until('it is gone', () => mine() == null);
+      await t.pumpUntilSettled();
+    }
   });
 
   testWidgets('what a relation is: its name, kind, direction and rules', (t) async {

@@ -474,6 +474,7 @@ fn translated(
             was: None,
             name: format!("{}_{}_check", d.name, c.name),
             expression: c.check.clone(),
+            ..design::Check::default()
         });
         d.checks.extend(own.collect::<Vec<_>>());
     }
@@ -582,7 +583,7 @@ fn translated(
             continue;
         };
         let mut one = table.clone();
-        one.checks = vec![design::Check { name: f(&c.name), expression: e, was: None }];
+        one.checks = vec![design::Check { name: f(&c.name), expression: e, ..design::Check::default() }];
         later.push((format!("the check {}", c.name), one));
     }
     for k in &d.foreign_keys {
@@ -596,8 +597,12 @@ fn translated(
             columns: all(&k.columns),
             to: there.name,
             to_columns: all(&k.to_columns),
+            late: if rules.late { k.late.clone() } else { String::new() },
             ..design::Reference::default()
         };
+        if !k.late.is_empty() && !rules.late {
+            notes.push(format!("{}: it is looked at at once, not when a transaction ends", k.name));
+        }
         for (what, a, can, into) in [
             ("deleted", &k.on_delete, &rules.on_delete, &mut n.on_delete),
             ("changed", &k.on_update, &rules.on_update, &mut n.on_update),

@@ -84,7 +84,7 @@ fn several(s: &mut dyn Session) {
     entry.foreign_keys.push(relation("customer_id", "wbd_shop", "customer"));
     let mut order = table("wbd_shop", "orders", vec![id(), column("customer_id", int, false)]);
     order.foreign_keys.push(relation("customer_id", "", "customer"));
-    let plan = Drawing {
+    let mut plan = Drawing {
         schemas: schemas.clone(),
         // The same name in both, and nothing in the order it is needed in.
         tables: vec![
@@ -103,6 +103,9 @@ fn several(s: &mut dyn Session) {
             view("wbd_shop", "names", "SELECT c.id, c.name FROM wbd_shop.customer c"),
         ],
     };
+    // Where there are only kept ones, those.
+    let kept = !rules.views.contains(&"view");
+    plan.views.iter_mut().for_each(|v| v.materialized = kept);
     let look = |s: &mut dyn Session, plan: &Drawing, only: Option<&[String]>| {
         let there = drawing::read(s, kind, &schemas).unwrap();
         drawing::compare(kind, &syntax, plan, &there, &home, only).unwrap_or_else(|e| panic!("{kind:?}: {e}"))
@@ -203,6 +206,23 @@ fn one(s: &mut dyn Session) {
 #[test]
 fn nucleus() {
     one(&mut Nucleus::local(":memory:", "cache=16MB").unwrap());
+    // One newer than the engine in here: `host:port`.
+    if let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") {
+        let (host, port) = at.split_once(':').unwrap();
+        let mut n = Nucleus::connect(
+            host,
+            port.parse().unwrap(),
+            "nucleus",
+            Some("nucleus".into()),
+            "nucleus",
+            Some(false),
+            &Certificates::default(),
+            None,
+        )
+        .unwrap();
+        one(&mut n);
+        several(&mut n);
+    }
 }
 
 #[test]

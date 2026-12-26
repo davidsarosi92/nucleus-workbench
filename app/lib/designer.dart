@@ -1525,6 +1525,17 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
               for (final a in (_rules[rule] as List).cast<String>())
                 if (a != 'set null' || !keyed) a: ruleText(a),
             }, (a) => change(() => plan.setRule(t, k, rule, a))),
+        if (_rules['late'] == true) ...[
+          choice(tr('When it is checked'), k['late'] as String? ?? '', lateTexts(), (a) => change(() => setLate(k, a))),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(tr('Existing rows too')),
+            subtitle: Text(tr('Off: only new and changed rows are checked')),
+            value: k['unchecked'] != true,
+            onChanged: (on) => change(() => setUnchecked(k, !on)),
+          ),
+        ],
         Wrap(
           spacing: 8,
           children: [

@@ -170,6 +170,41 @@ fn drop_all(s: &mut dyn Session, kind: Kind) {
     }
 }
 
+/// What the rows there do not meet comes after them, and still says so.
+fn unmet(s: &mut dyn Session, path: &PathBuf) {
+    let wipe = |s: &mut dyn Session| {
+        for t in ["bk_y", "bk_x"] {
+            drop(s.run(&format!("DROP TABLE {t}"), &mut All::default()));
+        }
+    };
+    wipe(s);
+    for sql in [
+        "CREATE TABLE bk_x (id int PRIMARY KEY)",
+        "CREATE TABLE bk_y (id int PRIMARY KEY, x int)",
+        "INSERT INTO bk_y VALUES (1, 7)",
+        "ALTER TABLE bk_y ADD CONSTRAINT bk_few CHECK (x < 5) NOT VALID",
+        "ALTER TABLE bk_y ADD CONSTRAINT bk_late FOREIGN KEY (x) REFERENCES bk_x (id) \
+         DEFERRABLE INITIALLY DEFERRED NOT VALID",
+    ] {
+        ask(s, sql);
+    }
+    let mine = |s: &mut dyn Session| {
+        read(s, Kind::Postgres).unwrap().into_iter().find(|t| t.name == "bk_y").unwrap()
+    };
+    let before = mine(s);
+    let pick = ["bk_x", "bk_y"].map(|t| (String::new(), t.to_string())).to_vec();
+    for there in [There::Fail, There::Keep] {
+        let how = Choice { tables: Some(pick.clone()), there, ..Choice::default() };
+        backup(s, Kind::Postgres, "", path, &how, &Default::default()).unwrap();
+        wipe(s);
+        let r = run(s, Some(Kind::Postgres), path, false, &Default::default()).unwrap();
+        assert!(r.error.is_none(), "{r:?}\n{}", std::fs::read_to_string(path).unwrap());
+        assert_eq!(mine(s), before);
+        assert_eq!(ask(s, "SELECT x FROM bk_y"), ["7|"]);
+    }
+    wipe(s);
+}
+
 /// Values given for a query's parameters are what the row has.
 fn asked(s: &mut dyn Session, kind: Kind) {
     let given: Vec<Param> = [
@@ -562,6 +597,9 @@ fn backups() {
                 s.choose_schema("bk_own").unwrap();
             }
             there_and_back(&mut *s, None, &dir.join(format!("{n}.sql")));
+            if kind == Kind::Postgres {
+                unmet(&mut *s, &dir.join(format!("{n}-unmet.sql")));
+            }
             if !matches!(kind, Kind::Sqlserver | Kind::Oracle) {
                 schemas(&mut *s, kind, &dir.join(format!("{n}-two.sql")));
             }
@@ -569,4 +607,69 @@ fn backups() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One schema of several, on a nucleus newer than the engine in here
+/// (`WORKBENCH_TEST_NEWER`, `host:port`): the file names none and goes into
+/// another, with its relations, its counting and its view.
+#[test]
+fn one_schema_into_another() {
+    let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") else { return };
+    let (host, port) = at.split_once(':').unwrap();
+    let open = || {
+        let n = "nucleus";
+        let files = wb_core::driver::Certificates::default();
+        let pass = Some(n.to_string());
+        Nucleus::connect(host, port.parse().unwrap(), n, pass, n, Some(false), &files, None).unwrap()
+    };
+    let mut s = open();
+    for n in ["bk_from", "bk_into"] {
+        let _ = s.run(&format!("DROP SCHEMA IF EXISTS {n} CASCADE"), &mut All::default());
+        ask(&mut s, &format!("CREATE SCHEMA {n}"));
+    }
+    s.choose_schema("bk_from").unwrap();
+    for sql in [
+        "CREATE TYPE bk_from.mood AS ENUM ('good', 'bad')",
+        "CREATE SEQUENCE bk_from.numbers",
+        "CREATE TABLE bk_from.boss (id int PRIMARY KEY DEFAULT nextval('bk_from.numbers'), m bk_from.mood)",
+        "CREATE TABLE bk_from.worker (id int PRIMARY KEY, boss int CONSTRAINT to_boss REFERENCES bk_from.boss (id))",
+        "CREATE INDEX by_boss ON bk_from.worker (boss)",
+        "INSERT INTO bk_from.boss (m) VALUES ('good'), ('bad')",
+        "INSERT INTO bk_from.worker VALUES (1, 2)",
+        "ALTER TABLE bk_from.worker ADD CONSTRAINT late FOREIGN KEY (boss) REFERENCES bk_from.boss (id) \
+           DEFERRABLE INITIALLY DEFERRED NOT VALID",
+        "ALTER TABLE bk_from.worker ADD CONSTRAINT few CHECK (boss < 2) NOT VALID",
+        "CREATE MATERIALIZED VIEW bk_from.busy AS SELECT boss, count(*) AS n FROM bk_from.worker GROUP BY boss",
+    ] {
+        ask(&mut s, sql);
+    }
+    let dir = std::env::temp_dir().join(format!("wb-schema-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("one.sql");
+    let r = backup(&mut s, Kind::Nucleus, "", &p, &Choice::default(), &Default::default()).unwrap();
+    assert_eq!((r.tables, r.rows), (2, 3), "{r:?}");
+    let file = std::fs::read_to_string(&p).unwrap();
+    assert!(!file.contains("bk_from"), "{file}");
+    s.choose_schema("bk_into").unwrap();
+    let r = run(&mut s, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap();
+    assert!(r.error.is_none(), "{r:?}\n{file}");
+    // The other schema's type by both names, this one's by its own.
+    let types = wb_core::types::read(&mut s, Kind::Nucleus).unwrap();
+    for n in ["mood", "bk_from.mood"] {
+        assert!(types.iter().any(|t| t.name == n), "{n}: {types:?}");
+    }
+    let there = read(&mut s, Kind::Nucleus).unwrap();
+    let worker = there.iter().find(|t| t.name == "worker").unwrap();
+    assert_eq!((worker.foreign_keys.len(), worker.indexes.len()), (2, 1), "{worker:?}\n{file}");
+    assert!(worker.foreign_keys.iter().any(|k| k.late == "deferred" && k.unchecked), "{worker:?}");
+    assert!(worker.checks.iter().any(|c| c.unchecked), "{worker:?}\n{file}");
+    assert_eq!((&*worker.foreign_keys[0].to_schema, &*worker.foreign_keys[0].to), ("", "boss"));
+    assert_eq!(ask(&mut s, "SELECT boss, n FROM bk_into.busy"), ["2|1|"]);
+    ask(&mut s, "INSERT INTO bk_into.boss (m) VALUES ('good')");
+    assert_eq!(ask(&mut s, "SELECT max(id) FROM bk_into.boss"), ["3|"], "{file}");
+    assert_eq!(ask(&mut s, "SELECT max(id) FROM bk_from.boss"), ["2|"]);
+    for n in ["bk_from", "bk_into"] {
+        ask(&mut s, &format!("DROP SCHEMA {n} CASCADE"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

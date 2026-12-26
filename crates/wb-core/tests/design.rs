@@ -18,6 +18,24 @@ fn everywhere() {
     let all = std::env::var("WORKBENCH_TEST_DESIGN").unwrap_or_default();
     std::thread::scope(|s| {
         s.spawn(|| works(&mut Nucleus::shared(":memory:design", "cache=16MB", None).unwrap()));
+        // One newer than the engine in here: `host:port`.
+        if let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") {
+            s.spawn(move || {
+                let (host, port) = at.split_once(':').unwrap();
+                let mut n = Nucleus::connect(
+                    host,
+                    port.parse().unwrap(),
+                    "nucleus",
+                    Some("nucleus".into()),
+                    "nucleus",
+                    Some(false),
+                    &Certificates::default(),
+                    None,
+                )
+                .unwrap();
+                works(&mut n);
+            });
+        }
         for (i, one) in all.split_whitespace().enumerate() {
             let p: Vec<String> = one.split('|').map(Into::into).collect();
             s.spawn(move || {
@@ -60,6 +78,7 @@ fn quoted_check(s: &mut dyn Session, kind: Kind) {
             was: None,
             name: "wbd_q".into(),
             expression: r"k not in ('it''s', 'a\\b')".into(),
+            ..Check::default()
         }],
         ..TableDesign::default()
     };
@@ -113,9 +132,83 @@ fn to(s: &mut dyn Session, kind: Kind, before: Option<&TableDesign>, after: Opti
     assert_eq!(s.txn(), Txn::Idle, "{kind:?}");
 }
 
+/// A relation that waits for the transaction's end, and one and a check that
+/// were not asked of the rows there are: told so, changed, and looked at.
+fn late(s: &mut dyn Session, kind: Kind) {
+    let mut run = |sql: &str| s.run(sql, &mut Nowhere).map(|_| ());
+    for t in ["wbd_late", "wbd_early"] {
+        _ = run(&format!("DROP TABLE {t}"));
+    }
+    run("CREATE TABLE wbd_early (id int PRIMARY KEY)").unwrap();
+    run("CREATE TABLE wbd_late (id int PRIMARY KEY, a int, b int)").unwrap();
+    run("INSERT INTO wbd_late VALUES (1, 7, 7)").unwrap();
+    let made = find(s, kind, "wbd_late");
+    let relation = |name: &str, column: &str| Reference {
+        name: name.into(),
+        columns: vec![column.into()],
+        to: "wbd_early".into(),
+        to_columns: vec!["id".into()],
+        ..Reference::default()
+    };
+    let mut new = made.clone();
+    new.foreign_keys = vec![
+        Reference { late: "deferred".into(), unchecked: true, ..relation("wbd_a", "a") },
+        Reference { unchecked: true, ..relation("wbd_b", "b") },
+    ];
+    new.checks = vec![Check { was: None, name: "wbd_c".into(), expression: "b < 5".into(), unchecked: true }];
+    to(s, kind, Some(&made), Some(&new));
+    let there = find(s, kind, "wbd_late");
+    let told = |t: &TableDesign| -> Vec<(String, bool)> {
+        t.foreign_keys.iter().map(|k| (k.late.clone(), k.unchecked)).collect()
+    };
+    assert_eq!(told(&there), [("deferred".into(), true), (String::new(), true)], "{kind:?}");
+    assert!(there.checks[0].unchecked && !there.checks[0].expression.contains("VALID"), "{there:?}");
+    // As it is there it is no change.
+    let plan = |s: &mut dyn Session, a: &TableDesign, b: &TableDesign| {
+        let all = read(s, kind).unwrap();
+        script(kind, &s.caps().syntax, &all, Some(a), Some(b)).unwrap().statements
+    };
+    assert!(plan(s, &there, &there).is_empty(), "{kind:?}");
+
+    // It waits: the row it refers to comes after it.
+    for sql in
+        ["BEGIN", "INSERT INTO wbd_late VALUES (2, 1, NULL)", "INSERT INTO wbd_early VALUES (1)", "COMMIT"]
+    {
+        s.run(sql, &mut Nowhere).unwrap_or_else(|e| panic!("{kind:?} {sql}: {e:?}"));
+    }
+    // The other way round for both; nothing is dropped for that.
+    let mut turned = there.clone();
+    turned.foreign_keys[0].late.clear();
+    turned.foreign_keys[1].late = "deferrable".into();
+    let sql = plan(s, &there, &turned);
+    assert!(sql.len() == 2 && sql.iter().all(|s| s.contains("ALTER CONSTRAINT")), "{sql:?}");
+    to(s, kind, Some(&there), Some(&turned));
+    let there = find(s, kind, "wbd_late");
+    assert_eq!(told(&there), [(String::new(), true), ("deferrable".into(), true)], "{kind:?}");
+
+    // Looked at, a row stops it, and all stays as it was; mended it goes.
+    let mut all = there.clone();
+    all.foreign_keys.iter_mut().for_each(|k| k.unchecked = false);
+    all.checks[0].unchecked = false;
+    let sql = plan(s, &there, &all);
+    assert!(sql.len() == 3 && sql.iter().all(|s| s.contains("VALIDATE CONSTRAINT")), "{sql:?}");
+    let out = apply(s, kind, Some(&there), Some(&all)).unwrap();
+    assert!(out.error.is_some() && find(s, kind, "wbd_late") == there, "{kind:?}: {out:?}");
+    s.run("UPDATE wbd_late SET a = 1, b = 1", &mut Nowhere).unwrap();
+    to(s, kind, Some(&there), Some(&all));
+    let there = find(s, kind, "wbd_late");
+    assert!(there.foreign_keys.iter().all(|k| !k.unchecked) && !there.checks[0].unchecked, "{there:?}");
+    for t in ["wbd_late", "wbd_early"] {
+        s.run(&format!("DROP TABLE {t}"), &mut Nowhere).unwrap();
+    }
+}
+
 fn works(s: &mut dyn Session) {
     let rules = s.caps().design.expect("it has a designer");
     let kind = rules.kind;
+    if rules.late {
+        late(s, kind);
+    }
     // Typed in small letters, there in capitals: written so to compare.
     let f = |n: &str| if kind == Kind::Oracle { n.to_uppercase() } else { n.to_string() };
     let ty = |i: usize| match kind {
@@ -173,7 +266,12 @@ fn works(s: &mut dyn Session) {
             Index { name: f("by_note"), columns: vec![f("note"), f("who")], ..Index::default() },
             Index { name: f("one_total"), columns: vec![f("total")], unique: true, ..Index::default() },
         ],
-        checks: vec![Check { was: None, name: f("positive"), expression: "total > 0".into() }],
+        checks: vec![Check {
+            was: None,
+            name: f("positive"),
+            expression: "total > 0".into(),
+            ..Check::default()
+        }],
         foreign_keys: vec![Reference {
             name: f("order_who"),
             columns: vec![f("who")],
@@ -259,7 +357,12 @@ fn works(s: &mut dyn Session) {
     // A failure in the middle: all or none, where the database can.
     let mut bad = changed.clone();
     bad.columns.push(column(&f("fine"), ty(0)));
-    bad.checks.push(Check { was: None, name: f("wrong"), expression: "nothing_like_this > 0".into() });
+    bad.checks.push(Check {
+        was: None,
+        name: f("wrong"),
+        expression: "nothing_like_this > 0".into(),
+        ..Check::default()
+    });
     let out = apply(s, kind, Some(&changed), Some(&bad)).unwrap();
     assert!(out.error.is_some() && out.at.is_some(), "{kind:?}: {out:?}");
     let fine = find(s, kind, "groups 2").columns.iter().any(|c| c.name == f("fine"));

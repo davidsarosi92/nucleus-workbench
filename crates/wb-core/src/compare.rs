@@ -42,8 +42,11 @@ fn follows(a: &str) -> &str {
     if a.is_empty() { "no action" } else { a }
 }
 
-fn relation(k: &Reference) -> (&[String], &str, &str, &[String], &str, &str) {
-    (&k.columns, &k.to_schema, &k.to, &k.to_columns, follows(&k.on_delete), follows(&k.on_update))
+type Relation<'a> = (&'a [String], &'a str, &'a str, &'a [String], &'a str, &'a str, &'a str, bool);
+
+fn relation(k: &Reference) -> Relation<'_> {
+    let does = (follows(&k.on_delete), follows(&k.on_update));
+    (&k.columns, &k.to_schema, &k.to, &k.to_columns, does.0, does.1, &k.late, k.unchecked)
 }
 
 /// `list`'s part that is the same as one of `there`, by its name first; one
@@ -142,9 +145,9 @@ fn aimed(
         &mut t.checks,
         &b.checks,
         |c| &c.name,
-        |a, b| a.expression == b.expression,
+        |a, b| a.expression == b.expression && a.unchecked == b.unchecked,
         |c, old| match old {
-            Some(o) if o.expression == c.expression => {
+            Some(o) if o.expression == c.expression && o.unchecked == c.unchecked => {
                 let name = renamed(&c.was, &c.name).unwrap_or_else(|| o.name.clone());
                 *c = o.clone();
                 c.name = name;
@@ -499,7 +502,7 @@ fn make_room(
     to: &[TableDesign],
 ) -> Vec<String> {
     let ((from, old), (schema, new)) = (parted(&t.name), parted(goes_to));
-    if kind != Kind::Postgres || from == schema {
+    if !matches!(kind, Kind::Postgres | Kind::Nucleus) || from == schema {
         return Vec::new();
     }
     let mut taken: HashSet<String> = to

@@ -34,6 +34,7 @@ import 'reaching.dart';
 import 'result_chart.dart';
 import 'results.dart';
 import 'routines.dart';
+import 'schedules.dart';
 import 'server.dart';
 import 'settings.dart';
 import 'status_bar.dart';
@@ -414,6 +415,8 @@ class MoreMenu extends StatelessWidget {
         PopupMenuItem(value: () => DesignerPage.show(context, app, w), child: Text(tr('Design a diagram…'))),
       if (routinesOf(w) != null)
         PopupMenuItem(value: () => RoutinesPage.show(context, app, w), child: Text(tr('Functions and triggers…'))),
+      if (schedulesOf(w) != null)
+        PopupMenuItem(value: () => SchedulesPage.show(context, app, w), child: Text(tr('Schedules…'))),
       if (w.design != null) PopupMenuItem(value: () => DesignPage.show(context, app, w), child: Text(tr('New table…'))),
       if (w.design != null)
         PopupMenuItem(value: () => ComparePage.show(context, app, w), child: Text(tr('Compare with another schema…'))),

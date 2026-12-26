@@ -15,10 +15,31 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   and relations go from one to another.  Applying makes the schemas first,
   then the tables, then the views.  A diagram file with views or schemas is
   not read by 0.5.2 and older.
+- **nucleus's schemas**, with a server that has them (0.5.0): one to work in is
+  chosen in the bar, diagrams and plans take several, a table moves from one
+  to another, and a backup of one goes into any other.  Older servers work as
+  before.
+- **When a relation is checked** — at once or when the transaction ends — and
+  whether it and a check hold for the rows already there (`DEFERRABLE`,
+  `NOT VALID`), in the table's form and in the designer: on PostgreSQL, and
+  on nucleus from 0.5.0.  A backup and a comparison of schemas keep them: in a
+  backup of a PostgreSQL they were lost.
+- A view of nucleus's gets new column names when its query is changed in the
+  designer: it held on to the old ones.
+- **A server's databases** (The server › Databases), of PostgreSQL, MySQL and
+  MariaDB: a page in another one with the same login, a new one with its
+  owner and who may enter, renamed, limited, closed to others, dropped by
+  typing its name.
+- nucleus's last administrator who can log in cannot be dropped or demoted on
+  the page of users: the server would be open to its default login again.
 - **Functions and triggers** on a page of their own (the Schema menu): what
   each is given and gives back, when a trigger runs, a switch to turn it off
   and on, a form to run a function or procedure, and one to make a trigger.
   PostgreSQL's event triggers are there too.
+- **Schedules**: what the database runs by the clock, on a page of its own.
+  MySQL's and MariaDB's events and PostgreSQL's `pg_cron` jobs are listed with
+  when they run next and how they went, made and changed by a form, switched
+  off and on.
 - A page opened beside another is in its schema even when it connects before
   its list of schemas is read.
 - A relation knows the schema of both its ends: with tables of the same name
@@ -26,6 +47,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   one.
 - A table named with its schema (`crm.customer`) completes that one's columns,
   where another schema has a table of that name.
+- A theme, a language or export settings chosen while the app was still
+  starting could be undone by what it was just reading.
 
 ## 0.5.2 — 2026-12-25
 

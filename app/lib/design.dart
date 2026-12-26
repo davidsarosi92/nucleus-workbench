@@ -42,6 +42,19 @@ String ruleText(String a) => switch (a) {
   _ => tr('Set the default'),
 };
 
+/// When a relation is looked at, by what the core calls it.
+Map<String, String> lateTexts() => {
+  '': tr('At once'),
+  'deferrable': tr('At once, or later if asked (deferrable)'),
+  'deferred': tr('When the transaction ends (deferred)'),
+};
+
+/// The usual is not written down: a relation read from the database has it
+/// so too, and is the same.
+void setLate(Json k, String late) => late.isEmpty ? k.remove('late') : k['late'] = late;
+
+void setUnchecked(Json k, bool on) => on ? k['unchecked'] = true : k.remove('unchecked');
+
 /// Something named that stands on columns: an index or a foreign key. Its
 /// columns are [DraftColumn]s, or texts where they are expressions.
 class DraftPart {
@@ -762,6 +775,16 @@ class DesignPageState extends State<DesignPage> {
                   (a) => k.json[field] = a,
                   width: 220,
                 ),
+            if (_rules['late'] == true) ...[
+              _choice(
+                tr('When it is checked'),
+                k.json['late'] as String? ?? '',
+                lateTexts(),
+                (a) => setLate(k.json, a),
+                width: 220,
+              ),
+              _existing(k.json),
+            ],
           ]),
         ),
       Align(
@@ -791,6 +814,14 @@ class DesignPageState extends State<DesignPage> {
     ];
   }
 
+  /// Whether the rows there are have to meet it, not only those to come.
+  Widget _existing(Json k) => _tick(
+    tr('Existing rows too'),
+    k['unchecked'] != true,
+    (on) => setUnchecked(k, !on),
+    why: tr('Off: only new and changed rows are checked'),
+  );
+
   List<Widget> _checks(Draft d) => [
     if (d.checks.isEmpty) Text(tr('Conditions every row has to meet, such as price > 0.')),
     for (final c in d.checks)
@@ -799,6 +830,7 @@ class DesignPageState extends State<DesignPage> {
         child: _card(what: 'check', drop: () => d.checks.remove(c), [
           _text(c, tr('Name'), c['name'] as String, (s) => c['name'] = s, width: 200, hint: tr('Made up if empty')),
           _text(c, tr('Condition'), c['expression'] as String, (s) => c['expression'] = s, width: 380),
+          if (_rules['late'] == true) _existing(c),
         ]),
       ),
     Align(

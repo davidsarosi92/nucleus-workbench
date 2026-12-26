@@ -455,7 +455,11 @@ class AppState extends ChangeNotifier {
   /// then out of date.
   int _connectionsRead = 0, _queriesRead = 0;
 
+  /// Set while [load] was reading: what it read is older.
+  final _newer = <String>{};
+
   Future<void> load() async {
+    _newer.clear();
     final (connections, kept) = (_connectionsRead, _queriesRead);
     try {
       final c = await Core.slow({'op': 'saved'}) as List;
@@ -472,10 +476,10 @@ class AppState extends ChangeNotifier {
       final k = await Core.slow({'op': 'setting', 'name': 'asks'});
       final p = await Core.slow({'op': 'setting', 'name': 'keeps_pages'});
       if (_disposed) return;
-      themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
-      if (g is String && g != language.value) await speak(g);
+      if (!_newer.contains('theme')) themeMode.value = ThemeMode.values.asNameMap()[m] ?? ThemeMode.system;
+      if (g is String && g != language.value && !_newer.contains('language')) await speak(g);
       if (_disposed) return;
-      if (e is Map) export = ExportOptions(e.cast());
+      if (e is Map && !_newer.contains('export')) export = ExportOptions(e.cast());
       if (kept == _queriesRead) queries = [for (final j in q) SavedQuery.of(j as Map<String, dynamic>)];
       if (a is Map) assistant = Assistant.of(a.cast());
       offers = o != false;
@@ -531,18 +535,21 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setExport(ExportOptions o) async {
+    _newer.add('export');
     export = o;
     notifyListeners();
     await Core.slow({'op': 'set_setting', 'name': 'export', 'value': o.values});
   }
 
   Future<void> setTheme(ThemeMode m) async {
+    _newer.add('theme');
     themeMode.value = m;
     notifyListeners();
     await Core.slow({'op': 'set_setting', 'name': 'theme', 'value': m.name});
   }
 
   Future<void> setLanguage(String l) async {
+    _newer.add('language');
     await speak(l);
     notifyListeners();
     await Core.slow({'op': 'set_setting', 'name': 'language', 'value': l});
@@ -592,8 +599,12 @@ class AppState extends ChangeNotifier {
   /// session of its own, so neither waits for the other.
   Workspace another(Workspace w, {String? branch}) {
     final b = branch ?? w._openedBranch;
-    return connect(w._name, target: w._target, saved: w._saved, branch: b);
+    return connect(w._name, target: w._target, saved: w._saved, branch: b, database: w._openedDatabase);
   }
+
+  /// As [reach], in another [database] of [w]'s server, with the same login.
+  Future<Reached> reachBeside(Workspace w, String database) =>
+      reach(w._name, target: w._target, saved: w._saved, database: database);
 
   /// A new page beside [of] with [text] in its editor, in the same [schema];
   /// nothing is run.
@@ -606,7 +617,7 @@ class AppState extends ChangeNotifier {
       w.removeListener(look);
       // Its own list may not be read yet; it is the same server's. What is run
       // after this is run in that schema: they are done one after another.
-      if (w.schema != wanted && there.contains(wanted)) {
+      if (w.schema != wanted && (schema != null || there.contains(wanted))) {
         scheduleMicrotask(() {
           if (!w._disposed) w.chooseSchema(wanted);
         });
@@ -629,8 +640,14 @@ class AppState extends ChangeNotifier {
 
   /// As [connect], but there is a page only once it is connected. Neither a
   /// page nor an error: it was given up.
-  Future<Reached> reach(String name, {Map<String, Object?>? target, String? saved, void Function(Workspace)? started}) {
-    final w = _make(name, target: target, saved: saved);
+  Future<Reached> reach(
+    String name, {
+    Map<String, Object?>? target,
+    String? saved,
+    String? database,
+    void Function(Workspace)? started,
+  }) {
+    final w = _make(name, target: target, saved: saved, database: database);
     final done = coming[w] = Completer();
     late final VoidCallback look;
     look = () {
@@ -665,8 +682,8 @@ class AppState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch}) {
-    final w = _add(name, target: target, saved: saved, branch: branch);
+  Workspace connect(String name, {Map<String, Object?>? target, String? saved, String? branch, String? database}) {
+    final w = _add(name, target: target, saved: saved, branch: branch, database: database);
     _give(w);
     active = w;
     notifyListeners();
@@ -674,19 +691,42 @@ class AppState extends ChangeNotifier {
     return w;
   }
 
-  Workspace _add(String name, {Map<String, Object?>? target, String? saved, String? branch, bool asleep = false}) {
-    final w = _make(name, target: target, saved: saved, branch: branch, asleep: asleep);
+  Workspace _add(
+    String name, {
+    Map<String, Object?>? target,
+    String? saved,
+    String? branch,
+    String? database,
+    bool asleep = false,
+  }) {
+    final w = _make(name, target: target, saved: saved, branch: branch, database: database, asleep: asleep);
     open.add(w);
     return w;
   }
 
-  Workspace _make(String name, {Map<String, Object?>? target, String? saved, String? branch, bool asleep = false}) {
-    final base = branch == null ? name : '$name · $branch';
+  Workspace _make(
+    String name, {
+    Map<String, Object?>? target,
+    String? saved,
+    String? branch,
+    String? database,
+    bool asleep = false,
+  }) {
+    final base = [name, ?database, ?branch].join(' · ');
     var title = base;
     for (var n = 2; open.followedBy(coming.keys).any((w) => w.title == title); n++) {
       title = '$base ($n)';
     }
-    return Workspace(this, name, title, target: target, saved: saved, branch: branch, asleep: asleep);
+    return Workspace(
+      this,
+      name,
+      title,
+      target: target,
+      saved: saved,
+      branch: branch,
+      database: database,
+      asleep: asleep,
+    );
   }
 
   void show(Workspace? w) {
@@ -728,19 +768,29 @@ class AppState extends ChangeNotifier {
 /// them. The core is asked for news while there may be some: ten times a
 /// second at work, once a second at rest.
 class Workspace extends ChangeNotifier {
-  Workspace(this._app, this._name, this.title, {this._target, this._saved, String? branch, bool asleep = false})
-    : _openedBranch = branch,
-      readOnly = _setting(_app, _target, _saved, 'read_only') == true,
-      mark = _setting(_app, _target, _saved, 'mark') as String?,
-      conn = Core.connect(
-        target: _target,
-        saved: _saved,
-        branch: branch,
-        later: asleep,
-        readOnly: _setting(_app, _target, _saved, 'read_only') == true,
-        temp: Directory.systemTemp.path,
-        memory: resultMemory,
-      ) {
+  Workspace(
+    this._app,
+    this._name,
+    this.title, {
+    this._target,
+    this._saved,
+    String? branch,
+    String? database,
+    bool asleep = false,
+  }) : _openedBranch = branch,
+       _openedDatabase = database,
+       readOnly = _setting(_app, _target, _saved, 'read_only') == true,
+       mark = _setting(_app, _target, _saved, 'mark') as String?,
+       conn = Core.connect(
+         target: _target,
+         saved: _saved,
+         branch: branch,
+         database: database,
+         later: asleep,
+         readOnly: _setting(_app, _target, _saved, 'read_only') == true,
+         temp: Directory.systemTemp.path,
+         memory: resultMemory,
+       ) {
     sql.addListener(_typed);
     poll();
   }
@@ -750,6 +800,9 @@ class Workspace extends ChangeNotifier {
   final Map<String, Object?>? _target;
   final String? _saved;
   final String? _openedBranch;
+
+  /// Another database of the server than the connection's own.
+  final String? _openedDatabase;
   final String title;
   final int conn;
 
@@ -951,7 +1004,11 @@ class Workspace extends ChangeNotifier {
   Map<String, Object?>? get target => _target ?? _app.saved.where((c) => c.id == _saved).firstOrNull?.target;
 
   bool sameDatabase(Workspace o) =>
-      _saved == o._saved && mapEquals(_target, o._target) && branch == o.branch && schema == o.schema;
+      _saved == o._saved &&
+      mapEquals(_target, o._target) &&
+      _openedDatabase == o._openedDatabase &&
+      branch == o.branch &&
+      schema == o.schema;
   late final sql = SqlController(conn);
   Map<String, dynamic>? link;
   List<DbTable> tables = [];

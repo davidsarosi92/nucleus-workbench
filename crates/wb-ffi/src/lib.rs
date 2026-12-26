@@ -23,8 +23,9 @@ use wb_core::session::{Conn, Limits, Link, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
-    admin, colour, compare, complete, design, diagram, drawing, edit, filter, guard, import, known, objects,
-    params, pretty, quality, routines, script, seed, sql, stats, tunnel, types, update,
+    admin, colour, compare, complete, databases, design, diagram, drawing, edit, filter, guard, import,
+    known, objects, params, pretty, quality, routines, schedules, script, seed, sql, stats, tunnel, types,
+    update,
 };
 use wb_core::{migrate, migrations};
 
@@ -234,6 +235,24 @@ fn on_branch(mut t: Target, branch: Option<&str>) -> Target {
     t
 }
 
+/// In another database of the same server, with the same login.
+fn in_database(mut t: Target, database: Option<&str>) -> Result<Target, Failure> {
+    if let (Some(d), Target::Jdbc { url, .. }) = (database, &mut t) {
+        *url = databases::beside(url, d)
+            .ok_or_else(|| Failure::new("another database cannot be told in this address"))?;
+    }
+    Ok(t)
+}
+
+/// The statements of a change of a role, or of a database.
+fn steps(kind: design::Kind, change: &Value) -> Result<Vec<admin::Step>, String> {
+    let wrong = |e: serde_json::Error| e.to_string();
+    if change["on"] == "databases" {
+        return databases::statements(kind, &serde_json::from_value(change.clone()).map_err(wrong)?);
+    }
+    admin::statements(kind, &serde_json::from_value(change.clone()).map_err(wrong)?)
+}
+
 fn kind_of(c: &Conn) -> Result<design::Kind, String> {
     c.status().caps.admin.map(|a| a.kind).ok_or_else(|| "this server cannot be looked after here".into())
 }
@@ -326,15 +345,16 @@ fn answer(q: &Value) -> Result<Value, String> {
     Ok(match text("op")? {
         "connect" => {
             let branch = q["branch"].as_str().map(str::to_string);
-            let of = move |t: Target| on_branch(t, branch.as_deref());
+            let database = q["database"].as_str().map(str::to_string);
+            let of = move |t: Target| in_database(on_branch(t, branch.as_deref()), database.as_deref());
             let opener: SharedOpener = if let Some(id) = q["saved"].as_str() {
                 // On the connection's thread: the keychain may ask the user.
                 let id = id.to_string();
-                Arc::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)))
+                Arc::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)?))
             } else {
                 let target: Target =
                     serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
-                let target = of(target);
+                let target = of(target).map_err(|e| e.message)?;
                 Arc::new(move || open(&target))
             };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
@@ -722,9 +742,19 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         // Tables designed: in a session of its own, off the UI's thread.
         "design" | "design_apply" | "create" | "compare_apply" | "types" | "objects" | "object_text"
-        | "object_drop" | "drawing" | "drawing_apply" | "routines" | "routine_switch" => {
-            if !matches!(text("op")?, "design" | "types" | "objects" | "object_text" | "drawing" | "routines")
-            {
+        | "object_drop" | "drawing" | "drawing_apply" | "routines" | "routine_switch" | "schedules"
+        | "schedule_history" | "schedule_apply" => {
+            if !matches!(
+                text("op")?,
+                "design"
+                    | "types"
+                    | "objects"
+                    | "object_text"
+                    | "drawing"
+                    | "routines"
+                    | "schedules"
+                    | "schedule_history"
+            ) {
                 may_write(number("conn")?)?;
             }
             let opener = app()
@@ -759,6 +789,16 @@ fn answer(q: &Value) -> Result<Value, String> {
                     json(&objects::definition(&mut *s, &given!("object")).map_err(|e| e.message)?)
                 }
                 "routines" => json(&routines::list(&mut *s).map_err(|e| e.message)?),
+                "schedules" => json(&schedules::list(&mut *s).map_err(|e| e.message)?),
+                "schedule_history" => {
+                    json(&schedules::history(&mut *s, q["id"].as_str()).map_err(|e| e.message)?)
+                }
+                "schedule_apply" => {
+                    let change: schedules::Change =
+                        serde_json::from_value(q.clone()).map_err(|e| e.to_string())?;
+                    let all = schedules::statements(kind, &caps.syntax, &change)?;
+                    json(&design::run(&mut *s, kind, &all, false))
+                }
                 "routine_switch" => {
                     let on = q["on"].as_bool().ok_or("on or off?")?;
                     let sql = routines::switched(kind, &caps.syntax, &given!("object"), on)?;
@@ -815,6 +855,17 @@ fn answer(q: &Value) -> Result<Value, String> {
                     json(&drawing::compare(kind, &caps.syntax, &plan, &there, home, only.as_deref())?)
                 }
             }
+        }
+        "cron_next" => json!(schedules::next(
+            text("line")?,
+            &text("now")?.replace('T', " "),
+            usize::try_from(number("most")?).unwrap_or(1).min(100)
+        )?),
+        "schedule_text" => {
+            let caps = conn()?.status().caps;
+            let kind = caps.design.ok_or("this database's schedules are not known here")?.kind;
+            let change: schedules::Change = serde_json::from_value(q.clone()).map_err(|e| e.to_string())?;
+            json!(schedules::statements(kind, &caps.syntax, &change)?)
         }
         // Written, not run.
         "routine_call" | "routine_switched" | "trigger_text" => {
@@ -954,18 +1005,26 @@ fn answer(q: &Value) -> Result<Value, String> {
                 Err(e) => json!({ "wrong": e }),
             }
         }
+        // What a server's databases have; null: they are not looked after here.
+        "database_rules" => json(&databases::abilities(kind_of(&*conn()?)?)),
+        "databases" | "database_entries" => {
+            let id = number("conn")?;
+            let kind = kind_of(&*conn()?)?;
+            let opener = app().openers.get(&id).cloned().ok_or("no such connection")?;
+            let mut s = opener().map_err(|e| e.message)?;
+            match q["name"].as_str() {
+                Some(name) => json(&databases::entries(&mut *s, kind, name).map_err(|e| e.message)?),
+                None => json(&databases::list(&mut *s, kind).map_err(|e| e.message)?),
+            }
+        }
         "admin_script" => {
-            let change: admin::Change =
-                serde_json::from_value(q["change"].clone()).map_err(|e| e.to_string())?;
-            let steps = admin::statements(kind_of(&*conn()?)?, &change)?;
+            let steps = steps(kind_of(&*conn()?)?, &q["change"])?;
             json!(steps.into_iter().map(|s| s.shown).collect::<Vec<_>>())
         }
         "admin_do" => {
             let c = conn()?;
             may_write(number("conn")?)?;
-            let change: admin::Change =
-                serde_json::from_value(q["change"].clone()).map_err(|e| e.to_string())?;
-            let steps = admin::statements(kind_of(&c)?, &change)?;
+            let steps = steps(kind_of(&c)?, &q["change"])?;
             for (i, s) in steps.iter().enumerate() {
                 ask(&c, &s.sql, 1).map_err(|e| match i {
                     0 => format!("{e}\n\nNothing was changed."),

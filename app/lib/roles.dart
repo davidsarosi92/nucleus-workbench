@@ -220,6 +220,17 @@ class RolePageState extends State<RolePage> {
   };
   List<Line>? _grants;
   String? _error;
+  late List<Line> _roles = widget.roles;
+
+  /// Nobody but this one is an administrator who can log in, where one must
+  /// stay.
+  bool get _last {
+    bool rules(Line r) => yes(r['superuser']) && yes(r['login']);
+    return _rules['last_admin'] == true &&
+        _role != null &&
+        rules(_role!) &&
+        !_roles.any((r) => r['name'] != _role!['name'] && rules(r));
+  }
 
   bool _was(String k) => _role == null ? k == 'login' && _account : yes(_role![k]);
 
@@ -245,6 +256,7 @@ class RolePageState extends State<RolePage> {
       final grants = await widget.server.ask({'grants_of': name});
       if (!mounted) return;
       setState(() {
+        _roles = roles;
         _role = roles.where((r) => r['name'] == name).firstOrNull ?? _role;
         _grants = grants;
         _error = null;
@@ -323,7 +335,7 @@ class RolePageState extends State<RolePage> {
     title: Text(label, style: const TextStyle(fontSize: 14)),
     subtitle: about == null ? null : Text(about),
     value: _on[key]!,
-    onChanged: (v) => setState(() => _on[key] = v),
+    onChanged: _last && const {'login', 'superuser'}.contains(key) ? null : (v) => setState(() => _on[key] = v),
   );
 
   @override
@@ -346,7 +358,7 @@ class RolePageState extends State<RolePage> {
         title: Text(name ?? (_account ? tr('New user') : tr('New role')), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (role != null && !yes(role['built_in']))
-            IconButton(tooltip: tr('Drop'), icon: const Icon(Icons.delete_outline), onPressed: _drop),
+            IconButton(tooltip: tr('Drop'), icon: const Icon(Icons.delete_outline), onPressed: _last ? null : _drop),
         ],
       ),
       bottomNavigationBar: editable
@@ -390,6 +402,12 @@ class RolePageState extends State<RolePage> {
                   ),
                   gap,
                 ],
+                if (_last)
+                  Hint(
+                    tr(
+                      'It is the last administrator who can log in: without one the server would let in anyone by its default login. Make another first.',
+                    ),
+                  ),
                 if (role != null && _account || roleOptions) _switch('login', tr('May log in')),
                 if (roleOptions) _switch('superuser', tr('Administrator'), about: tr('May do everything.')),
                 if (_rules['createrole'] == true) _switch('createrole', tr('May make users and roles')),

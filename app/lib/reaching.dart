@@ -41,6 +41,24 @@ class NoConnection extends StatelessWidget {
   );
 }
 
+/// A page in another [database] of [w]'s server, once it is connected.
+Future<void> openBeside(BuildContext context, AppState app, Workspace w, String database) async {
+  while (true) {
+    final (:page, :error) = await app.reachBeside(w, database);
+    if (page != null || error == null || !context.mounted) return;
+    final again = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(tr('No connection to “{0}”', [database])),
+        content: NoConnection(error),
+        actions: [cancelButton(context), MainButton(tr('Try again'), () => Navigator.pop(context, true))],
+      ),
+    );
+    if (again != true || !context.mounted) return;
+  }
+}
+
 /// A page on the [saved] connection or [target], once it is connected; if it
 /// cannot be, why, and what can be done.
 Future<void> openPage(

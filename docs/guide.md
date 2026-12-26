@@ -524,6 +524,11 @@ one.  The database stays as it is until you apply the plan.
 - **What a relation is**: click its line.  Beside the paper (on a phone under
   **Properties…**) are its name, its kind, whether a row can be without it,
   and what happens when the row it refers to is deleted or its key changes.
+  - On PostgreSQL and nucleus 0.5.0 also **when it is checked**: at once, or
+    when the transaction ends, so that rows referring to each other can come
+    in any order; and whether the **existing rows too**.  Off, a relation or a
+    check is added to a large table without reading it, and turned on later,
+    when the rows are looked at.
   - **One to one** makes its field unique; **Many to many** puts a table
     between the two instead.  At the line's ends a fork is many, a bar one.
   - **Turn it round** makes the other table refer to this one.
@@ -581,6 +586,27 @@ when a trigger runs.
 
 ![Functions and triggers](screenshots/desktop-routines.png)
 
+### Schedules
+
+**Schedules…** (the Schema menu, or ⋯) is what the database runs by itself,
+by the clock, whether the workbench runs or not: MySQL's and MariaDB's events,
+and PostgreSQL's jobs where its `pg_cron` extension is installed.
+
+- A line says when one runs, when it does next, how it went the last time and
+  what it runs.  The switch turns it off and on.
+- **New schedule…**: by a cron line, with the common ones to choose from and
+  the next five moments it means; every so many days, hours…; or once.  Which
+  of these there are depends on the database.
+- **What was run** lists the last 200 runs, with why one failed.  MySQL and
+  MariaDB do not keep this.
+- A server whose scheduler is switched off is said to be: none of its events
+  runs.
+
+The backups and exports the *workbench* makes by the clock are another thing:
+they run only while it does.
+
+![Schedules](screenshots/desktop-schedules.png)
+
 ## The server
 
 The pulse beside the filter of the tables, or ⌘⇧U.  It asks over a session
@@ -594,6 +620,14 @@ of its own, every two seconds while it is open.
   Where sessions wait for a lock, the one that holds them up is named, with
   a button to end it.
 - **Statements**: [what they cost](#what-statements-cost).
+- **Databases**: which there are, whose, how big, how many are connected; a
+  page in another of them with the same login, without typing a password.
+  A new one is made with its owner, and who may enter: everybody who can log
+  in to the server, as PostgreSQL has it, or only those chosen.  That can be
+  changed later, as can its name, owner and limit of connections.  To drop
+  one its name is typed.  Those you may not enter are marked.  In MySQL and
+  MariaDB a database is a schema: they are made and dropped here, and who may
+  enter is among a user's rights.
 - **Users and roles**: made, changed, dropped; members of roles; rights on
   a table or on all of a schema's, given and taken back.  The SQL is shown
   before it runs, the password in it is not, there or in the log.
@@ -601,6 +635,10 @@ of its own, every two seconds while it is open.
   deadlock, settings; of nucleus the audit log, access rules, tokens, row
   security, branches, replication, the cluster.  Tap a head to sort,
   double-click a cell to see it whole.
+
+![A server's databases](screenshots/desktop-databases.png)
+
+![One of them: its owner, its limit, who may enter](screenshots/desktop-database.png)
 
 ### What statements cost
 

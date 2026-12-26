@@ -13,41 +13,43 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:workbench/edits.dart';
-import 'package:workbench/cells.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/assistant.dart';
+import 'package:workbench/cells.dart';
 import 'package:workbench/compare.dart';
 import 'package:workbench/connections.dart';
 import 'package:workbench/core.dart';
 import 'package:workbench/costs.dart';
+import 'package:workbench/dashboard.dart';
+import 'package:workbench/databases.dart';
+import 'package:workbench/design.dart';
+import 'package:workbench/diagram.dart';
 import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
+import 'package:workbench/edits.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/model.dart';
-import 'package:workbench/design.dart';
-import 'package:workbench/diagram.dart';
 import 'package:workbench/notebook.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/queries.dart';
+import 'package:workbench/reaching.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
-import 'package:workbench/reaching.dart';
 import 'package:workbench/routines.dart';
+import 'package:workbench/schedules.dart';
 import 'package:workbench/server.dart';
 import 'package:workbench/settings.dart';
-import 'package:workbench/updates.dart';
 import 'package:workbench/similar.dart';
-import 'package:workbench/ui.dart';
-import 'package:workbench/tour.dart';
 import 'package:workbench/status_bar.dart' show small;
-import 'package:workbench/watch.dart';
-import 'package:workbench/dashboard.dart';
 import 'package:workbench/timed.dart';
+import 'package:workbench/tour.dart';
+import 'package:workbench/ui.dart';
+import 'package:workbench/updates.dart';
+import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
 
 import 'support.dart';
@@ -340,6 +342,43 @@ void main() {
         await t.pump(const Duration(milliseconds: 400));
         Navigator.pop(t.element(find.byType(RoutinesPage)));
         await t.pump(const Duration(milliseconds: 500));
+        SchedulesPage.show(t.element(find.byType(Home)), app, pg).ignore();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 500));
+        final timed = t.state<SchedulesPageState>(find.byType(SchedulesPage));
+        await t.until('them', () => timed.all != null);
+        Schedule clock(String name, String line, String sql, {bool on = true, String result = 'succeeded'}) =>
+            Schedule({
+              'name': name,
+              'id': name,
+              'when': {'how': 'cron', 'line': line},
+              'sql': sql,
+              'on': on,
+              'state': '',
+              'comment': '',
+              'zone': 'GMT',
+              'last': on ? '2026-12-26 03:00:00' : '',
+              'next': '',
+              'result': on ? result : '',
+            });
+        timed.show([
+          clock('close_the_month', '0 3 1 * *', 'CALL close_month(current_date - 1)'),
+          clock('old_drafts_gone', '30 2 * * 1-5', "DELETE FROM drafts WHERE made < now() - interval '90 days'"),
+          clock('refresh_totals', '*/15 * * * *', 'REFRESH MATERIALIZED VIEW totals', result: 'failed'),
+          clock('yearly_archive', '0 4 1 1 *', 'CALL archive()', on: false),
+        ]);
+        await t.pump(const Duration(milliseconds: 400));
+        await shot('schedules');
+        showDialog<void>(
+          context: t.element(find.byType(SchedulesPage)),
+          builder: (_) => ScheduleForm(pg, of: timed.all![1], zone: 'GMT'),
+        ).ignore();
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('schedule-change');
+        Navigator.pop(t.element(find.byType(ScheduleForm)));
+        await t.pump(const Duration(milliseconds: 400));
+        Navigator.pop(t.element(find.byType(SchedulesPage)));
+        await t.pump(const Duration(milliseconds: 500));
         for (final sql in [
           'DROP TRIGGER noted ON sales.invoices',
           'DROP TRIGGER not_deleted ON sales.invoices',
@@ -371,11 +410,22 @@ void main() {
         await shot('load');
         looked.go('Sessions');
         await shot('who-waits');
+        looked.go('Databases');
+        await t.pump();
+        await t.until('the databases', () => find.text('postgres').evaluate().isNotEmpty);
+        await shot('databases');
+        await t.tap(find.text('postgres').last);
+        await t.pump();
+        await t.until('who may enter', () => find.text('Who may enter').evaluate().isNotEmpty);
+        await shot('database');
+        Navigator.of(t.element(find.byType(DatabasePage))).pop();
+        await t.pump(const Duration(milliseconds: 500));
+        await t.until('it gone', () => find.byType(DatabasePage).evaluate().isEmpty);
         looked.go('Users and roles');
         await t.pump();
         await t.until('the roles', () => find.text('wb').evaluate().isNotEmpty);
         await shot('roles');
-        await t.tap(find.text('wb').last);
+        await t.tap(find.descendant(of: find.byType(RolesView), matching: find.text('wb')).last);
         await t.pump();
         await t.pump(const Duration(milliseconds: 500));
         await t.pump(const Duration(milliseconds: 500));

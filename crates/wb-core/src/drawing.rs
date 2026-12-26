@@ -46,8 +46,12 @@ pub struct Drawing {
 
 // ---------------------------------------------------------------- reading
 
-fn question(kind: Kind) -> &'static str {
+fn question(kind: Kind, several: bool) -> &'static str {
     match kind {
+        Kind::Nucleus if several => {
+            "SELECT schema_name, name, CASE kind WHEN 'view' THEN 'v' ELSE 'm' END, definition \
+             FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')"
+        }
         Kind::Nucleus => {
             "SELECT '', name, CASE kind WHEN 'view' THEN 'v' ELSE 'm' END, definition \
              FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')"
@@ -134,7 +138,8 @@ pub fn read(s: &mut dyn Session, kind: Kind, schemas: &[String]) -> Result<Drawi
         s.choose_schema(&home)?;
     }
     let own = if schemas.is_empty() { s.catalog()?.schema } else { home };
-    let mut rows = design::steady(s, kind, |s| texts(s, question(kind)))?;
+    let several = design::several(s);
+    let mut rows = design::steady(s, kind, |s| texts(s, question(kind, several)))?;
     if kind == Kind::Oracle {
         rows.append(&mut design::steady(s, kind, |s| texts(s, ORACLE_KEPT))?);
     }
@@ -160,6 +165,18 @@ pub fn read(s: &mut dyn Session, kind: Kind, schemas: &[String]) -> Result<Drawi
             head,
             sql,
         });
+    }
+    // nucleus always tells the columns' names; where they are the query's own
+    // they would hold on to it when it is changed.
+    if kind == Kind::Nucleus && out.views.iter().any(|v| !v.head.is_empty()) {
+        let all = s.catalog()?;
+        for v in &mut out.views {
+            let told = named_columns(&v.head, &syntax);
+            let own = columns(&v.sql, &all, &syntax);
+            if !told.is_empty() && told.iter().eq(own.iter().map(|c| &c.0)) {
+                v.head.clear();
+            }
+        }
     }
     out.views.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
     Ok(out)

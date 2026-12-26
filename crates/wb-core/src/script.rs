@@ -567,6 +567,51 @@ fn left_out(s: &mut dyn Session, sql: &str, notes: &mut Vec<String>) {
 }
 
 /// `CREATE … name` as `CREATE … IF NOT EXISTS name`.
+/// Those of the schema in use, a type of its own without the schema's name,
+/// as PostgreSQL tells it anyway.
+fn tables_here(s: &mut dyn Session, kind: Kind) -> Result<Vec<TableDesign>, Failure> {
+    let mut all = design::read(s, kind)?;
+    if kind == Kind::Nucleus && design::several(s) {
+        let (here, syntax) = (texts(s, "SELECT current_schema()")?.concat().concat(), s.caps().syntax);
+        for c in all.iter_mut().flat_map(|t| &mut t.columns) {
+            c.type_name = without(&c.type_name, &here, &syntax);
+        }
+    }
+    Ok(all)
+}
+
+/// nucleus's own words with `schema.` taken off: what is loaded into any
+/// schema names none.
+fn without(text: &str, schema: &str, syntax: &Syntax) -> String {
+    use crate::sql::Kind as T;
+    let tokens = crate::sql::tokens_in(text, syntax);
+    let word = |i: usize| tokens.get(i).map_or("", |t| &text[t.span.clone()]);
+    let written = syntax.name(schema);
+    let (mut out, mut at) = (String::new(), 0);
+    for (i, t) in tokens.iter().enumerate() {
+        let w = word(i);
+        if matches!(t.kind, T::Word | T::Quoted)
+            && w == written
+            && word(i + 1) == "."
+            && (i == 0 || word(i - 1) != ".")
+        {
+            out.push_str(&text[at..t.span.start]);
+            at = tokens[i + 1].span.end;
+        } else if t.kind == T::Text
+            && i > 1
+            && word(i - 1) == "("
+            && word(i - 2).eq_ignore_ascii_case("nextval")
+        {
+            let Some(rest) = w.strip_prefix(&format!("'{written}.")) else { continue };
+            out.push_str(&text[at..t.span.start]);
+            out.push('\'');
+            out.push_str(rest);
+            at = t.span.end;
+        }
+    }
+    out + &text[at..]
+}
+
 fn if_not_there(sql: &str) -> String {
     for word in ["TABLE ", "INDEX ", "SEQUENCE ", "MATERIALIZED VIEW "] {
         let at = sql.find(word).map(|i| i + word.len());
@@ -707,10 +752,34 @@ fn around(
     match kind {
         Kind::Nucleus => {
             // Its own words for everything it has, in an order that replays.
-            let words = texts(
+            let several = design::several(s);
+            let own =
+                if several { "WHERE schema_name = current_schema() AND kind <> 'foreign key'" } else { "" };
+            let mut words = texts(
                 s,
-                "SELECT kind, definition, name, table_name FROM nc_catalog.definitions ORDER BY position",
+                &format!(
+                    "SELECT kind, definition, name, table_name FROM nc_catalog.definitions {own} ORDER BY position"
+                ),
             )?;
+            if several {
+                let here = texts(s, "SELECT current_schema()")?.concat().concat();
+                for r in texts(
+                    s,
+                    "SELECT table_name, name, definition FROM nc_catalog.constraints \
+                     WHERE kind = 'foreign key' AND schema_name = current_schema() ORDER BY table_name, name",
+                )? {
+                    let sql = format!(
+                        "ALTER TABLE {} ADD CONSTRAINT {} {}",
+                        syntax.name(&r[0]),
+                        syntax.name(&r[1]),
+                        r[2]
+                    );
+                    words.push(vec!["foreign key".into(), sql, r[1].clone(), r[0].clone()]);
+                }
+                for r in &mut words {
+                    r[1] = without(&r[1], &here, syntax);
+                }
+            }
             // Views are of the schema: only with all of its tables.
             let views: Vec<String> =
                 words.iter().filter(|r| r[0] == "materialized view").map(|r| r[2].clone()).collect();
@@ -751,15 +820,22 @@ fn around(
                     }
                     "index" => a.after.extend(guard(piece(Part::Index, table, sql), name)),
                     "foreign key" => {
-                        let to = own
+                        let (place, to) = own
                             .and_then(|t| t.foreign_keys.iter().find(|k| k.name == name))
-                            .map_or(String::new(), |k| k.to.clone());
-                        if has("", &to) {
+                            .map_or(Default::default(), |k| (k.to_schema.clone(), k.to.clone()));
+                        if has(&place, &to) {
                             let mut p = piece(Part::Key, table, sql);
-                            p.tag.to = Some((String::new(), to));
+                            p.tag.to = Some((place, to));
                             a.after.extend(guard(p, name));
                         } else {
                             a.notes.push(lost(table, name, &to));
+                        }
+                    }
+                    // One that rows from before it may not meet.
+                    "constraint" => {
+                        for mut p in guard(piece(Part::Key, table, sql), name) {
+                            p.tag.part = Part::Other;
+                            a.after.push(p);
                         }
                     }
                     _ => a.after.push(piece(Part::Other, table, sql)),
@@ -775,17 +851,23 @@ fn around(
             // After the tables that use them.
             let at = a.before.iter().rposition(|p| p.tag.part == Part::Drop).map_or(0, |i| i + 1);
             a.before.splice(at..at, types);
+            let own = if several { " AND schema_name = current_schema()" } else { "" };
             for r in texts(
                 s,
-                "SELECT name, last_value, increment_by, owned_by FROM nc_catalog.sequences WHERE last_value IS NOT NULL",
+                &format!(
+                    "SELECT name, last_value, increment_by, owned_by FROM nc_catalog.sequences \
+                     WHERE last_value IS NOT NULL{own}"
+                ),
             )? {
-                let of = r[3].split('.').next().unwrap_or("").trim_matches('"');
+                // Its table and column, after a schema perhaps.
+                let of = r[3].rsplit('.').nth(1).unwrap_or("").trim_matches('"');
                 if !of.is_empty() && all.iter().all(|t| t.name != of) {
                     continue;
                 }
-                let most = if r[2].starts_with('-') { "LEAST" } else { "GREATEST" };
+                // One value, whatever schemas have one of that name.
+                let (most, far) = if r[2].starts_with('-') { ("LEAST", "min") } else { ("GREATEST", "max") };
                 let sql = format!(
-                    "SELECT setval({}, {most}({}, coalesce((SELECT last_value FROM nc_catalog.sequences WHERE name = {}), {})), true)",
+                    "SELECT setval({}, {most}({}, coalesce((SELECT {far}(last_value) FROM nc_catalog.sequences WHERE name = {}{own}), {})), true)",
                     quoted_text(&syntax.name(&r[0])),
                     r[1],
                     quoted_text(&r[0]),
@@ -831,6 +913,8 @@ fn around(
                     !i.special
                 });
                 whole.foreign_keys.clear();
+                // Rows that do not meet it are there: it comes after them.
+                bare.checks.retain(|c| !c.unchecked);
                 let made = design::script(kind, syntax, all, None, Some(&bare)).map_err(Failure::new)?;
                 for sql in made.statements {
                     a.before.extend(guard(piece(Part::Table, &t.name, sql), &t.name));
@@ -847,6 +931,17 @@ fn around(
                     }
                     i.was = Some(i.name.clone());
                     so_far.indexes.push(i.clone());
+                }
+                for c in t.checks.iter().filter(|c| c.unchecked) {
+                    let mut next = bare.clone();
+                    next.checks.push(design::Check { was: None, ..c.clone() });
+                    let r = design::script(kind, syntax, all, Some(&bare), Some(&next));
+                    for sql in r.map_err(Failure::new)?.statements {
+                        for mut p in guard(piece(Part::Key, &t.name, sql), &c.name) {
+                            p.tag.part = Part::Other;
+                            a.after.push(p);
+                        }
+                    }
                 }
                 for k in &t.foreign_keys {
                     if !has(&k.to_schema, &k.to) {
@@ -1063,7 +1158,7 @@ fn written(
     let mut all: Vec<(String, Vec<TableDesign>)> = Vec::new();
     for x in &places {
         enter(s, x)?;
-        let mut t = design::read(s, kind)?;
+        let mut t = tables_here(s, kind)?;
         if let Some(only) = &choice.tables {
             t.retain(|t| only.iter().any(|(a, n)| a == x && *n == t.name));
         }
@@ -1644,13 +1739,13 @@ type Here = Vec<(String, Vec<TableDesign>)>;
 /// The tables that are there, in the schemas the backup names.
 fn here(s: &mut dyn Session, kind: Kind, about: &About) -> Result<Here, Failure> {
     if about.schemas.is_empty() {
-        return Ok(vec![(String::new(), design::read(s, kind)?)]);
+        return Ok(vec![(String::new(), tables_here(s, kind)?)]);
     }
     let mut out = Vec::new();
     for x in &about.schemas {
         // One that is not there yet has none.
         match s.choose_schema(x) {
-            Ok(()) => out.push((x.clone(), design::read(s, kind)?)),
+            Ok(()) => out.push((x.clone(), tables_here(s, kind)?)),
             Err(e) if e.lost => return Err(e),
             Err(_) => {}
         }
@@ -1831,7 +1926,8 @@ pub fn restore(
     }
     // PostgreSQL's are made only if they are not there.
     let types: Vec<String> = if kind == Kind::Nucleus {
-        let all = texts(s, "SELECT name FROM nc_catalog.definitions WHERE kind = 'type'")?;
+        let own = if design::several(s) { " AND schema_name = current_schema()" } else { "" };
+        let all = texts(s, &format!("SELECT name FROM nc_catalog.definitions WHERE kind = 'type'{own}"))?;
         all.into_iter().map(|mut r| r.remove(0)).collect()
     } else {
         Vec::new()

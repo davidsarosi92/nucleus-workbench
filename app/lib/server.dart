@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
 import 'costs.dart';
+import 'databases.dart';
 import 'design.dart' show Json;
 import 'model.dart';
 import 'roles.dart';
@@ -47,6 +48,9 @@ class Server extends ChangeNotifier {
 
   /// What can be asked and done; null: not connected yet.
   Json? admin;
+
+  /// What a database has here; null: they are not looked after.
+  Json? databaseRules;
 
   /// Why something is not known: by `load`, `sessions`, `all`.
   final errors = <String, String>{};
@@ -102,6 +106,13 @@ class Server extends ChangeNotifier {
     return await Core.slow({'op': op, 'conn': await _conn, 'session': s['id']}) as String;
   }, op == 'end_session' ? tr('End session {0}', [s['id']]) : tr('Stop the statement of session {0}', [s['id']]));
 
+  Future<List<Json>> databases() async =>
+      (await Core.slow({'op': 'databases', 'conn': await _conn}) as List).cast<Json>();
+
+  /// Who may do what in the database [name].
+  Future<List<Json>> entries(String name) async =>
+      (await Core.slow({'op': 'database_entries', 'conn': await _conn, 'name': name}) as List).cast<Json>();
+
   Future<List<String>> script(Map<String, Object?> change) async =>
       (await Core.slow({'op': 'admin_script', 'conn': await _conn, 'change': change}) as List).cast<String>();
 
@@ -146,6 +157,7 @@ class Server extends ChangeNotifier {
       if (_gone) return;
       admin = await Core.slow({'op': 'admin', 'conn': conn}) as Json?;
       if (admin == null) throw CoreError(tr('This server cannot be looked after here.'));
+      databaseRules = await Core.slow({'op': 'database_rules', 'conn': conn}) as Json?;
     } on CoreError catch (e) {
       errors['all'] = e.message;
     }
@@ -243,6 +255,7 @@ class ServerPageState extends State<ServerPage> {
     'Load' => LoadView(server, onSessions: () => go(word('Sessions'))),
     'Sessions' => SessionsView(server),
     'Users and roles' => RolesView(server),
+    'Databases' => DatabasesView(server, server.databaseRules!),
     'Statements' => CostsView(server.app, server.w, server: server),
     _ => ServerList(server, server.lists.firstWhere((l) => l['name'] == part), key: ValueKey(part)),
   };
@@ -278,6 +291,7 @@ class ServerPageState extends State<ServerPage> {
               mark: stuck == 0 ? null : Badge(label: Text('$stuck'), backgroundColor: c.error),
             ),
             entry(word('Statements'), Icons.query_stats),
+            if (server.databaseRules != null) entry(word('Databases'), Icons.storage_outlined),
             entry(word('Users and roles'), Icons.key_outlined),
             const Divider(),
             for (final l in server.lists) entry(l['name'] as String, Icons.table_rows_outlined),

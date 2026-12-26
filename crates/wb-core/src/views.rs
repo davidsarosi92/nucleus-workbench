@@ -28,8 +28,12 @@ enum Ask {
     Texts(&'static str),
 }
 
-fn question(kind: Kind) -> Ask {
+fn question(kind: Kind, several: bool) -> Ask {
     match kind {
+        Kind::Nucleus if several => Ask::Texts(
+            "SELECT schema_name, name, definition FROM nc_catalog.definitions \
+             WHERE kind IN ('view', 'materialized view')",
+        ),
         Kind::Nucleus => Ask::Texts(
             "SELECT '', name, definition FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')",
         ),
@@ -90,7 +94,7 @@ fn from_texts(rows: Vec<Vec<String>>, catalog: &Catalog, syntax: &Syntax) -> Vec
 pub fn reads(s: &mut dyn Session, catalog: &Catalog) -> Result<Vec<Reads>, Failure> {
     let caps = s.caps();
     let rows = match caps.design.map(|d| d.kind) {
-        Some(kind) => match question(kind) {
+        Some(kind) => match question(kind, design::several(s)) {
             Ask::Pairs(sql) => design::steady(s, kind, |s| texts(s, sql))?,
             Ask::Texts(sql) => from_texts(design::steady(s, kind, |s| texts(s, sql))?, catalog, &caps.syntax),
         },

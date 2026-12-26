@@ -138,6 +138,9 @@ pub struct RoleRules {
     pub host: bool,
     /// Roles can be members of roles.
     pub members: bool,
+    /// Without an administrator who can log in it is open to all, by its
+    /// default login: the last one stays. Since 0.5.0 it sees to that itself.
+    pub last_admin: bool,
     pub table_privileges: &'static [&'static str],
 }
 
@@ -246,7 +249,7 @@ const POSTGRES_LISTS: &[List] = &[
         sql: "SELECT l.pid, a.usename AS \"user\", l.locktype AS kind, l.relation::regclass::text AS \"table\", l.mode, l.granted, left(a.query, 300) AS statement FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.pid <> pg_backend_pid() AND l.locktype IN ('relation', 'tuple', 'transactionid', 'advisory') ORDER BY l.granted, l.pid LIMIT 2000",
     },
     List {
-        name: "Databases",
+        name: "Counts by database",
         about: "Their sizes, and deadlocks since the statistics began.",
         sql: "SELECT d.datname AS database, pg_get_userbyid(d.datdba) AS owner, CASE WHEN has_database_privilege(d.datname, 'CONNECT') THEN pg_size_pretty(pg_database_size(d.datname)) END AS size, s.numbackends AS sessions, s.deadlocks, s.conflicts, s.stats_reset FROM pg_database d JOIN pg_stat_database s ON s.datid = d.oid WHERE NOT d.datistemplate ORDER BY d.datname",
     },
@@ -358,6 +361,7 @@ impl Kind {
             valid_until: matches!(self, Self::Nucleus | Self::Postgres),
             host: matches!(self, Self::Mysql | Self::Mariadb),
             members: true,
+            last_admin: self == Self::Nucleus,
             table_privileges: privileges,
         };
         match self {

@@ -52,7 +52,8 @@ Each update is checked against a key built into the app.
   is selected runs, or the statement at the cursor, or all — each with a
   result of its own, two of them side by side, one pinned to compare the
   next with.
-- **Views, functions, procedures and triggers** opened, changed and made;
+- **Views, functions, procedures and triggers** opened, changed, made, run
+  by a form and switched off;
   a row's relations followed; **two schemas compared**, and one made like the
   other, at once or as **migrations** kept in git, with each database
   knowing which it has.
@@ -76,7 +77,7 @@ Each update is checked against a key built into the app.
   any two of the databases below, with what stands on them; backups.
 - **The server looked after**: its load as it changes, who is connected and
   what they run, who holds up whom and the way out, users, roles and
-  rights.  **What its statements cost**, drawn, with what stands out said in
+  rights, its databases and who may enter them, what runs by the clock.  **What its statements cost**, drawn, with what stands out said in
   words.
 - **Results as charts**, in a click, saved as SVG or PNG.
 - **One query over several databases**: results and files become tables of a
