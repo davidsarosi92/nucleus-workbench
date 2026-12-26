@@ -603,6 +603,8 @@ void main() {
           w.schemas = [];
         },
       );
+      Navigator.of(t.element(find.byType(Home, skipOffstage: false)), rootNavigator: true).pop();
+      await t.pump(const Duration(milliseconds: 500));
       DesignerPageState designer() => t.state<DesignerPageState>(find.byType(DesignerPage));
       await dialog('designer, empty', (c) => DesignerPage.show(c, app, w));
       await dialog(
