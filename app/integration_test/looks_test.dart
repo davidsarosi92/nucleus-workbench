@@ -633,30 +633,33 @@ void main() {
       await shot('diagram');
       Navigator.pop(t.element(find.byType(DiagramPage)));
       await t.pump(const Duration(milliseconds: 500));
-      BuilderPage.show(t.element(find.byType(Home)), app, shop).ignore();
-      await t.until('the page', () => find.byType(BuilderPage).evaluate().isNotEmpty);
-      await t.pump(const Duration(milliseconds: 500));
-      final built = t.state<BuilderPageState>(find.byType(BuilderPage));
-      built.add([
-        for (final n in const ['orders', 'customers', 'order_lines']) shop.tables.firstWhere((x) => x.name == n),
-      ]);
-      built
-        ..toggle(1, 'name')
-        ..toggle(0, 'id')
-        ..toggle(2, 'quantity')
-        ..change(() {
-          built.asked.fields[1]['made'] = 'count_distinct';
-          built.asked.fields[2]
-            ..['made'] = 'sum'
-            ..['sort'] = 'down';
-          built.asked.conditions.add({'table': 1, 'column': 'city', 'is': 'one_of', 'value': 'Pécs, Szeged'});
-        });
-      // On the phone it is further down, not in the picture.
-      if (name != 'phone') await t.enterText(find.widgetWithText(TextField, 'At most this many rows'), '20');
-      await t.pump(const Duration(milliseconds: 500));
-      await shot('query-built');
-      Navigator.pop(t.element(find.byType(BuilderPage)));
-      await t.pump(const Duration(milliseconds: 500));
+      // Of the demonstration's own tables; without them builder_test has it.
+      if (server != 0) {
+        BuilderPage.show(t.element(find.byType(Home)), app, shop).ignore();
+        await t.until('the page', () => find.byType(BuilderPage).evaluate().isNotEmpty);
+        await t.pump(const Duration(milliseconds: 500));
+        final built = t.state<BuilderPageState>(find.byType(BuilderPage));
+        built.add([
+          for (final n in const ['orders', 'customers', 'order_lines']) shop.tables.firstWhere((x) => x.name == n),
+        ]);
+        built
+          ..toggle(1, 'name')
+          ..toggle(0, 'id')
+          ..toggle(2, 'quantity')
+          ..change(() {
+            built.asked.fields[1]['made'] = 'count_distinct';
+            built.asked.fields[2]
+              ..['made'] = 'sum'
+              ..['sort'] = 'down';
+            built.asked.conditions.add({'table': 1, 'column': 'city', 'is': 'one_of', 'value': 'Pécs, Szeged'});
+          });
+        // On the phone it is further down, not in the picture.
+        if (name != 'phone') await t.enterText(find.widgetWithText(TextField, 'At most this many rows'), '20');
+        await t.pump(const Duration(milliseconds: 500));
+        await shot('query-built');
+        Navigator.pop(t.element(find.byType(BuilderPage)));
+        await t.pump(const Duration(milliseconds: 500));
+      }
       FindPage.show(t.element(find.byType(Home)), app, shop).ignore();
       await t.until('the page', () => find.byType(FindPage).evaluate().isNotEmpty);
       await t.pump(const Duration(milliseconds: 500));
