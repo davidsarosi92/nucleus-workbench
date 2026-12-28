@@ -56,7 +56,7 @@ import 'support.dart';
 const sizes = [
   Size(320, 568), // the smallest phone
   Size(390, 780),
-  Size(780, 390), // a phone on its side
+  Size(780, 350), // a phone on its side; but on macOS a menu takes 40 of it
   Size(480, 420), // the smallest window
   Size(700, 480), // letters are a little higher on other systems
   Size(800, 600),

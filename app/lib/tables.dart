@@ -89,7 +89,8 @@ class _TablesPanelState extends State<TablesPanel> {
     }
     final size = touch ? 15.0 : 13.0;
     final objects = _objects.lines(context, words: words, touch: touch);
-    return Column(
+    final above = Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (w.canBranch && w.branches.isNotEmpty)
           Padding(
@@ -200,167 +201,181 @@ class _TablesPanelState extends State<TablesPanel> {
             ],
           ),
         ),
-        Expanded(
-          child: lines.isEmpty && !_objects.open
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        words.isEmpty ? tr('No tables yet') : tr('No table by this name'),
-                        style: TextStyle(color: c.outline, fontSize: size),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) => Column(
+        children: [
+          // In a low window with large letters it scrolls, the filter in sight.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: box.maxHeight * 0.7),
+            child: SingleChildScrollView(primary: false, reverse: true, child: above),
+          ),
+          Expanded(
+            child: lines.isEmpty && !_objects.open
+                ? Center(
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            words.isEmpty ? tr('No tables yet') : tr('No table by this name'),
+                            style: TextStyle(color: c.outline, fontSize: size),
+                          ),
+                          for (final o in objects) SizedBox(height: touch ? 48 : 26, child: o),
+                        ],
                       ),
-                      for (final o in objects) SizedBox(height: touch ? 48 : 26, child: o),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: lines.length + objects.length,
-                  itemExtent: touch ? 48 : 26,
-                  itemBuilder: (_, i) {
-                    if (i >= lines.length) return objects[i - lines.length];
-                    final (t, column) = lines[i];
-                    if (column >= 0) {
-                      final col = t.columns[column];
-                      return Padding(
-                        padding: const EdgeInsets.only(left: 36, right: 12),
-                        child: Row(
-                          children: [
-                            SizedBox(width: 20, child: col.key ? Icon(Icons.key, size: 12, color: c.outline) : null),
-                            Expanded(
-                              child: _Meant(
-                                w.noteOf(t, col.name),
-                                Text(
-                                  col.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: size),
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: lines.length + objects.length,
+                    itemExtent: touch ? 48 : 26,
+                    itemBuilder: (_, i) {
+                      if (i >= lines.length) return objects[i - lines.length];
+                      final (t, column) = lines[i];
+                      if (column >= 0) {
+                        final col = t.columns[column];
+                        return Padding(
+                          padding: const EdgeInsets.only(left: 36, right: 12),
+                          child: Row(
+                            children: [
+                              SizedBox(width: 20, child: col.key ? Icon(Icons.key, size: 12, color: c.outline) : null),
+                              Expanded(
+                                child: _Meant(
+                                  w.noteOf(t, col.name),
+                                  Text(
+                                    col.name,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: size),
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (w.private[t.sql]?.contains(col.name) ?? false)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                child: Icon(
-                                  Icons.visibility_off_outlined,
-                                  size: 12,
-                                  color: c.outline,
-                                  semanticLabel: tr('About people'),
+                              if (w.private[t.sql]?.contains(col.name) ?? false)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  child: Icon(
+                                    Icons.visibility_off_outlined,
+                                    size: 12,
+                                    color: c.outline,
+                                    semanticLabel: tr('About people'),
+                                  ),
+                                ),
+                              Text(
+                                col.type,
+                                style: TextStyle(fontSize: size - 2, color: c.outline),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      final open = _expanded.contains(t.sql);
+                      return InkWell(
+                        onTap: () => setState(() => open ? _expanded.remove(t.sql) : _expanded.add(t.sql)),
+                        onDoubleTap: touch ? null : () => widget.onShow(t),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8, right: 4),
+                          child: Row(
+                            children: [
+                              Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: c.outline),
+                              const SizedBox(width: 4),
+                              Icon(
+                                t.isView ? Icons.visibility_outlined : Icons.table_chart_outlined,
+                                size: touch ? 18 : 14,
+                                color: t.isView ? c.tertiary : c.primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _Meant(
+                                  w.noteOf(t),
+                                  Text(
+                                    t.schema.isEmpty ? t.name : '${t.schema}.${t.name}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: size),
+                                  ),
                                 ),
                               ),
-                            Text(
-                              col.type,
-                              style: TextStyle(fontSize: size - 2, color: c.outline),
-                            ),
-                          ],
+                              IconButton(
+                                tooltip: tr('Show rows'),
+                                padding: EdgeInsets.zero,
+                                constraints: BoxConstraints.tightFor(width: touch ? 48 : 26, height: touch ? 48 : 26),
+                                icon: Icon(Icons.play_arrow, size: touch ? 20 : 15),
+                                onPressed: () => widget.onShow(t),
+                              ),
+                              SizedBox.square(
+                                dimension: touch ? 48 : 26,
+                                child: PopupMenuButton<VoidCallback>(
+                                  tooltip: tr('More'),
+                                  padding: EdgeInsets.zero,
+                                  iconSize: touch ? 20 : 15,
+                                  icon: const Icon(Icons.more_vert),
+                                  onSelected: (f) => f(),
+                                  itemBuilder: (_) => [
+                                    // Another schema's is changed from there.
+                                    if (w.design != null && t.schema.isEmpty) ...[
+                                      PopupMenuItem(
+                                        value: () => DesignPage.show(context, widget.app, w, table: t.name),
+                                        child: Text(tr('Change the table…')),
+                                      ),
+                                      PopupMenuItem(
+                                        value: () => dropTable(context, widget.app, w, t.name),
+                                        child: Text(tr('Drop the table…')),
+                                      ),
+                                      const PopupMenuDivider(),
+                                    ],
+                                    if (hasFiles && w.design != null)
+                                      PopupMenuItem(
+                                        value: () => showImport(context, widget.app, w, table: t),
+                                        child: Text(tr('Import rows from a file…')),
+                                      ),
+                                    if (w.canLive)
+                                      PopupMenuItem(
+                                        enabled: !w.running,
+                                        value: () {
+                                          if (w.follow('SELECT * FROM ${t.sql}') case final why?) fail(context, why);
+                                        },
+                                        child: Text(tr('Follow its changes')),
+                                      ),
+                                    if (w.canPast)
+                                      PopupMenuItem(
+                                        enabled: !w.running,
+                                        value: () => showPast(context, w, t),
+                                        child: Text(tr('As it was…')),
+                                      ),
+                                    if (w.hasVectors && t.columns.any((c) => isVector(c.type)))
+                                      PopupMenuItem(
+                                        value: () => SimilarPage.show(context, widget.app, w, t),
+                                        child: Text(tr('Rows alike…')),
+                                      ),
+                                    if (w.design != null && !w.readOnly && t.schema.isEmpty)
+                                      PopupMenuItem(
+                                        value: () => showSeed(context, widget.app, w, table: t),
+                                        child: Text(tr('Fill with test data…')),
+                                      ),
+                                    PopupMenuItem(
+                                      value: () => showQuality(context, widget.app, w, t),
+                                      child: Text(tr('Check the data')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: () => DictionaryPage.show(context, w, table: t),
+                                      child: Text(tr('What it means…')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: () => showMigrate(context, widget.app, w, table: t),
+                                      child: Text(tr('Copy to another database…')),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       );
-                    }
-                    final open = _expanded.contains(t.sql);
-                    return InkWell(
-                      onTap: () => setState(() => open ? _expanded.remove(t.sql) : _expanded.add(t.sql)),
-                      onDoubleTap: touch ? null : () => widget.onShow(t),
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8, right: 4),
-                        child: Row(
-                          children: [
-                            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 16, color: c.outline),
-                            const SizedBox(width: 4),
-                            Icon(
-                              t.isView ? Icons.visibility_outlined : Icons.table_chart_outlined,
-                              size: touch ? 18 : 14,
-                              color: t.isView ? c.tertiary : c.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _Meant(
-                                w.noteOf(t),
-                                Text(
-                                  t.schema.isEmpty ? t.name : '${t.schema}.${t.name}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: size),
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: tr('Show rows'),
-                              padding: EdgeInsets.zero,
-                              constraints: BoxConstraints.tightFor(width: touch ? 48 : 26, height: touch ? 48 : 26),
-                              icon: Icon(Icons.play_arrow, size: touch ? 20 : 15),
-                              onPressed: () => widget.onShow(t),
-                            ),
-                            SizedBox.square(
-                              dimension: touch ? 48 : 26,
-                              child: PopupMenuButton<VoidCallback>(
-                                tooltip: tr('More'),
-                                padding: EdgeInsets.zero,
-                                iconSize: touch ? 20 : 15,
-                                icon: const Icon(Icons.more_vert),
-                                onSelected: (f) => f(),
-                                itemBuilder: (_) => [
-                                  // Another schema's is changed from there.
-                                  if (w.design != null && t.schema.isEmpty) ...[
-                                    PopupMenuItem(
-                                      value: () => DesignPage.show(context, widget.app, w, table: t.name),
-                                      child: Text(tr('Change the table…')),
-                                    ),
-                                    PopupMenuItem(
-                                      value: () => dropTable(context, widget.app, w, t.name),
-                                      child: Text(tr('Drop the table…')),
-                                    ),
-                                    const PopupMenuDivider(),
-                                  ],
-                                  if (hasFiles && w.design != null)
-                                    PopupMenuItem(
-                                      value: () => showImport(context, widget.app, w, table: t),
-                                      child: Text(tr('Import rows from a file…')),
-                                    ),
-                                  if (w.canLive)
-                                    PopupMenuItem(
-                                      enabled: !w.running,
-                                      value: () {
-                                        if (w.follow('SELECT * FROM ${t.sql}') case final why?) fail(context, why);
-                                      },
-                                      child: Text(tr('Follow its changes')),
-                                    ),
-                                  if (w.canPast)
-                                    PopupMenuItem(
-                                      enabled: !w.running,
-                                      value: () => showPast(context, w, t),
-                                      child: Text(tr('As it was…')),
-                                    ),
-                                  if (w.hasVectors && t.columns.any((c) => isVector(c.type)))
-                                    PopupMenuItem(
-                                      value: () => SimilarPage.show(context, widget.app, w, t),
-                                      child: Text(tr('Rows alike…')),
-                                    ),
-                                  if (w.design != null && !w.readOnly && t.schema.isEmpty)
-                                    PopupMenuItem(
-                                      value: () => showSeed(context, widget.app, w, table: t),
-                                      child: Text(tr('Fill with test data…')),
-                                    ),
-                                  PopupMenuItem(
-                                    value: () => showQuality(context, widget.app, w, t),
-                                    child: Text(tr('Check the data')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: () => DictionaryPage.show(context, w, table: t),
-                                    child: Text(tr('What it means…')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: () => showMigrate(context, widget.app, w, table: t),
-                                    child: Text(tr('Copy to another database…')),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
