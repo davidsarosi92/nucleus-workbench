@@ -216,7 +216,7 @@ class RolePageState extends State<RolePage> {
   late final _limit = TextEditingController(text: _role?['connection_limit'] ?? '');
   late final _until = TextEditingController(text: _role?['valid_until'] ?? '');
   late final _on = {
-    for (final k in ['login', 'superuser', 'createrole', 'createdb']) k: _was(k),
+    for (final k in ['login', 'superuser', 'createrole', 'createdb', 'replication']) k: _was(k),
   };
   List<Line>? _grants;
   String? _error;
@@ -412,6 +412,12 @@ class RolePageState extends State<RolePage> {
                 if (roleOptions) _switch('superuser', tr('Administrator'), about: tr('May do everything.')),
                 if (_rules['createrole'] == true) _switch('createrole', tr('May make users and roles')),
                 if (_rules['createdb'] == true) _switch('createdb', tr('May make databases')),
+                if (_rules['replication'] == true)
+                  _switch(
+                    'replication',
+                    tr('May make copies of the server'),
+                    about: tr('It reads everything, whatever it was given.'),
+                  ),
                 if (_account && _rules['limit'] == true) ...[
                   gap,
                   TextField(

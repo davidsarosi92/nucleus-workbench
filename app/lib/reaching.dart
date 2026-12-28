@@ -18,6 +18,11 @@ Future<void> trustServer(Map<Object?, Object?> ssh, String fingerprint) =>
 /// Whether an SSH server that was never seen is what stands in the way.
 bool asksForTrust(Map<String, dynamic> error) => error['code'] == 'ssh_unknown_server';
 
+/// Whether an administrator was refused for where they log in from: through an
+/// SSH server they would be on the server's machine.
+bool asksForTunnel(Map<String, dynamic> error) =>
+    error['code'] == '28000' && '${error['hint']}'.contains('superuser_from');
+
 /// Why there is no connection.
 class NoConnection extends StatelessWidget {
   const NoConnection(this.error, {super.key});
@@ -33,6 +38,18 @@ class NoConnection extends StatelessWidget {
         Hint(
           tr(
             'Compare it with the one whoever runs the server gave you. Trusted once, it is asked about again only if it changes: then someone may be in between.',
+          ),
+        )
+      else if (asksForTunnel(error))
+        Hint(
+          tr(
+            'Administrators log in to this server from certain machines only, mostly its own. Reach it through an SSH server, or use another account: the owner of a database is one for working from afar.',
+          ),
+        )
+      else if (error['code'] == '3D000' && '${error['hint']}'.contains('GRANT CONNECT'))
+        Hint(
+          tr(
+            'There is none of this name, or you may not enter it: which of the two is not told. Its owner can let you in.',
           ),
         )
       else if (error['hint'] case final String hint)
@@ -67,7 +84,7 @@ Future<void> openPage(
   String name, {
   SavedConnection? saved,
   Map<String, Object?>? target,
-  VoidCallback? edit,
+  void Function({bool far})? edit,
 }) async {
   // What was clicked may be gone by then.
   final home = Navigator.of(context).context;
@@ -83,12 +100,15 @@ Future<void> openPage(
         content: NoConnection(error),
         actions: [
           cancelButton(context),
-          if (edit != null) OtherButton(tr('Edit'), () => Navigator.pop(context, 'edit')),
+          if (edit != null)
+            asksForTunnel(error)
+                ? OtherButton(tr('Through an SSH server…'), () => Navigator.pop(context, 'far'))
+                : OtherButton(tr('Edit'), () => Navigator.pop(context, 'edit')),
           MainButton(trust ? tr('Trust it and connect') : tr('Try again'), () => Navigator.pop(context, 'again')),
         ],
       ),
     );
-    if (how == 'edit') return edit!();
+    if (how == 'edit' || how == 'far') return edit!(far: how == 'far');
     if (how != 'again') return;
     if (trust) {
       try {

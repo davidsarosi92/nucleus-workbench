@@ -24,6 +24,7 @@ import 'closing.dart';
 import 'agents.dart';
 import 'assistant.dart';
 import 'model.dart';
+import 'network.dart';
 import 'notebook.dart';
 import 'objects.dart';
 import 'palette.dart';
@@ -210,6 +211,7 @@ class Menus extends StatelessWidget {
             on: w?.canAdmin ?? false,
             keys: _keys(LogicalKeyboardKey.keyU, shift: true),
           ),
+          item(tr('Network…'), () => NetworkPage.show(context, app)),
         ],
       ],
       'View': [

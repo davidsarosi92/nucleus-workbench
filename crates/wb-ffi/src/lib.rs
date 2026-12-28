@@ -24,8 +24,8 @@ use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, colour, compare, complete, databases, design, diagram, drawing, edit, filter, guard, import,
-    known, objects, params, pretty, quality, routines, schedules, script, seed, sql, stats, tunnel, types,
-    update,
+    known, links, network, objects, params, pretty, quality, routines, schedules, script, seed, sql, stats,
+    tunnel, types, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -203,7 +203,7 @@ impl gate::Host for ForAgents {
     }
     fn open(&self, id: &str, branch: Option<&str>) -> Result<Box<dyn Session>, Failure> {
         let t = home().map_err(Failure::lost)?.target(id)?;
-        open(&on_branch(t, branch))
+        open_in(t, branch, None)
     }
     fn queries(&self) -> Result<Vec<params::Query>, String> {
         home()?.queries()
@@ -225,23 +225,53 @@ impl gate::Host for ForAgents {
     }
 }
 
-/// A branch of what is named, instead of its own database.
-fn on_branch(mut t: Target, branch: Option<&str>) -> Target {
-    match (branch, &mut t) {
-        (Some(b), Target::Nucleus { database, .. }) => *database = b.into(),
-        (Some(b), Target::Local { database, .. }) => *database = Some(b.into()),
-        _ => {}
+/// What a nucleus is asked for to be on a branch, or in another database: the
+/// next is tried where the one before is not there. Up to 0.4.9 a branch was
+/// named alone, as one of the main database still is.
+fn named(own: &str, database: Option<&str>, branch: Option<&str>) -> Vec<String> {
+    let base = database.unwrap_or(own);
+    let Some(b) = branch else { return vec![base.into()] };
+    let base = base.split('@').next().unwrap_or_default();
+    match base {
+        "" | "nucleus" => vec![b.into()],
+        _ if database.is_some() => vec![format!("{base}@{b}")],
+        // What was connected to may be a branch itself.
+        _ => vec![format!("{base}@{b}"), b.into()],
     }
-    t
 }
 
-/// In another database of the same server, with the same login.
-fn in_database(mut t: Target, database: Option<&str>) -> Result<Target, Failure> {
-    if let (Some(d), Target::Jdbc { url, .. }) = (database, &mut t) {
-        *url = databases::beside(url, d)
-            .ok_or_else(|| Failure::new("another database cannot be told in this address"))?;
+/// Opens it on a branch, or in another database of the same server with the
+/// same login.
+fn open_in(t: Target, branch: Option<&str>, to: Option<&str>) -> Result<Box<dyn Session>, Failure> {
+    let mut t = t;
+    match &mut t {
+        Target::Nucleus { database: own, .. } => {
+            let mut last = Err(Failure::new("no database is named"));
+            for name in named(&own.clone(), to, branch) {
+                let mut t = t.clone();
+                if let Target::Nucleus { database, .. } = &mut t {
+                    *database = name;
+                }
+                last = open(&t);
+                if !last.as_ref().is_err_and(|e| e.code == "3D000") {
+                    break;
+                }
+            }
+            return last;
+        }
+        Target::Local { database, .. } => {
+            if let Some(b) = branch {
+                *database = Some(b.into());
+            }
+        }
+        Target::Jdbc { url, .. } => {
+            if let Some(d) = to {
+                *url = databases::beside(url, d)
+                    .ok_or_else(|| Failure::new("another database cannot be told in this address"))?;
+            }
+        }
     }
-    Ok(t)
+    open(&t)
 }
 
 /// The statements of a change of a role, or of a database.
@@ -255,6 +285,37 @@ fn steps(kind: design::Kind, change: &Value) -> Result<Vec<admin::Step>, String>
 
 fn kind_of(c: &Conn) -> Result<design::Kind, String> {
     c.status().caps.admin.map(|a| a.kind).ok_or_else(|| "this server cannot be looked after here".into())
+}
+
+/// A link made or dropped, or what is asked for it, in the database `run`
+/// runs in.
+fn linking(q: &Value, engine: links::Engine, run: &mut links::Ask) -> Result<Value, String> {
+    let given = |k: &str| q[k].as_str().unwrap_or_default();
+    match given("op") {
+        "network_tables" => {
+            let got = links::tables(run, engine, given("database"), given("schema"));
+            Ok(json!(got.map_err(|e| e.message)?))
+        }
+        // Told: that it cannot be tried, that it is reached, or why it is not.
+        "network_try" => Ok(match links::tried(run, engine, given("name")) {
+            None => json!({"known": false}),
+            Some(got) => json!({"known": true, "failed": got.err()}),
+        }),
+        "network_reaches" => Ok(json!(network::reaches(run, given("address"))?)),
+        "network_drop" => {
+            let steps = links::unlink(run, engine, given("name"))?;
+            if q["go"] == true {
+                links::apply(run, engine, &steps)?;
+            }
+            Ok(json!(steps.into_iter().map(|s| s.shown).collect::<Vec<_>>()))
+        }
+        _ => {
+            let link = serde_json::from_value(q["link"].clone()).map_err(|e| e.to_string())?;
+            links::make(run, engine, &link)?;
+            // Made, but is the other one reached from there?
+            Ok(json!(links::reached(run, engine, &link).err()))
+        }
+    }
 }
 
 /// The columns' names, in small letters; the rows, null where NULL.
@@ -346,16 +407,17 @@ fn answer(q: &Value) -> Result<Value, String> {
         "connect" => {
             let branch = q["branch"].as_str().map(str::to_string);
             let database = q["database"].as_str().map(str::to_string);
-            let of = move |t: Target| in_database(on_branch(t, branch.as_deref()), database.as_deref());
             let opener: SharedOpener = if let Some(id) = q["saved"].as_str() {
                 // On the connection's thread: the keychain may ask the user.
                 let id = id.to_string();
-                Arc::new(move || open(&of(home().map_err(Failure::lost)?.target(&id)?)?))
+                Arc::new(move || {
+                    let t = home().map_err(Failure::lost)?.target(&id)?;
+                    open_in(t, branch.as_deref(), database.as_deref())
+                })
             } else {
                 let target: Target =
                     serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
-                let target = of(target).map_err(|e| e.message)?;
-                Arc::new(move || open(&target))
+                Arc::new(move || open_in(target.clone(), branch.as_deref(), database.as_deref()))
             };
             let limits = Limits { spill: PathBuf::from(text("temp")?), memory: number("memory")? as usize };
             let id = next();
@@ -1006,7 +1068,12 @@ fn answer(q: &Value) -> Result<Value, String> {
             }
         }
         // What a server's databases have; null: they are not looked after here.
-        "database_rules" => json(&databases::abilities(kind_of(&*conn()?)?)),
+        "database_rules" => {
+            let admin = conn()?.status().caps.admin.ok_or("this server cannot be looked after here")?;
+            // A nucleus before 0.5.0 is one database.
+            let one = admin.kind == design::Kind::Nucleus && !admin.role.createdb;
+            json(&databases::abilities(admin.kind).filter(|_| !one))
+        }
         "databases" | "database_entries" => {
             let id = number("conn")?;
             let kind = kind_of(&*conn()?)?;
@@ -1016,6 +1083,85 @@ fn answer(q: &Value) -> Result<Value, String> {
                 Some(name) => json(&databases::entries(&mut *s, kind, name).map_err(|e| e.message)?),
                 None => json(&databases::list(&mut *s, kind).map_err(|e| e.message)?),
             }
+        }
+        // Servers beside each other. The session is one of its own, of a page's
+        // connection or of a saved one.
+        "network_search" => {
+            let ports: Vec<u16> = given!("ports");
+            let at = text("at")?;
+            json(&job(number("job")?, |p| network::search(at, &ports, p))?)
+        }
+        "network_probe" => {
+            let port = u16::try_from(number("port")?).map_err(|e| e.to_string())?;
+            json(&network::probe(text("host")?, port, Duration::from_secs(3)))
+        }
+        "network_announced" => json(&network::announced(Duration::from_millis(1500))),
+        // What the first can do to see the second's tables; null: nothing.
+        "network_ways" => {
+            let (reader, other): (links::Engine, links::Engine) = (given!("reader"), given!("other"));
+            json(&links::about(reader, other))
+        }
+        "network_script" => {
+            let steps = links::link(given!("reader"), &given!("link"))?;
+            json!(steps.into_iter().map(|s| s.shown).collect::<Vec<_>>())
+        }
+        "network_look" | "network_do" | "network_tables" | "network_drop" | "network_try"
+        | "network_reaches" => {
+            let op = text("op")?;
+            let changes = op == "network_do" || op == "network_drop" && q["go"] == true;
+            let from_page = q["conn"].as_u64();
+            if let Some(id) = from_page {
+                if changes {
+                    may_write(id)?;
+                }
+                // A DuckDB file is one session's, and so is what it attaches.
+                let c = conn()?;
+                let server = c.status().server;
+                if links::Engine::of(None, &server) == Some(links::Engine::Duckdb) {
+                    let mut run = |sql: &str| {
+                        let (_, rows) = ask(&c, sql, 10_000).map_err(Failure::new)?;
+                        Ok(rows
+                            .into_iter()
+                            .map(|r| r.into_iter().map(Option::unwrap_or_default).collect())
+                            .collect())
+                    };
+                    return match op {
+                        "network_look" => Ok(json(&network::look_here(&mut run, &server))),
+                        _ => linking(q, links::Engine::Duckdb, &mut run),
+                    };
+                }
+            }
+            let mut s = match from_page {
+                Some(id) => {
+                    let opener = app().openers.get(&id).cloned().ok_or("no such connection")?;
+                    opener().map_err(|e| e.message)?
+                }
+                None => {
+                    let id = text("saved")?;
+                    let reads =
+                        home()?.connections()?.iter().any(|c| c.id == id && c.target["read_only"] == true);
+                    if reads && changes {
+                        return Err("This connection only reads: that is set where it is saved.".into());
+                    }
+                    let mut s = open(&home()?.target(id).map_err(|e| e.message)?).map_err(|e| e.message)?;
+                    if reads {
+                        guard::protect(&mut *s).map_err(|e| e.message)?;
+                    }
+                    s
+                }
+            };
+            let caps = s.caps();
+            let kind = caps.admin.as_ref().map(|a| a.kind).or(caps.design.as_ref().map(|d| d.kind));
+            let out = if op == "network_look" {
+                Ok(json(&network::look(&mut *s, kind)))
+            } else {
+                match links::Engine::of(kind, &s.server()) {
+                    Some(engine) => linking(q, engine, &mut |sql| links::texts(&mut *s, sql)),
+                    None => Err("links are not looked after here".into()),
+                }
+            };
+            s.leave();
+            out?
         }
         "admin_script" => {
             let steps = steps(kind_of(&*conn()?)?, &q["change"])?;
@@ -1366,6 +1512,16 @@ mod tests {
         assert_eq!(t, json!([9, 0, 4, 0, 5, 6]));
         let t = call(json!({"op": "tokens", "sql": "'𝄞' é"}));
         assert_eq!(t[0], 9, "without a connection: {t}");
+    }
+
+    #[test]
+    fn a_branch_of_another_database() {
+        assert_eq!(named("nucleus", None, None), ["nucleus"]);
+        assert_eq!(named("nucleus", None, Some("dev")), ["dev"]);
+        assert_eq!(named("shop", None, Some("dev")), ["shop@dev", "dev"]);
+        assert_eq!(named("shop@old", None, Some("dev")), ["shop@dev", "dev"]);
+        assert_eq!(named("nucleus", Some("shop"), Some("dev")), ["shop@dev"]);
+        assert_eq!(named("dev", Some("nucleus"), Some("x")), ["x"]);
     }
 
     /// What a session beside another can do is known as soon as it is there.

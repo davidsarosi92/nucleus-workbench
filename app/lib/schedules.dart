@@ -61,10 +61,12 @@ class Schedule {
   bool get on => json['on'] == true;
   Json get when => json['when'] as Json;
   String get zone => json['zone'] as String;
+  Json? get finer => json['finer'] as Json?;
 
   String get says => switch (when['how']) {
     'cron' => when['line'] as String,
     'once' => tr('once, at {0}', [when['at']]),
+    'span' => tr('every {0}', [when['text']]),
     _ => _every(when['count'] as int, when['unit'] as String),
   };
 
@@ -163,6 +165,11 @@ class SchedulesPageState extends State<SchedulesPage> {
     yes: tr('Switch off'),
   );
 
+  Future<void> start(Schedule s) => _do({
+    'what': 'run',
+    'schedule': s.json,
+  }, done: tr('{0} is to run now: how it goes is in “What was run”.', [s.name]));
+
   Future<void> drop(Schedule s) => _do(
     {'what': 'drop', 'schedule': s.json},
     done: tr('{0} is dropped.', [s.name]),
@@ -191,7 +198,7 @@ class SchedulesPageState extends State<SchedulesPage> {
   @override
   Widget build(BuildContext context) {
     final can = schedulesOf(w);
-    final missing = trouble == 'missing';
+    final missing = trouble == 'missing', elsewhere = trouble == 'branch';
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('Schedules'), overflow: TextOverflow.ellipsis),
@@ -206,7 +213,7 @@ class SchedulesPageState extends State<SchedulesPage> {
           IconButton(
             tooltip: tr('New schedule…'),
             icon: const Icon(Icons.add),
-            onPressed: w.readOnly || all == null || missing ? null : () => edit().ignore(),
+            onPressed: w.readOnly || all == null || missing || elsewhere ? null : () => edit().ignore(),
           ),
         ],
       ),
@@ -234,6 +241,12 @@ class SchedulesPageState extends State<SchedulesPage> {
                         'PostgreSQL runs nothing by the clock itself: its pg_cron extension does, and that is not in this database.',
                       ),
                     )
+                  : elsewhere
+                  ? Nothing(
+                      tr(
+                        'Schedules are kept on the main branch, for the other branches too. Open a page of the main branch to see them.',
+                      ),
+                    )
                   : all!.isEmpty
                   ? Nothing(tr('Nothing runs by the clock here yet.'))
                   : ListView.separated(
@@ -254,6 +267,8 @@ class SchedulesPageState extends State<SchedulesPage> {
     final quiet = TextStyle(fontSize: 12.5, color: c.onSurfaceVariant);
     final result = s.json['result'] as String, state = s.json['state'] as String;
     final next = s.next, last = s.json['last'] as String, comment = s.json['comment'] as String;
+    final branch = s.finer?['branch'] as String? ?? '', limit = s.finer?['limit'] as String? ?? '';
+    final running = s.json['running'] as String? ?? '';
     return ListTile(
       key: ValueKey(s.json['id']),
       leading: Icon(Icons.schedule, color: s.on ? c.primary : c.outline),
@@ -273,16 +288,19 @@ class SchedulesPageState extends State<SchedulesPage> {
               s.says,
               if (next.isNotEmpty) tr('next at {0}', [next]),
               if (s.zone.isNotEmpty) s.zone,
+              if (branch.isNotEmpty) tr('on the branch {0}', [branch]),
+              if (limit.isNotEmpty) tr('at most {0}', [limit]),
             ].join(' · '),
             style: quiet,
           ),
+          if (running.isNotEmpty) Text(tr('runs now, since {0}', [running]), style: quiet.copyWith(color: c.primary)),
           if (last.isNotEmpty)
             Text(
               [
                 tr('last at {0}', [last]),
                 if (result.isNotEmpty) result,
               ].join(' · '),
-              style: quiet.copyWith(color: result == 'failed' ? c.error : null),
+              style: quiet.copyWith(color: const ['failed', 'unknown'].contains(result) ? c.error : null),
             ),
           if (comment.isNotEmpty) Text(comment, style: quiet, maxLines: 2, overflow: TextOverflow.ellipsis),
           Text(
@@ -308,6 +326,8 @@ class SchedulesPageState extends State<SchedulesPage> {
             itemBuilder: (_) => [
               PopupMenuItem(enabled: !w.readOnly, value: () => edit(s).ignore(), child: Text(tr('Change…'))),
               PopupMenuItem(value: () => _open(s), child: Text(tr('Open its statement'))),
+              if (can?['run'] == true)
+                PopupMenuItem(enabled: !w.readOnly, value: () => start(s).ignore(), child: Text(tr('Run it now'))),
               if (can?['history'] == true)
                 PopupMenuItem(value: () => history(s).ignore(), child: Text(tr('What was run'))),
               PopupMenuItem(enabled: !w.readOnly, value: () => drop(s).ignore(), child: Text(tr('Drop…'))),
@@ -417,6 +437,11 @@ class _ScheduleFormState extends State<ScheduleForm> {
   late final _count = TextEditingController(text: '${_was?['count'] ?? (_unit == 'second' ? 30 : 1)}');
   late final _from = TextEditingController(text: _was?['from'] as String? ?? '');
   late final _at = TextEditingController(text: _was?['at'] as String? ?? '');
+  late final _span = TextEditingController(text: _was?['text'] as String? ?? '');
+  late final _zone = TextEditingController(text: widget.of?.zone ?? widget.zone);
+  late final _branch = TextEditingController(text: widget.of?.finer?['branch'] as String? ?? '');
+  late final _limit = TextEditingController(text: widget.of?.finer?['limit'] as String? ?? '');
+  late bool _skip = widget.of?.finer?['skip'] == true;
   late final _comment = TextEditingController(text: widget.of?.json['comment'] as String? ?? '');
   late final _sql = SqlController(widget.w.conn)..text = widget.of?.sql ?? '';
   late bool _on = widget.of?.on ?? true;
@@ -434,7 +459,7 @@ class _ScheduleFormState extends State<ScheduleForm> {
 
   @override
   void dispose() {
-    for (final c in [_name, _line, _count, _from, _at, _comment, _sql]) {
+    for (final c in [_name, _line, _count, _from, _at, _span, _zone, _branch, _limit, _comment, _sql]) {
       c.dispose();
     }
     super.dispose();
@@ -446,11 +471,14 @@ class _ScheduleFormState extends State<ScheduleForm> {
       'when': switch (_how) {
         'cron' => {'how': 'cron', 'line': _line.text},
         'once' => {'how': 'once', 'at': _at.text.trim()},
+        'span' => {'how': 'span', 'text': _span.text.trim()},
         _ => {'how': 'every', 'count': int.tryParse(_count.text.trim()) ?? 0, 'unit': _unit, 'from': _from.text.trim()},
       },
       'sql': _sql.text,
       'on': _on,
       'comment': _comment.text.trim(),
+      'zone': _zone.text.trim(),
+      'finer': {'branch': _branch.text.trim(), 'skip': _skip, 'limit': _limit.text.trim()},
       'was': widget.of?.json,
     };
     try {
@@ -487,10 +515,11 @@ class _ScheduleFormState extends State<ScheduleForm> {
   );
 
   Widget _next(BuildContext context) {
+    final zone = _zone.text.trim();
     try {
-      final all = cronNext(_line.text, widget.zone, 5);
+      final all = cronNext(_line.text, zone, 5);
       return Text(
-        '${widget.zone.isEmpty ? tr('Next:') : tr('Next, by {0} time:', [widget.zone])}\n${all.join('\n')}',
+        '${zone.isEmpty ? tr('Next:') : tr('Next, by {0} time:', [zone])}\n${all.join('\n')}',
         style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
       );
     } on CoreError catch (e) {
@@ -523,6 +552,7 @@ class _ScheduleFormState extends State<ScheduleForm> {
                 if (_can['cron'] == true) ('cron', tr('By a cron line')),
                 ('every', tr('Every so often')),
                 if (_can['once'] == true) ('once', tr('Once')),
+                if (_was?['how'] == 'span') ('span', tr('As it is')),
               ])
                 ChoiceChip(label: Text(label), selected: _how == how, onSelected: (_) => setState(() => _how = how)),
             ],
@@ -545,6 +575,13 @@ class _ScheduleFormState extends State<ScheduleForm> {
                 ),
               ),
             ),
+            if (_can['zone'] == true)
+              TextField(
+                controller: _zone,
+                autocorrect: false,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(labelText: tr('By the clock of'), hintText: 'Europe/Budapest'),
+              ),
             _next(context),
           ] else if (_how == 'every') ...[
             Row(
@@ -585,7 +622,13 @@ class _ScheduleFormState extends State<ScheduleForm> {
               ],
             ),
             if (_can['from'] == true) _moment(_from, tr('Counted from (empty: from now)')),
-          ] else
+          ] else if (_how == 'span')
+            TextField(
+              controller: _span,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: tr('Every'), hintText: '1 day 02:00:00'),
+            )
+          else
             _moment(_at, tr('When')),
           TextField(
             controller: _sql,
@@ -600,6 +643,35 @@ class _ScheduleFormState extends State<ScheduleForm> {
               controller: _comment,
               decoration: InputDecoration(labelText: tr('What it is for')),
             ),
+          if (_can['finer'] == true) ...[
+            TextField(
+              controller: _limit,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: tr('Stopped after (empty: never)'), hintText: '10 min'),
+            ),
+            if (widget.w.branches.length > 1 || _branch.text.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue: _branch.text,
+                isExpanded: true,
+                decoration: InputDecoration(labelText: tr('Branch it runs on')),
+                items: [
+                  for (final b in {'', ...widget.w.branches.where((b) => b != 'main'), _branch.text})
+                    DropdownMenuItem(
+                      value: b,
+                      child: Text(b.isEmpty ? 'main' : b, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (b) => _branch.text = b!,
+              ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(tr('Make up for a time that was missed')),
+              subtitle: Text(tr('Once, when the server is up again.')),
+              value: !_skip,
+              onChanged: (v) => setState(() => _skip = !v),
+            ),
+          ],
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,

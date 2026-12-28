@@ -64,6 +64,13 @@ pub struct Nucleus {
     _tunnel: Option<Tunnel>,
     /// The server has more schemas than one: from 0.5.0.
     schemas: bool,
+    /// It has views that keep no rows: from 0.5.0.
+    views: bool,
+    /// It has databases beside its main one: from 0.5.0.
+    several: bool,
+    /// Functions, procedures and triggers; what runs by the clock.
+    routines: bool,
+    schedules: bool,
 }
 
 fn failure(e: Error) -> Failure {
@@ -71,7 +78,7 @@ fn failure(e: Error) -> Failure {
         Error::Server(s) => Failure { code: s.code, message: s.message, hint: s.hint, lost: false },
         Error::Io(e) => Failure::lost(e.to_string()),
         Error::Protocol(m) => Failure::lost(m),
-        Error::Value(m) => Failure::new(m),
+        Error::Value(m) | Error::Insecure(m) => Failure::new(m),
     }
 }
 
@@ -185,6 +192,10 @@ impl Nucleus {
                 _local: None,
                 _tunnel: tunnel,
                 schemas: false,
+                views: false,
+                several: false,
+                routines: false,
+                schedules: false,
             }
             .looked_at());
         }
@@ -225,6 +236,10 @@ impl Nucleus {
                 _local: None,
                 _tunnel: tunnel,
                 schemas: false,
+                views: false,
+                several: false,
+                routines: false,
+                schedules: false,
             }
             .looked_at());
         }
@@ -280,6 +295,10 @@ impl Nucleus {
             _local: Some(db),
             _tunnel: None,
             schemas: false,
+            views: false,
+            several: false,
+            routines: false,
+            schedules: false,
         };
         Ok(s.looked_at())
     }
@@ -293,6 +312,12 @@ impl Nucleus {
     /// else is run: no transaction is open that it could break.
     fn looked_at(mut self) -> Self {
         self.schemas = self.client.rows("SELECT owner FROM nc_catalog.schemas LIMIT 1", &[]).is_ok();
+        self.views = self.client.rows("SELECT updatable FROM nc_catalog.views LIMIT 1", &[]).is_ok();
+        self.routines = self.client.rows("SELECT reach FROM nc_catalog.routines LIMIT 1", &[]).is_ok();
+        self.schedules = self.client.rows("SELECT branch FROM nc_catalog.schedules LIMIT 1", &[]).is_ok();
+        // One that runs here has but its own.
+        self.several = self._local.is_none()
+            && self.client.rows("SELECT name FROM nc_catalog.databases LIMIT 1", &[]).is_ok();
         self
     }
 
@@ -342,6 +367,10 @@ impl Session for Nucleus {
         while let Some(b) = batches.next() {
             let b = b.map_err(failure)?;
             rows += b.rows() as u64;
+            // `SELECT FROM t`: rows of no columns are only counted.
+            if types.is_empty() {
+                continue;
+            }
             if sink.batch(arrow_batch(&schema, &types, &b)?)? == Flow::Stop {
                 let (command, _) = batches.close().map_err(failure)?;
                 return Ok(Done { command, count: rows });
@@ -396,6 +425,30 @@ impl Session for Nucleus {
                 nullable: r[3] == Value::Bool(true),
                 primary_key: r[4] == Value::Bool(true),
             });
+        }
+        if self.views {
+            let rows = self
+                .client
+                .rows(
+                    &format!(
+                        "SELECT view_name, name, type, {of} FROM nc_catalog.view_columns \
+                         ORDER BY {of}, view_name, position"
+                    ),
+                    &[],
+                )
+                .map_err(failure)?;
+            for r in rows {
+                let (schema, name) = (schema(&r[3]), r[0].to_string());
+                if c.tables.last().is_none_or(|t| t.name != name || t.schema != schema) {
+                    c.tables.push(Table { schema, name, kind: TableKind::View, ..Table::default() });
+                }
+                c.tables.last_mut().expect("just made").columns.push(TableColumn {
+                    name: r[1].to_string(),
+                    type_name: r[2].to_string(),
+                    nullable: true,
+                    primary_key: false,
+                });
+            }
         }
         // Materialized views have their columns among the tables'.
         for r in self
@@ -557,6 +610,16 @@ impl Session for Nucleus {
                 create_schema: self.schemas,
                 late: self.schemas,
                 partial: self.schemas,
+                views: if self.views { vec!["view", "materialized"] } else { vec!["materialized"] },
+                // Views are the first of them.
+                objects: {
+                    let all = crate::objects::sorts(crate::design::Kind::Nucleus);
+                    let plain = all.iter().position(|s| s.word == "FUNCTION").unwrap_or(all.len());
+                    &all[usize::from(!self.views)..if self.routines { all.len() } else { plain }]
+                },
+                routines: crate::routines::abilities(crate::design::Kind::Nucleus).filter(|_| self.routines),
+                schedules: crate::schedules::abilities(crate::design::Kind::Nucleus)
+                    .filter(|_| self.schedules),
                 ..crate::design::Kind::Nucleus.rules()
             }),
             syntax: Default::default(),
@@ -567,6 +630,7 @@ impl Session for Nucleus {
             models: Some("SELECT name FROM nc_catalog.models ORDER BY name".into()),
             admin: Some(Arc::new({
                 let a = crate::design::Kind::Nucleus.admin();
+                let a = if self.several { a.several() } else { a };
                 if self._local.is_some() { a.local() } else { a }
             })),
             views: VIEWS.to_vec(),

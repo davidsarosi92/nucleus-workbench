@@ -418,8 +418,8 @@ columns.  A cell that cannot be changed says why when it is opened.
 - **Design a diagram…** is paper for a schema that is not there yet, or not
   so: [below](#a-schema-drawn).
 - **Views, functions, procedures, triggers…** are under the tables, in a
-  line that opens: those the database has (nucleus: materialized views,
-  sequences and types).  A click opens one's SQL on a page of its own, so
+  line that opens: those the database has (nucleus: views from 0.5.0,
+  materialized views, sequences and types).  A click opens one's SQL on a page of its own, so
   written that running it puts it in place of what is there.  Where the
   database cannot replace one, the script drops it first: **Run all** does
   both.  **+** begins a new one.
@@ -579,20 +579,26 @@ when a trigger runs.
   page of its own, with the values that come back by `OUT` arguments.
 - **The switch** turns a trigger off and on, where the database can.  Off
   asks first: it is off for everybody, and what changes meanwhile is not made
-  up for.  MySQL and MariaDB have no such switch.
+  up for.  MySQL and MariaDB have no such switch.  nucleus switches functions
+  and procedures too: whatever calls one that is off fails, and says why.
 - **New trigger…**: its table, before or after, at what, once a row or a
   statement, and the condition.  You get the SQL, to be looked at and run.  On
-  PostgreSQL **When it runs…** changes one that is there the same way.
+  PostgreSQL and nucleus **When it runs…** changes one that is there the same
+  way.
 - A click opens its SQL, which makes it again in place of the one there when
   you run it.
+- On nucleus (from 0.5.0) one may read other systems' tables, and writes none:
+  the server refuses it (`0A000`).  Write into a table or a queue of the
+  database, and let a program carry it over.
 
 ![Functions and triggers](screenshots/desktop-routines.png)
 
 ### Schedules
 
 **Schedules…** (the Schema menu, or ⋯) is what the database runs by itself,
-by the clock, whether the workbench runs or not: MySQL's and MariaDB's events,
-and PostgreSQL's jobs where its `pg_cron` extension is installed.
+by the clock, whether the workbench runs or not: nucleus's schedules (from
+0.5.0), MySQL's and MariaDB's events, and PostgreSQL's jobs where its `pg_cron`
+extension is installed.
 
 - A line says when one runs, when it does next, how it went the last time and
   what it runs.  The switch turns it off and on.
@@ -601,6 +607,12 @@ and PostgreSQL's jobs where its `pg_cron` extension is installed.
   of these there are depends on the database.
 - **What was run** lists the last 200 runs, with why one failed.  MySQL and
   MariaDB do not keep this.
+- On nucleus each has a time zone of its own (UTC unless said), may be stopped
+  after a time you give, may run on a branch, and makes up for a time the
+  server was down, or not.  **Run it now** does not wait for its time.  A run
+  marked `unknown` was cut off by the server's end: nobody can say whether it
+  was done, so look before you run it again.  All of them are kept on the main
+  branch: a page of another shows none.
 - A server whose scheduler is switched off is said to be: none of its events
   runs.
 
@@ -624,6 +636,8 @@ of its own, every two seconds while it is open.
 - **Statements**: [what they cost](#what-statements-cost).
 - **Databases**: which there are, whose, how big, how many are connected; a
   page in another of them with the same login, without typing a password.
+  nucleus has them from 0.5.0; there a new one is closed until its owner lets
+  others in, and those you may not enter are not told of.
   A new one is made with its owner, and who may enter: everybody who can log
   in to the server, as PostgreSQL has it, or only those chosen.  That can be
   changed later, as can its name, owner and limit of connections.  To drop
@@ -673,6 +687,147 @@ with `40001` and can be run again.
 
 What you may see and do is what your user may: most of this wants an
 administrator.
+
+## The network
+
+**Server › Network…**, or **Network** on the page of connections: the servers
+you have connections to, with their databases, and what is between them.  As a
+graph or as a list; both show the same and do the same.
+
+![The network: one nucleus that reads the tables of six other servers](screenshots/desktop-network.png)
+
+- **A sphere** is a server, with the mark of what it is — nucleus's rings,
+  PostgreSQL's elephant — or its name, or a plain mark if the workbench does
+  not know it; it is coloured once it has answered.
+  **The drums** around it are its databases.
+- **A green dashed line** is a database that reads the tables of another; the
+  arrow is the way the rows go.  A link that belongs to the whole server
+  begins at the server.  **A violet line** is a copy, **a violet frame** a
+  cluster, **a grey sphere** a server found that you have no connection to.
+- The pointer over one tells its address; a click tells the rest beside it.
+  What you move stays where you put it.
+- **Nucleus servers started with `--announce`** (from 0.5.0) appear by
+  themselves while the page is open; nothing is searched for that.  Each is
+  asked what it is before it is drawn, without a login: its panel tells
+  whether it offers encryption, and its release if its administrator lets it
+  be told.  An iPhone or iPad does not hear them: search, or add by hand.
+- **Search a network** asks each address of a range whether a nucleus is there.
+  Nobody is logged in and no password is sent.  Search only networks that are
+  yours to search.  Servers of other makers come here when you save a
+  connection to them.
+- Nobody is logged in anywhere by opening the page: only what has a page open
+  already is asked.  **Ask all** connects to the others.
+
+### One database linked to another
+
+Pull one onto the other, or choose two in the list, or use **Link with…**.
+Nothing is done yet: a form opens with who reads and whose tables, and with
+the SQL that will run.
+
+![Linking two databases](screenshots/desktop-network-link.png)
+
+| Who sees them | Whose tables | How | Writing |
+|---|---|---|---|
+| nucleus | nucleus | attached or imported foreign tables | no |
+| nucleus (0.5.0) | PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, Trino | the same | imported: as its login may, ClickHouse new rows only; attached: no |
+| nucleus (0.5.0) | Oracle, Db2 | the same, through `nucleus-odbc` | imported: as its login may; attached: no |
+| PostgreSQL | PostgreSQL | `postgres_fdw` | as you choose |
+| PostgreSQL | MySQL, MariaDB | `mysql_fdw` | as its login may |
+| PostgreSQL | SQL Server | `tds_fdw` | no |
+| PostgreSQL | Oracle | `oracle_fdw` | as you choose |
+| MySQL, MariaDB | MySQL, MariaDB | `FEDERATED` tables | as its login may |
+| SQL Server | SQL Server, Oracle | a linked server | as its login may |
+| Oracle | Oracle | a database link | as its login may |
+| Db2 | Db2 | nicknames | as its login may |
+| DuckDB | PostgreSQL, MySQL, MariaDB | `ATTACH` | as you choose |
+| ClickHouse | PostgreSQL, MySQL, MariaDB | a database of that engine | as its login may |
+| Trino | PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse | a catalog | as its login may |
+
+What each needs first:
+
+- **nucleus**: before 0.5.0 it reads other nucleus and PostgreSQL servers
+  only, and writes to none.  To another machine the link is encrypted and the
+  certificate checked; one that no public authority issued can be given in the
+  form, as the authority's certificate or as the fingerprint of the server's
+  own.  If the link does not work, the form tells where it got stuck: the
+  name, the network, the encryption or the login.  The panel of a link tells
+  how it is secured.
+- **nucleus to Oracle and Db2**: `nucleus-odbc`, a program that comes with
+  nucleus's releases, and the vendor's ODBC driver, which you install under the
+  vendor's terms.  Run it beside nucleus or beside the other database, with
+  that database named in its settings:
+
+  ```
+  listen = 127.0.0.1:20050
+  [erp]
+  connection = DRIVER={Oracle 23 ODBC driver};DBQ=//db.internal:1521/ERP
+  ```
+
+  The form asks where the bridge is and what it calls the database (`erp`).
+  TLS is to the bridge; from there on it is the driver's own.  Only links made
+  in this workbench are drawn: nucleus does not tell what is behind a bridge.
+- **PostgreSQL**: the extension on the server's machine; only `postgres_fdw`
+  comes with it.
+- **MySQL**: `federated` under `[mysqld]` in `my.cnf`.  **MariaDB**:
+  `INSTALL SONAME 'ha_federatedx'`.  The workbench looks first: without the
+  engine they may make empty tables of their own.  The tables are made one by
+  one, as the other's are now, so a connection to both is needed.
+- **SQL Server**: to Oracle, Oracle's OLE DB provider on its Windows machine;
+  one that runs on Linux can be linked to SQL Servers only.  A linked server is open to every login when it is made; the
+  workbench closes that and lets only yours use it.
+- **Db2**: `FEDERATED YES` in the instance's configuration, and a connection
+  to both.
+- **DuckDB**: a page open on the file.  The link lasts as long as the page.
+  Its extension is downloaded by DuckDB the first time.
+- **Trino**: `catalog.management=dynamic`.  It writes the statement into its log
+  **with the password**, and shows it on its web page: use a login that can do
+  little.
+
+Give a login that can only read, unless you mean to write.  Where the form has
+no switch for encryption, the link's is set on the machines, not here.
+
+Trino does not tell where a catalog leads, so only those made in this
+workbench are drawn.  Two nucleus servers can also be made a copy or a cluster;
+that needs commands on their machines, which are written out for you.
+
+**Try it** in the panel of a link asks the server that reads whether it reaches
+the other now; nucleus (0.5.0) also tells where it got stuck.  PostgreSQL,
+MySQL, MariaDB, Db2 and DuckDB have no way to ask that: read a table instead.
+
+### Suggest links
+
+**Suggest links…** in the page's menu begins with what you want:
+
+![What links are suggested for](screenshots/desktop-network-suggest.png)
+
+- **To see everything from one place**: the database that can see the most of
+  the others is proposed, with all it does not see yet.  Take out what you do
+  not need; then each link has its form, one after another, as its login is
+  needed.
+- **To go on when a server is lost** (nucleus): the others follow the one whose
+  data is kept, and one of them takes over by itself.  That takes three to
+  vote; with two servers a witness on a third machine is added, which has no
+  data.  Copies are made a moment later than the original: what was written
+  in the last moment before a loss may be missing from them.  A server with
+  several databases cannot be copied yet.
+- **To have more room than one machine has** (nucleus): a cluster, which begins
+  empty and with one database.  How to move one into it is in nucleus's
+  `docs/cluster.md`.
+
+**Try the ways between them** asks each server whether it reaches the others,
+which your own machine reaching them does not tell.  It needs nucleus 0.5.0
+and an administrator's login.
+
+**Show the commands** writes out what to run on each machine; nothing is run
+from here.  Words in capitals are yours to fill in.  Between machines nucleus
+speaks only encrypted, so each needs a certificate that names its address, is
+good for a server and a client, and comes from one authority.  The copies log
+in as `replicator`, a user that is no administrator but can read everything:
+keep its password as you would an administrator's.  While a copy is being
+filled, the panel of the server it is made from tells how much was sent.
+
+**Drop the link…** in its panel takes the link and what was seen through it; the
+other server's tables stay.
 
 ## Rows from files
 

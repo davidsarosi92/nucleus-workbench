@@ -157,7 +157,18 @@ GO"
 
 #[test]
 fn nucleus() {
-    through(&mut Nucleus::local(":memory:", "cache=16MB").unwrap(), script(Kind::Nucleus));
+    let plain = script(Kind::Nucleus);
+    through(&mut Nucleus::local(":memory:", "cache=16MB").unwrap(), plain);
+    // One newer than the engine in here (`host:port`) has views as well.
+    if let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") {
+        let (host, port) = at.split_once(':').unwrap();
+        let (n, files) = ("nucleus", wb_core::driver::Certificates::default());
+        let mut s =
+            Nucleus::connect(host, port.parse().unwrap(), n, Some(n.into()), n, Some(false), &files, None)
+                .unwrap();
+        let view = "CREATE VIEW \"Wbo é\" WITH (security_barrier) AS SELECT a, b FROM wbo_t WHERE b > 1";
+        through(&mut s, &format!("{plain};\n/*!*/ {view}"));
+    }
 }
 
 #[test]

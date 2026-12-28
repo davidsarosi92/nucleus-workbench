@@ -53,9 +53,31 @@ pub fn sorts(kind: Kind) -> &'static [Sort] {
         Kind::Nucleus => {
             const {
                 &[
+                    VIEW,
                     MATERIALIZED,
                     sort("SEQUENCE", "Sequences", "CREATE SEQUENCE new_sequence;\n"),
                     sort("TYPE", "Types", "CREATE TYPE new_type AS ENUM ('one', 'two');\n"),
+                    // From 0.5.0.
+                    sort(
+                        "FUNCTION",
+                        "Functions",
+                        "CREATE FUNCTION new_function(a integer) RETURNS integer\nLANGUAGE sql\nAS $$\n  SELECT a * 2\n$$;\n",
+                    ),
+                    sort(
+                        "PROCEDURE",
+                        "Procedures",
+                        "CREATE PROCEDURE new_procedure(a integer)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  …\nEND\n$$;\n",
+                    ),
+                    sort(
+                        "TRIGGER",
+                        "Triggers",
+                        "-- The function it calls returns trigger.\nCREATE TRIGGER new_trigger\nBEFORE INSERT OR UPDATE ON …\nFOR EACH ROW EXECUTE FUNCTION …();\n",
+                    ),
+                    sort(
+                        "EVENT TRIGGER",
+                        "Event triggers",
+                        "-- The function it calls returns event_trigger.\nCREATE EVENT TRIGGER new_event_trigger\nON ddl_command_end\nEXECUTE FUNCTION …();\n",
+                    ),
                 ]
             }
         }
@@ -173,15 +195,24 @@ pub fn sorts(kind: Kind) -> &'static [Sort] {
 }
 
 /// Word, name, table, path, id, broken.
-fn question(kind: Kind, several: bool) -> &'static str {
+fn question(kind: Kind, several: bool, programs: bool) -> &'static str {
     match kind {
+        Kind::Nucleus if programs => {
+            "SELECT upper(kind), name, '', '', name, '' FROM nc_catalog.definitions \
+             WHERE kind IN ('view', 'materialized view', 'sequence', 'type') AND schema_name = current_schema() \
+             UNION ALL SELECT upper(kind), identity, '', identity, identity, '' FROM nc_catalog.routines \
+             WHERE schema_name = current_schema() \
+             UNION ALL SELECT 'TRIGGER', name, table_name, '', table_name || '.' || name, '' FROM nc_catalog.triggers \
+             WHERE schema_name = current_schema() \
+             UNION ALL SELECT 'EVENT TRIGGER', name, '', '', name, '' FROM nc_catalog.event_triggers"
+        }
         Kind::Nucleus if several => {
             "SELECT upper(kind), name, '', '', name, '' FROM nc_catalog.definitions \
-             WHERE kind IN ('materialized view', 'sequence', 'type') AND schema_name = current_schema()"
+             WHERE kind IN ('view', 'materialized view', 'sequence', 'type') AND schema_name = current_schema()"
         }
         Kind::Nucleus => {
             "SELECT upper(kind), name, '', '', name, '' FROM nc_catalog.definitions \
-             WHERE kind IN ('materialized view', 'sequence', 'type')"
+             WHERE kind IN ('view', 'materialized view', 'sequence', 'type')"
         }
         Kind::Postgres => {
             "SELECT CASE relkind WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'VIEW' END, relname::text, '', quote_ident(relname), c.oid::text, '' \
@@ -226,21 +257,33 @@ fn kind_of(s: &dyn Session) -> Result<Kind, Failure> {
     s.caps().design.map(|d| d.kind).ok_or_else(|| Failure::new("this database's objects are not known here"))
 }
 
+/// Whether it has functions and triggers: a nucleus before 0.5.0 has not.
+fn programs(s: &dyn Session) -> bool {
+    s.caps().design.is_some_and(|d| d.routines.is_some())
+}
+
 /// Those of the schema in use, by kind and name.
 pub fn list(s: &mut dyn Session) -> Result<Vec<Object>, Failure> {
     let kind = kind_of(s)?;
     let syntax = s.caps().syntax;
     let several = crate::design::several(s);
-    let mut all: Vec<Object> = crate::design::steady(s, kind, |s| texts(s, question(kind, several)))?
-        .into_iter()
-        .map(|r| {
-            let mut r = r.into_iter();
-            let mut next = || r.next().unwrap_or_default();
-            let (word, name, table) = (next(), next(), next().trim().to_string());
-            let path = Some(next()).filter(|p| !p.trim().is_empty()).unwrap_or_else(|| syntax.name(&name));
-            Object { word, name, table, path, id: next(), broken: next() == "y" }
-        })
-        .collect();
+    let programs = programs(s);
+    let mut all: Vec<Object> =
+        crate::design::steady(s, kind, |s| texts(s, question(kind, several, programs)))?
+            .into_iter()
+            .map(|r| {
+                let mut r = r.into_iter();
+                let mut next = || r.next().unwrap_or_default();
+                let (word, name, table) = (next(), next(), next().trim().to_string());
+                let path = Some(next()).filter(|p| !p.trim().is_empty()).unwrap_or_else(|| match &*word {
+                    "TRIGGER" if kind == Kind::Nucleus => {
+                        format!("{} ON {}", syntax.name(&name), syntax.name(&table))
+                    }
+                    _ => syntax.name(&name),
+                });
+                Object { word, name, table, path, id: next(), broken: next() == "y" }
+            })
+            .collect();
     let at = |o: &Object| sorts(kind).iter().position(|s| s.word == o.word);
     all.retain(|o| at(o).is_some());
     all.sort_by_cached_key(|o| (at(o), o.table.to_lowercase(), o.name.to_lowercase()));
@@ -301,12 +344,41 @@ pub fn definition(s: &mut dyn Session, o: &Object) -> Result<String, Failure> {
     };
     Ok(match kind {
         Kind::Nucleus => {
+            let from = match word {
+                "FUNCTION" | "PROCEDURE" => Some(format!("routines WHERE identity = {literal} AND ")),
+                "TRIGGER" => {
+                    let [n, t] = [&o.name, &o.table].map(|x| x.replace('\'', "''"));
+                    Some(format!("triggers WHERE name = '{n}' AND table_name = '{t}' AND "))
+                }
+                "EVENT TRIGGER" => {
+                    let sql =
+                        format!("SELECT definition FROM nc_catalog.event_triggers WHERE name = {literal}");
+                    return Ok(again(&one(&sql, 0)?));
+                }
+                _ => None,
+            };
+            if let Some(from) = from {
+                let sql = format!("SELECT definition FROM nc_catalog.{from}schema_name = current_schema()");
+                let text = one(&sql, 0)?;
+                // A constraint's trigger cannot be replaced.
+                let replaced = replacing(&text, &syntax, "OR REPLACE");
+                return Ok(if text.starts_with("CREATE CONSTRAINT") {
+                    again(&text)
+                } else {
+                    ended(&replaced, kind, word)
+                });
+            }
             let of = if several { " AND schema_name = current_schema()" } else { "" };
             let sql = format!(
                 "SELECT definition FROM nc_catalog.definitions WHERE kind = '{}' AND name = {literal}{of}",
                 word.to_lowercase()
             );
-            again(&one(&sql, 0)?)
+            let text = one(&sql, 0)?;
+            if word == "VIEW" {
+                ended(&replacing(&text, &syntax, "OR REPLACE"), kind, word)
+            } else {
+                again(&text)
+            }
         }
         Kind::Postgres => {
             let id = number()?;

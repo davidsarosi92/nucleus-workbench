@@ -160,6 +160,10 @@ impl Library {
             class,
             files,
         };
+        // There already, whole: written over, it would break what runs from it.
+        if self.files(&id).is_ok() {
+            return Ok(d);
+        }
         let dir = self.root.join(&id);
         private_dir(&dir).map_err(|e| at(&dir, e))?;
         for (j, f) in jars.iter().zip(&d.files) {

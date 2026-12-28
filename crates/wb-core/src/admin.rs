@@ -70,6 +70,13 @@ impl Admin {
         self
     }
 
+    /// For a nucleus that has databases beside its main one: since 0.5.0.
+    pub fn several(mut self) -> Self {
+        self.roles = "SELECT r.name, r.login, r.superuser, r.createrole, r.createdb, r.connection_limit, CAST(r.valid_until AS text) AS valid_until, (SELECT string_agg(m.role, ', ' ORDER BY m.role) FROM nc_catalog.role_members m WHERE m.member = r.name) AS member_of, false AS built_in, r.login AS account, r.replication FROM nc_catalog.roles r ORDER BY r.name";
+        (self.role.createdb, self.role.replication) = (true, true);
+        self
+    }
+
     /// Without what an engine that runs in this process does not have.
     pub fn local(mut self) -> Self {
         self.lists.retain(|l| !matches!(l.name, "Replication" | "Cluster"));
@@ -109,7 +116,7 @@ pub const COSTS: [&str; 10] = [
 ];
 
 /// The columns of the roles' list.
-pub const ROLES: [&str; 10] = [
+pub const ROLES: [&str; 11] = [
     "name",
     "login",
     "superuser",
@@ -121,6 +128,8 @@ pub const ROLES: [&str; 10] = [
     "built_in",
     // It is someone's account, not only a role, whether it may log in now or not.
     "account",
+    // Replicas may log in with it.
+    "replication",
 ];
 
 /// The columns of what a role was granted.
@@ -132,6 +141,7 @@ pub struct RoleRules {
     pub superuser: bool,
     pub createrole: bool,
     pub createdb: bool,
+    pub replication: bool,
     pub limit: bool,
     pub valid_until: bool,
     /// A name is `user@host`.
@@ -357,6 +367,7 @@ impl Kind {
             superuser: matches!(self, Self::Nucleus | Self::Postgres),
             createrole: matches!(self, Self::Nucleus | Self::Postgres),
             createdb: self == Self::Postgres,
+            replication: self == Self::Postgres,
             limit: matches!(self, Self::Nucleus | Self::Postgres | Self::Mysql | Self::Mariadb),
             valid_until: matches!(self, Self::Nucleus | Self::Postgres),
             host: matches!(self, Self::Mysql | Self::Mariadb),
@@ -388,7 +399,7 @@ impl Kind {
                 blocking: false,
                 cancel: false,
                 end: false,
-                roles: "SELECT r.name, r.login, r.superuser, r.createrole, false AS createdb, r.connection_limit, CAST(r.valid_until AS text) AS valid_until, (SELECT string_agg(m.role, ', ' ORDER BY m.role) FROM nc_catalog.role_members m WHERE m.member = r.name) AS member_of, false AS built_in, r.login AS account FROM nc_catalog.roles r ORDER BY r.name",
+                roles: "SELECT r.name, r.login, r.superuser, r.createrole, false AS createdb, r.connection_limit, CAST(r.valid_until AS text) AS valid_until, (SELECT string_agg(m.role, ', ' ORDER BY m.role) FROM nc_catalog.role_members m WHERE m.member = r.name) AS member_of, false AS built_in, r.login AS account, false AS replication FROM nc_catalog.roles r ORDER BY r.name",
                 role,
                 costs: NUCLEUS_COSTS,
                 lists: NUCLEUS_LISTS.to_vec(),
@@ -417,7 +428,7 @@ impl Kind {
                 blocking: true,
                 cancel: true,
                 end: true,
-                roles: "SELECT r.rolname::text AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolcreaterole AS createrole, r.rolcreatedb AS createdb, nullif(r.rolconnlimit, -1) AS connection_limit, r.rolvaliduntil::text AS valid_until, (SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid) AS member_of, r.rolname LIKE 'pg\\_%' AS built_in, r.rolcanlogin AS account FROM pg_roles r ORDER BY 9, 1",
+                roles: "SELECT r.rolname::text AS name, r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolcreaterole AS createrole, r.rolcreatedb AS createdb, nullif(r.rolconnlimit, -1) AS connection_limit, r.rolvaliduntil::text AS valid_until, (SELECT string_agg(g.rolname, ', ' ORDER BY g.rolname) FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid) AS member_of, r.rolname LIKE 'pg\\_%' AS built_in, r.rolcanlogin AS account, r.rolreplication AS replication FROM pg_roles r ORDER BY 9, 1",
                 role,
                 costs: POSTGRES_COSTS,
                 lists: POSTGRES_LISTS.to_vec(),
@@ -457,9 +468,9 @@ impl Kind {
                     cancel: true,
                     end: true,
                     roles: if maria {
-                        "SELECT CASE WHEN u.is_role = 'Y' THEN u.User ELSE CONCAT(u.User, '@', u.Host) END AS name, (u.is_role = 'N' AND NOT EXISTS (SELECT 1 FROM mysql.global_priv g WHERE g.User = u.User AND g.Host = u.Host AND JSON_VALUE(g.Priv, '$.account_locked') IN ('1', 'true'))) AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(m.Role SEPARATOR ', ') FROM mysql.roles_mapping m WHERE m.User = u.User AND m.Host = u.Host) AS member_of, u.User IN ('mariadb.sys', 'PUBLIC') AS built_in, u.is_role = 'N' AS account FROM mysql.user u ORDER BY built_in, name"
+                        "SELECT CASE WHEN u.is_role = 'Y' THEN u.User ELSE CONCAT(u.User, '@', u.Host) END AS name, (u.is_role = 'N' AND NOT EXISTS (SELECT 1 FROM mysql.global_priv g WHERE g.User = u.User AND g.Host = u.Host AND JSON_VALUE(g.Priv, '$.account_locked') IN ('1', 'true'))) AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(m.Role SEPARATOR ', ') FROM mysql.roles_mapping m WHERE m.User = u.User AND m.Host = u.Host) AS member_of, u.User IN ('mariadb.sys', 'PUBLIC') AS built_in, u.is_role = 'N' AS account, 1 = 0 AS replication FROM mysql.user u ORDER BY built_in, name"
                     } else {
-                        "SELECT CONCAT(u.User, '@', u.Host) AS name, u.account_locked = 'N' AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(CONCAT(e.FROM_USER, '@', e.FROM_HOST) SEPARATOR ', ') FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host) AS member_of, u.User IN ('mysql.sys', 'mysql.session', 'mysql.infoschema') AS built_in, 1 = 1 AS account FROM mysql.user u ORDER BY built_in, name"
+                        "SELECT CONCAT(u.User, '@', u.Host) AS name, u.account_locked = 'N' AS login, u.Super_priv = 'Y' AS superuser, u.Create_user_priv = 'Y' AS createrole, u.Create_priv = 'Y' AS createdb, NULLIF(u.max_user_connections, 0) AS connection_limit, CAST(NULL AS CHAR) AS valid_until, (SELECT GROUP_CONCAT(CONCAT(e.FROM_USER, '@', e.FROM_HOST) SEPARATOR ', ') FROM mysql.role_edges e WHERE e.TO_USER = u.User AND e.TO_HOST = u.Host) AS member_of, u.User IN ('mysql.sys', 'mysql.session', 'mysql.infoschema') AS built_in, 1 = 1 AS account, 1 = 0 AS replication FROM mysql.user u ORDER BY built_in, name"
                     },
                     role,
                     costs: MYSQL_COSTS,
@@ -485,7 +496,7 @@ impl Kind {
                 blocking: true,
                 cancel: false,
                 end: true,
-                roles: "SELECT p.name, CAST(CASE WHEN p.type = 'R' THEN 0 WHEN l.is_disabled = 1 THEN 0 ELSE 1 END AS bit) AS login, CAST(COALESCE(IS_SRVROLEMEMBER('sysadmin', l.name), 0) AS bit) AS superuser, CAST(0 AS bit) AS createrole, CAST(0 AS bit) AS createdb, CAST(NULL AS int) AS connection_limit, CAST(NULL AS varchar(40)) AS valid_until, (SELECT STRING_AGG(CAST(g.name AS nvarchar(max)), ', ') FROM sys.database_role_members m JOIN sys.database_principals g ON g.principal_id = m.role_principal_id WHERE m.member_principal_id = p.principal_id) AS member_of, CAST(CASE WHEN p.is_fixed_role = 1 OR p.principal_id < 5 THEN 1 ELSE 0 END AS bit) AS built_in, CAST(CASE WHEN p.type = 'R' THEN 0 ELSE 1 END AS bit) AS account FROM sys.database_principals p LEFT JOIN sys.server_principals l ON l.sid = p.sid WHERE p.type IN ('S', 'U', 'G', 'R', 'E', 'X') ORDER BY built_in, p.name",
+                roles: "SELECT p.name, CAST(CASE WHEN p.type = 'R' THEN 0 WHEN l.is_disabled = 1 THEN 0 ELSE 1 END AS bit) AS login, CAST(COALESCE(IS_SRVROLEMEMBER('sysadmin', l.name), 0) AS bit) AS superuser, CAST(0 AS bit) AS createrole, CAST(0 AS bit) AS createdb, CAST(NULL AS int) AS connection_limit, CAST(NULL AS varchar(40)) AS valid_until, (SELECT STRING_AGG(CAST(g.name AS nvarchar(max)), ', ') FROM sys.database_role_members m JOIN sys.database_principals g ON g.principal_id = m.role_principal_id WHERE m.member_principal_id = p.principal_id) AS member_of, CAST(CASE WHEN p.is_fixed_role = 1 OR p.principal_id < 5 THEN 1 ELSE 0 END AS bit) AS built_in, CAST(CASE WHEN p.type = 'R' THEN 0 ELSE 1 END AS bit) AS account, CAST(0 AS bit) AS replication FROM sys.database_principals p LEFT JOIN sys.server_principals l ON l.sid = p.sid WHERE p.type IN ('S', 'U', 'G', 'R', 'E', 'X') ORDER BY built_in, p.name",
                 role,
                 costs: SQLSERVER_COSTS,
                 lists: SQLSERVER_LISTS.to_vec(),
@@ -510,7 +521,7 @@ impl Kind {
                 blocking: true,
                 cancel: true,
                 end: true,
-                roles: "SELECT u.username AS name, CASE WHEN u.account_status LIKE '%LOCKED%' THEN 0 ELSE 1 END AS login, (SELECT COUNT(*) FROM dba_role_privs p WHERE p.grantee = u.username AND p.granted_role = 'DBA') AS superuser, 0 AS createrole, 0 AS createdb, CAST(NULL AS NUMBER) AS connection_limit, TO_CHAR(u.expiry_date, 'YYYY-MM-DD') AS valid_until, (SELECT LISTAGG(p.granted_role, ', ') WITHIN GROUP (ORDER BY p.granted_role) FROM dba_role_privs p WHERE p.grantee = u.username) AS member_of, CASE WHEN u.oracle_maintained = 'Y' THEN 1 ELSE 0 END AS built_in, 1 AS account FROM dba_users u UNION ALL SELECT r.role, 0, 0, 0, 0, NULL, NULL, NULL, CASE WHEN r.oracle_maintained = 'Y' THEN 1 ELSE 0 END, 0 FROM dba_roles r ORDER BY 9, 1",
+                roles: "SELECT u.username AS name, CASE WHEN u.account_status LIKE '%LOCKED%' THEN 0 ELSE 1 END AS login, (SELECT COUNT(*) FROM dba_role_privs p WHERE p.grantee = u.username AND p.granted_role = 'DBA') AS superuser, 0 AS createrole, 0 AS createdb, CAST(NULL AS NUMBER) AS connection_limit, TO_CHAR(u.expiry_date, 'YYYY-MM-DD') AS valid_until, (SELECT LISTAGG(p.granted_role, ', ') WITHIN GROUP (ORDER BY p.granted_role) FROM dba_role_privs p WHERE p.grantee = u.username) AS member_of, CASE WHEN u.oracle_maintained = 'Y' THEN 1 ELSE 0 END AS built_in, 1 AS account, 0 AS replication FROM dba_users u UNION ALL SELECT r.role, 0, 0, 0, 0, NULL, NULL, NULL, CASE WHEN r.oracle_maintained = 'Y' THEN 1 ELSE 0 END, 0, 0 FROM dba_roles r ORDER BY 9, 1",
                 role,
                 costs: ORACLE_COSTS,
                 lists: ORACLE_LISTS.to_vec(),
@@ -654,6 +665,7 @@ pub struct RoleSet {
     pub superuser: Option<bool>,
     pub createrole: Option<bool>,
     pub createdb: Option<bool>,
+    pub replication: Option<bool>,
     /// Negative: none.
     pub limit: Option<i64>,
     /// Empty: for ever.
@@ -797,7 +809,8 @@ fn roles(
                 (set.login, "LOGIN"),
                 (set.superuser, "SUPERUSER"),
                 (set.createrole, "CREATEROLE"),
-                (set.createdb.filter(|_| kind == Kind::Postgres), "CREATEDB"),
+                (set.createdb, "CREATEDB"),
+                (set.replication, "REPLICATION"),
             ] {
                 match on {
                     Some(true) => o.push(word.to_string()),

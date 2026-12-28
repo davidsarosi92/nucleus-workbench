@@ -33,6 +33,7 @@ class Routine {
   bool get callable => json['callable'] == true;
   bool get broken => json['broken'] == true;
   bool? get on => json['on'] as bool?;
+  String get reach => json['reach'] as String? ?? '';
   Json? get fires => json['fires'] as Json?;
   List<Json> get args => (json['args'] as List).cast<Json>();
 
@@ -149,9 +150,11 @@ class RoutinesPageState extends State<RoutinesPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  tr(
-                    'Until it is switched on again it does not run, for anybody. What changes meanwhile is not made up for.',
-                  ),
+                  r.callable
+                      ? tr('Until it is switched on again, whatever calls it fails, for anybody.')
+                      : tr(
+                          'Until it is switched on again it does not run, for anybody. What changes meanwhile is not made up for.',
+                        ),
                 ),
                 const SizedBox(height: 12),
                 SqlView(w.conn, sql),
@@ -327,6 +330,8 @@ class RoutinesPageState extends State<RoutinesPage> {
               if (r.word == 'FUNCTION' && r.returns.isNotEmpty) tr('gives {0}', [r.returns]),
               if (r.json['language'] != '') r.json['language'],
               if (r.json['definer'] == true) tr('with its owner’s rights'),
+              if (r.reach == 'database') tr('reads this database only'),
+              if (r.reach == 'server') tr('reads this server only'),
             ].join(' · '),
             style: quiet,
             maxLines: 3,
@@ -356,7 +361,7 @@ class RoutinesPageState extends State<RoutinesPage> {
               if (r.callable) PopupMenuItem(value: () => call(r).ignore(), child: Text(tr('Run it…'))),
               PopupMenuItem(value: () => open(r).ignore(), child: Text(tr('Open its SQL'))),
               // Where it has a body of its own, that is in its SQL.
-              if (r.word == 'TRIGGER' && routinesOf(w)?['calls'] == true)
+              if (r.word == 'TRIGGER' && routinesOf(w)?['calls'] == true && r.fires?['constraint'] != true)
                 PopupMenuItem(enabled: !w.readOnly, value: () => trigger(r).ignore(), child: Text(tr('When it runs…'))),
               PopupMenuItem(enabled: !w.readOnly, value: () => drop(r).ignore(), child: Text(tr('Drop…'))),
             ],
@@ -551,6 +556,8 @@ class _TriggerFormState extends State<TriggerForm> {
             'each_row': _row,
             'when': _when.text,
             'calls': _calls ?? '',
+            // What the form does not ask stays as it was.
+            for (final k in const ['given', 'tables', 'constraint']) k: ?_was?[k],
           },
         },
       }) as String;

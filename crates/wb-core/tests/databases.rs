@@ -5,11 +5,14 @@
 //! `WORKBENCH_TEST_DESIGN` as in `design.rs`.
 
 use std::path::PathBuf;
+use std::process::Stdio;
 
 use wb_core::databases::{self, Change, Database};
+use wb_core::design;
 use wb_core::driver::*;
 use wb_core::jdbc::Jdbc;
 use wb_core::library::Library;
+use wb_core::nucleus::Nucleus;
 
 struct Nowhere;
 impl Sink for Nowhere {
@@ -84,13 +87,18 @@ fn works(s: &mut dyn Session, enter: Enter) {
     change(s, serde_json::json!({ "what": "make", "name": one, "limit": 5, "only": ["wbx_in"] }));
     let made = find(s, one).unwrap();
     assert!(made.enter && !made.current && made.limit == Some(5), "{made:?}");
-    assert!(made.bytes > Some(0) && made.connections == Some(0) && !made.owner.is_empty(), "{made:?}");
+    // nucleus tells neither.
+    let told = made.bytes > Some(0) && made.connections == Some(0) || kind == design::Kind::Nucleus;
+    assert!(told && !made.owner.is_empty(), "{made:?}");
     let told = databases::entries(s, kind, one).unwrap();
+    // On nucleus everybody may have temporary tables, once let in.
+    let told: Vec<_> = told.into_iter().filter(|e| e.connect || e.create).collect();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].role == "wbx_in" && told[0].connect && !told[0].create, "{told:?}");
+    assert!(told[0].role == "wbx_in" && !told[0].create, "{told:?}");
     enter(one, "wbx_in", "wbx").unwrap();
     let e = enter(one, "wbx_out", "wbx").unwrap_err();
-    assert!(e.message.contains("CONNECT") || e.code == "42501", "{e:?}");
+    // nucleus does not tell a stranger that it is there.
+    assert!(e.message.contains("CONNECT") || matches!(&*e.code, "42501" | "3D000"), "{e:?}");
 
     // Everybody again; one taken out gains nothing by that alone.
     change(
@@ -117,5 +125,45 @@ fn works(s: &mut dyn Session, enter: Enter) {
     assert!(find(s, two).is_none());
     for r in ["wbx_in", "wbx_out"] {
         s.run(&format!("DROP ROLE {r}"), &mut Nowhere).unwrap();
+    }
+}
+
+/// A server of its own: with an administrator, as only then others log in too.
+#[test]
+fn nucleus() {
+    let Ok(program) = std::env::var("WORKBENCH_TEST_NUCLEUS") else { return };
+    let dir = std::env::temp_dir().join(format!("wb-databases-nucleus-{}", std::process::id()));
+    let run = |args: &[&str]| {
+        let mut c = std::process::Command::new(&program);
+        c.args(args).env("NUCLEUS_PASSWORD", "wbx-Pass-1");
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    };
+    let at = dir.to_str().unwrap();
+    assert!(run(&["init", at, "--user", "boss"]).wait().unwrap().success());
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut server = run(&["server", at, "--listen", &format!("127.0.0.1:{port}")]);
+    let open = |database: &str, user: &str, pass: &str| {
+        let (pass, files) = (Some(pass.to_string()), Certificates::default());
+        Nucleus::connect("127.0.0.1", port, user, pass, database, Some(false), &files, None)
+    };
+    let from = std::time::Instant::now();
+    let mut s = loop {
+        match open("nucleus", "boss", "wbx-Pass-1") {
+            Ok(s) => break s,
+            Err(e) => assert!(from.elapsed().as_secs() < 20, "{}", e.message),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        works(&mut s, &|db, user, pass| {
+            let (user, pass) = if user.is_empty() { ("boss", "wbx-Pass-1") } else { (user, pass) };
+            open(db, user, pass).map(|_| ())
+        })
+    }));
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = done {
+        std::panic::resume_unwind(e);
     }
 }

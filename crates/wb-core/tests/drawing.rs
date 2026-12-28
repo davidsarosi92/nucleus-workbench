@@ -106,6 +106,10 @@ fn several(s: &mut dyn Session) {
     // Where there are only kept ones, those.
     let kept = !rules.views.contains(&"view");
     plan.views.iter_mut().for_each(|v| v.materialized = kept);
+    let guarded = !kept && matches!(kind, Kind::Postgres | Kind::Nucleus);
+    if guarded {
+        plan.views[2].head = "WITH (security_barrier)".into();
+    }
     let look = |s: &mut dyn Session, plan: &Drawing, only: Option<&[String]>| {
         let there = drawing::read(s, kind, &schemas).unwrap();
         drawing::compare(kind, &syntax, plan, &there, &home, only).unwrap_or_else(|e| panic!("{kind:?}: {e}"))
@@ -157,6 +161,10 @@ fn several(s: &mut dyn Session) {
     exec(s, "SELECT id FROM wbd_shop.old_customer");
     exec(s, "SELECT newest FROM wbd_shop.per_customer");
     exec(s, "SELECT name FROM wbd_shop.names");
+    // It was made anew: whom it guards against is not forgotten with that.
+    let there = drawing::read(s, kind, &schemas).unwrap();
+    let names = there.views.iter().find(|v| v.name == "names").unwrap();
+    assert_eq!(names.head.contains("security_barrier"), guarded, "{kind:?}: {names:?}");
     for n in ["wbd_audit", "wbd_shop"] {
         exec(s, &format!("DROP SCHEMA {n}{}", if mysql { "" } else { " CASCADE" }));
     }

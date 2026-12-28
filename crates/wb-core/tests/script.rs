@@ -642,6 +642,8 @@ fn one_schema_into_another() {
            DEFERRABLE INITIALLY DEFERRED NOT VALID",
         "ALTER TABLE bk_from.worker ADD CONSTRAINT few CHECK (boss < 2) NOT VALID",
         "CREATE MATERIALIZED VIEW bk_from.busy AS SELECT boss, count(*) AS n FROM bk_from.worker GROUP BY boss",
+        "CREATE VIEW bk_from.bossy WITH (security_barrier) AS SELECT id, boss FROM bk_from.worker WHERE boss > 0",
+        "CREATE VIEW bk_from.above AS SELECT boss AS b FROM bk_from.bossy",
     ] {
         ask(&mut s, sql);
     }
@@ -672,6 +674,25 @@ fn one_schema_into_another() {
     ask(&mut s, "INSERT INTO bk_into.boss (m) VALUES ('good')");
     assert_eq!(ask(&mut s, "SELECT max(id) FROM bk_into.boss"), ["3|"], "{file}");
     assert_eq!(ask(&mut s, "SELECT max(id) FROM bk_from.boss"), ["2|"]);
+    assert_eq!(ask(&mut s, "SELECT b FROM bk_into.above"), ["2|"]);
+    let safe = "SELECT security_barrier FROM nc_catalog.views WHERE schema_name = 'bk_into' ORDER BY name";
+    assert_eq!(ask(&mut s, safe), ["false|", "true|"]);
+    // Dropped with what they read and made again, any number of times.
+    s.choose_schema("bk_from").unwrap();
+    let again = Choice { there: There::Replace, ..Choice::default() };
+    backup(&mut s, Kind::Nucleus, "", &p, &again, &Default::default()).unwrap();
+    s.choose_schema("bk_into").unwrap();
+    for _ in 0..2 {
+        let r = run(&mut s, Some(Kind::Nucleus), &p, false, &Default::default()).unwrap();
+        assert!(r.error.is_none(), "{r:?}\n{}", std::fs::read_to_string(&p).unwrap());
+    }
+    for tables in [Meeting::Skip, Meeting::Replace] {
+        let r =
+            restore(&mut s, Kind::Nucleus, &p, &How { there: tables, ..How::default() }, &Default::default())
+                .unwrap();
+        assert!(r.error.is_none(), "{r:?}");
+    }
+    assert_eq!(ask(&mut s, "SELECT b FROM bk_into.above"), ["2|"]);
     for n in ["bk_from", "bk_into"] {
         ask(&mut s, &format!("DROP SCHEMA {n} CASCADE"));
     }

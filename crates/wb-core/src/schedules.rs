@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a database runs by itself, by the clock: MySQL's and MariaDB's
-//! events, and PostgreSQL's jobs where its `pg_cron` is there. When each
+//! events, PostgreSQL's jobs where its `pg_cron` is there, and nucleus's
+//! schedules (from 0.5.0). When each
 //! runs, what it runs, whether it is on, how it went, and the SQL that
 //! makes, changes, switches or drops one.
 
@@ -12,6 +13,12 @@ use crate::design::{Kind, texts};
 use crate::driver::{Failure, Session};
 use crate::script;
 use crate::sql::Syntax;
+
+impl Default for When {
+    fn default() -> Self {
+        Self::Cron { line: String::new() }
+    }
+}
 
 /// When one runs.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -30,9 +37,25 @@ pub enum When {
     Once {
         at: String,
     },
+    /// Every so often, in the database's own words: `1 day 02:00:00`.
+    Span {
+        text: String,
+    },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+/// What nucleus lets one say besides.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Finer {
+    /// Where it runs; empty: on the main one.
+    pub branch: String,
+    /// A time nobody was there for is not made up for.
+    pub skip: bool,
+    /// How long it may take; empty: as long as it does.
+    pub limit: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Schedule {
     pub name: String,
     /// What the database finds it by.
@@ -49,6 +72,11 @@ pub struct Schedule {
     pub next: String,
     /// How it went the last time, where that is kept.
     pub result: String,
+    /// Since when it runs now, where that is told.
+    #[serde(default)]
+    pub running: String,
+    #[serde(default)]
+    pub finer: Finer,
 }
 
 /// One that was run.
@@ -58,6 +86,7 @@ pub struct Ran {
     pub started: String,
     pub ended: String,
     pub result: String,
+    /// Or nobody can say how it went.
     pub failed: bool,
     pub message: String,
 }
@@ -74,6 +103,12 @@ pub struct Abilities {
     pub comment: bool,
     /// What was run is kept.
     pub history: bool,
+    /// Each may have a zone of its own.
+    pub zone: bool,
+    /// It can be told what [`Finer`] says.
+    pub finer: bool,
+    /// One can be run at once.
+    pub run: bool,
 }
 
 /// Those there are, or why there can be none.
@@ -81,7 +116,8 @@ pub struct Abilities {
 pub struct Listing {
     pub schedules: Vec<Schedule>,
     /// `missing`: what makes them is not installed; `asleep`: it is
-    /// switched off, and none runs.
+    /// switched off, and none runs; `branch`: they are the main branch's,
+    /// and this is another.
     pub trouble: Option<&'static str>,
     /// The zone a new one's times are in, where it is told.
     pub zone: String,
@@ -89,6 +125,17 @@ pub struct Listing {
 
 pub fn abilities(kind: Kind) -> Option<Abilities> {
     Some(match kind {
+        Kind::Nucleus => Abilities {
+            cron: true,
+            once: false,
+            units: &["minute", "hour", "day", "week", "second"],
+            from: false,
+            comment: true,
+            history: true,
+            zone: true,
+            finer: true,
+            run: true,
+        },
         Kind::Postgres => Abilities {
             cron: true,
             once: false,
@@ -96,6 +143,9 @@ pub fn abilities(kind: Kind) -> Option<Abilities> {
             from: false,
             comment: false,
             history: true,
+            zone: false,
+            finer: false,
+            run: false,
         },
         Kind::Mysql | Kind::Mariadb => Abilities {
             cron: false,
@@ -104,6 +154,9 @@ pub fn abilities(kind: Kind) -> Option<Abilities> {
             from: true,
             comment: true,
             history: false,
+            zone: false,
+            finer: false,
+            run: false,
         },
         _ => return None,
     })
@@ -130,9 +183,80 @@ fn installed(s: &mut dyn Session) -> Result<bool, Failure> {
     Ok(texts(s, "SELECT count(*)::text FROM pg_extension WHERE extname = 'pg_cron'")?.concat() == ["1"])
 }
 
+/// `15 minutes`, or else the words as they are.
+fn span(text: &str) -> When {
+    let mut words = text.split_whitespace();
+    if let (Some(n), Some(unit), None) = (words.next(), words.next(), words.next())
+        && let Ok(count) = n.parse()
+        && let Some(units) = abilities(Kind::Nucleus).map(|a| a.units)
+        && let Some(unit) = units.iter().find(|u| unit.strip_suffix('s').unwrap_or(unit) == **u)
+    {
+        return When::Every { count, unit: (*unit).into(), from: String::new() };
+    }
+    When::Span { text: text.into() }
+}
+
+fn nucleus(s: &mut dyn Session) -> Result<Listing, Failure> {
+    // They are kept on the main branch, wherever they run.
+    let here = texts(s, "SELECT name FROM nc_catalog.branches WHERE current")?.concat().concat();
+    if !matches!(&*here, "" | "main") {
+        return Ok(Listing { trouble: Some("branch"), ..Listing::default() });
+    }
+    let rows = texts(
+        s,
+        "SELECT name, coalesce(cron, ''), coalesce(every, ''), statement, is_enabled::text, coalesce(reason, ''), \
+           coalesce(comment, ''), coalesce(time_zone, ''), coalesce(last_run::text, ''), \
+           CASE WHEN is_enabled THEN coalesce(next_run::text, '') ELSE '' END, coalesce(last_status, ''), \
+           coalesce(running_since::text, ''), branch, on_missed, coalesce(time_limit, '') \
+         FROM nc_catalog.schedules ORDER BY name",
+    )?;
+    let all = rows.into_iter().map(|r| {
+        let [
+            name,
+            cron,
+            every,
+            sql,
+            on,
+            state,
+            comment,
+            zone,
+            last,
+            next,
+            result,
+            running,
+            branch,
+            missed,
+            limit,
+        ] = r.try_into().unwrap_or_default();
+        Schedule {
+            id: name.clone(),
+            name,
+            when: if cron.is_empty() { span(&every) } else { When::Cron { line: cron } },
+            sql,
+            on: on.starts_with('t'),
+            state,
+            comment,
+            zone,
+            last,
+            next,
+            result,
+            running,
+            finer: Finer {
+                branch: if branch == "main" { String::new() } else { branch },
+                skip: missed == "skip",
+                limit,
+            },
+        }
+    });
+    Ok(Listing { schedules: all.collect(), trouble: None, zone: "UTC".into() })
+}
+
 /// Of the schema in use, or of the whole database where they have none.
 pub fn list(s: &mut dyn Session) -> Result<Listing, Failure> {
     let kind = kind_of(s)?;
+    if kind == Kind::Nucleus {
+        return nucleus(s);
+    }
     if kind == Kind::Postgres {
         if !installed(s)? {
             return Ok(Listing { trouble: Some("missing"), ..Listing::default() });
@@ -160,8 +284,8 @@ pub fn list(s: &mut dyn Session) -> Result<Listing, Failure> {
                 comment: String::new(),
                 zone,
                 last,
-                next: String::new(),
                 result,
+                ..Schedule::default()
             }
         });
         return Ok(Listing { schedules: all.collect(), trouble: None, zone });
@@ -202,7 +326,7 @@ pub fn list(s: &mut dyn Session) -> Result<Listing, Failure> {
             zone,
             last,
             next,
-            result: String::new(),
+            ..Schedule::default()
         }
     });
     let mut schedules: Vec<Schedule> = all.collect();
@@ -241,7 +365,20 @@ fn body(made: &str) -> Option<&str> {
 
 /// The newest first; of `id`, or of all.
 pub fn history(s: &mut dyn Session, id: Option<&str>) -> Result<Vec<Ran>, Failure> {
-    if kind_of(s)? != Kind::Postgres {
+    let kind = kind_of(s)?;
+    if kind == Kind::Nucleus {
+        let one = id.map(|id| format!("WHERE schedule = {}", lit(kind, id))).unwrap_or_default();
+        let rows = texts(
+            s,
+            &format!(
+                "SELECT schedule, coalesce(started, due)::text, coalesce(finished::text, ''), status, \
+                   concat_ws(E'\\n', result, error || ' (' || error_code || ')', notices) \
+                 FROM nc_catalog.schedule_runs {one} ORDER BY coalesce(started, due) DESC, run DESC LIMIT 200"
+            ),
+        )?;
+        return Ok(rows.into_iter().map(|r| ran(r, &["failed", "unknown"])).collect());
+    }
+    if kind != Kind::Postgres {
         return Err(Failure::new("this database keeps no list of what its schedules did"));
     }
     let one = match id {
@@ -259,13 +396,12 @@ pub fn history(s: &mut dyn Session, id: Option<&str>) -> Result<Vec<Ran>, Failur
              WHERE d.database = current_database() {one} ORDER BY d.runid DESC LIMIT 200"
         ),
     )?;
-    Ok(rows
-        .into_iter()
-        .map(|r| {
-            let [name, started, ended, result, message] = r.try_into().unwrap_or_default();
-            Ran { failed: result == "failed", name, started, ended, result, message }
-        })
-        .collect())
+    Ok(rows.into_iter().map(|r| ran(r, &["failed"])).collect())
+}
+
+fn ran(r: Vec<String>, bad: &[&str]) -> Ran {
+    let [name, started, ended, result, message] = r.try_into().unwrap_or_default();
+    Ran { failed: bad.contains(&&*result), name, started, ended, result, message }
 }
 
 /// One as somebody wants it.
@@ -277,6 +413,11 @@ pub struct Wanted {
     pub on: bool,
     #[serde(default)]
     pub comment: String,
+    /// Where each may have its own; empty: the usual one.
+    #[serde(default)]
+    pub zone: String,
+    #[serde(default)]
+    pub finer: Finer,
     /// The one there, to be changed.
     #[serde(default)]
     pub was: Option<Schedule>,
@@ -290,6 +431,68 @@ fn lit(kind: Kind, s: &str) -> String {
 
 fn number(id: &str) -> Result<i64, String> {
     id.parse().map_err(|_| "no such schedule".into())
+}
+
+/// nucleus's: one that is there is told only what is new, for a new time
+/// is counted from now.
+fn made_nucleus(syntax: &Syntax, w: &Wanted, name: &str, sql: &str) -> Result<Vec<String>, String> {
+    let t = |s: &str| lit(Kind::Nucleus, s);
+    let was = w.was.as_ref();
+    let mut said = Vec::new();
+    let zone = match w.zone.trim() {
+        "" => "UTC",
+        z => z,
+    };
+    if was.is_none_or(|x| x.when != w.when || matches!(w.when, When::Cron { .. }) && x.zone != zone) {
+        said.push(match &w.when {
+            When::Cron { line } => {
+                next(line, "2000-01-01 00:00", 1)?;
+                format!("CRON {} TIME ZONE {}", t(line.trim()), t(zone))
+            }
+            When::Every { count, unit, .. } => {
+                format!("EVERY {}", t(&format!("{count} {unit}{}", if *count == 1 { "" } else { "s" })))
+            }
+            When::Span { text } if text.trim().is_empty() => {
+                return Err("it needs to be told how often".into());
+            }
+            When::Span { text } => format!("EVERY {}", t(text.trim())),
+            When::Once { .. } => return Err("it runs again and again here, not once".into()),
+        });
+    }
+    let (f, old) = (&w.finer, was.map(|x| x.finer.clone()).unwrap_or_default());
+    let branch = |b: &str| if b.is_empty() { "main".to_string() } else { b.to_string() };
+    if branch(f.branch.trim()) != branch(&old.branch) {
+        said.push(format!("ON BRANCH {}", syntax.name(&branch(f.branch.trim()))));
+    }
+    if f.skip != old.skip {
+        said.push(format!("ON MISSED {}", if f.skip { "SKIP" } else { "RUN" }));
+    }
+    if f.limit.trim() != old.limit {
+        said.push(format!("TIME LIMIT {}", t(if f.limit.trim().is_empty() { "0" } else { f.limit.trim() })));
+    }
+    if was.is_none_or(|x| x.sql.trim() != sql) {
+        said.push(format!("AS {sql}"));
+    }
+    let n = syntax.name(name);
+    let mut all = Vec::new();
+    if let Some(was) = was {
+        if was.id != name {
+            all.push(format!("ALTER SCHEDULE {} RENAME TO {n}", syntax.name(&was.id)));
+        }
+        if !said.is_empty() {
+            all.push(format!("ALTER SCHEDULE {n} {}", said.join("\n  ")));
+        }
+    } else {
+        all.push(format!("CREATE SCHEDULE {n} {}", said.join("\n  ")));
+    }
+    if was.is_none_or(|x| x.on) != w.on {
+        all.push(format!("ALTER SCHEDULE {n} {}", if w.on { "ENABLE" } else { "DISABLE" }));
+    }
+    if was.map_or("", |x| &x.comment) != w.comment {
+        let comment = if w.comment.is_empty() { "NULL".into() } else { t(&w.comment) };
+        all.push(format!("COMMENT ON SCHEDULE {n} IS {comment}"));
+    }
+    if all.is_empty() { Err("nothing is changed".into()) } else { Ok(all) }
 }
 
 /// The statements that make it, or change the one that was.
@@ -312,6 +515,9 @@ pub fn made(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<Vec<String>, Stri
             return Err(format!("{unit} is not known here"));
         }
     }
+    if kind == Kind::Nucleus {
+        return made_nucleus(syntax, w, name, sql);
+    }
     if kind == Kind::Postgres {
         let when = match &w.when {
             When::Cron { line } => {
@@ -324,6 +530,7 @@ pub fn made(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<Vec<String>, Stri
             }
             When::Every { .. } => return Err("from 1 to 59 seconds, or by a cron line".into()),
             When::Once { .. } => return Err("it runs again and again here, not once".into()),
+            When::Span { .. } => return Err("from 1 to 59 seconds, or by a cron line".into()),
         };
         let [n, when, text] = [name, &when, sql].map(|x| lit(kind, x));
         let on = |id: &str| format!("SELECT cron.alter_job({id}, active := {})", w.on);
@@ -352,6 +559,7 @@ pub fn made(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<Vec<String>, Stri
     }
     let when = match &w.when {
         When::Cron { .. } => return Err("cron lines are not known here".into()),
+        When::Span { .. } => return Err("it needs a number and a unit".into()),
         When::Every { count, unit, from } => {
             let starts = match from.trim() {
                 "" => String::new(),
@@ -382,9 +590,20 @@ pub fn made(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<Vec<String>, Stri
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Change {
-    Make { wanted: Wanted },
-    Switch { schedule: Schedule, on: bool },
-    Drop { schedule: Schedule },
+    Make {
+        wanted: Box<Wanted>,
+    },
+    Switch {
+        schedule: Schedule,
+        on: bool,
+    },
+    Drop {
+        schedule: Schedule,
+    },
+    /// Now, whenever its time is.
+    Run {
+        schedule: Schedule,
+    },
 }
 
 pub fn statements(kind: Kind, syntax: &Syntax, change: &Change) -> Result<Vec<String>, String> {
@@ -392,11 +611,18 @@ pub fn statements(kind: Kind, syntax: &Syntax, change: &Change) -> Result<Vec<St
         Change::Make { wanted } => made(kind, syntax, wanted),
         Change::Switch { schedule, on } => Ok(vec![switched(kind, syntax, schedule, *on)?]),
         Change::Drop { schedule } => Ok(vec![dropped(kind, syntax, schedule)?]),
+        Change::Run { schedule } if kind == Kind::Nucleus => {
+            Ok(vec![format!("RUN SCHEDULE {}", syntax.name(&schedule.id))])
+        }
+        Change::Run { .. } => Err("a schedule is not run by hand here".into()),
     }
 }
 
 pub fn switched(kind: Kind, syntax: &Syntax, s: &Schedule, on: bool) -> Result<String, String> {
     Ok(match kind {
+        Kind::Nucleus => {
+            format!("ALTER SCHEDULE {} {}", syntax.name(&s.id), if on { "ENABLE" } else { "DISABLE" })
+        }
         Kind::Postgres => format!("SELECT cron.alter_job({}, active := {on})", number(&s.id)?),
         Kind::Mysql | Kind::Mariadb => {
             format!("ALTER EVENT {} {}", syntax.quoted(&s.id), if on { "ENABLE" } else { "DISABLE" })
@@ -407,6 +633,7 @@ pub fn switched(kind: Kind, syntax: &Syntax, s: &Schedule, on: bool) -> Result<S
 
 pub fn dropped(kind: Kind, syntax: &Syntax, s: &Schedule) -> Result<String, String> {
     Ok(match kind {
+        Kind::Nucleus => format!("DROP SCHEDULE {}", syntax.name(&s.id)),
         Kind::Postgres => format!("SELECT cron.unschedule({})", number(&s.id)?),
         Kind::Mysql | Kind::Mariadb => format!("DROP EVENT {}", syntax.quoted(&s.id)),
         _ => return Err("schedules are not dropped here".into()),
@@ -558,6 +785,53 @@ mod tests {
         ] {
             assert!(next(wrong, "2026-12-26 11:40", 1).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn nucleus_is_told_what_is_new() {
+        let syntax = Kind::Nucleus.syntax();
+        assert_eq!(span("15 minutes"), When::Every { count: 15, unit: "minute".into(), from: String::new() });
+        assert_eq!(span("1 day 02:00"), When::Span { text: "1 day 02:00".into() });
+        let mut w = Wanted {
+            name: "Night".into(),
+            when: When::Cron { line: "30 2 * * *".into() },
+            sql: "CALL close_day('it''s');".into(),
+            on: false,
+            comment: String::new(),
+            zone: "Europe/Budapest".into(),
+            finer: Finer { skip: true, ..Finer::default() },
+            was: None,
+        };
+        let sql = made(Kind::Nucleus, &syntax, &w).unwrap();
+        assert_eq!(
+            sql,
+            [
+                "CREATE SCHEDULE \"Night\" CRON '30 2 * * *' TIME ZONE 'Europe/Budapest'\n  ON MISSED SKIP\n  AS CALL close_day('it''s')",
+                "ALTER SCHEDULE \"Night\" DISABLE",
+            ]
+        );
+        let was = Schedule {
+            id: "Night".into(),
+            name: "Night".into(),
+            when: w.when.clone(),
+            sql: "CALL close_day('it''s')".into(),
+            zone: "Europe/Budapest".into(),
+            finer: w.finer.clone(),
+            ..Schedule::default()
+        };
+        w.was = Some(was);
+        assert!(made(Kind::Nucleus, &syntax, &w).is_err(), "nothing is new");
+        w.name = "day".into();
+        w.finer = Finer { branch: "dev".into(), skip: false, limit: "10 min".into() };
+        w.comment = "why".into();
+        assert_eq!(
+            made(Kind::Nucleus, &syntax, &w).unwrap(),
+            [
+                "ALTER SCHEDULE \"Night\" RENAME TO day",
+                "ALTER SCHEDULE day ON BRANCH dev\n  ON MISSED RUN\n  TIME LIMIT '10 min'",
+                "COMMENT ON SCHEDULE day IS 'why'",
+            ]
+        );
     }
 
     #[test]

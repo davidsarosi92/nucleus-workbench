@@ -13,6 +13,7 @@ use wb_core::design::Kind;
 use wb_core::driver::*;
 use wb_core::jdbc::Jdbc;
 use wb_core::library::Library;
+use wb_core::nucleus::Nucleus;
 use wb_core::routines::{self, Fires, Given, Routine, Wanted};
 use wb_core::sql::statements_in;
 use wb_core::store::ColumnInfo;
@@ -63,7 +64,7 @@ fn own(s: &mut dyn Session) -> Vec<Routine> {
 
 fn script(kind: Kind) -> &'static str {
     match kind {
-        Kind::Postgres => {
+        Kind::Nucleus | Kind::Postgres => {
             "CREATE TABLE wbr_t (a integer, b integer, n text);
              CREATE FUNCTION wbr_add(x smallint, y integer DEFAULT 10, z integer DEFAULT 100) RETURNS integer LANGUAGE sql AS $$ SELECT x + y + z $$;
              CREATE FUNCTION wbr_rows(d date) RETURNS TABLE (d2 date, w text) LANGUAGE sql SECURITY DEFINER AS $$ SELECT d + 1, 'x' $$;
@@ -96,13 +97,14 @@ CREATE FUNCTION wbr_add(x NUMBER, y NUMBER DEFAULT 10) RETURN NUMBER IS BEGIN RE
 CREATE PROCEDURE wbr_p(x NUMBER, y IN OUT NUMBER, z OUT VARCHAR2) IS BEGIN y := x + y; z := 'it''s'; END;
 /"
         }
-        Kind::Nucleus => unreachable!(),
     }
 }
 
 fn through(s: &mut dyn Session) {
     let kind = s.caps().design.unwrap().kind;
     let syntax = s.caps().syntax;
+    // Those two speak alike.
+    let pg = matches!(kind, Kind::Nucleus | Kind::Postgres);
     clear(s, kind);
     run(s, script(kind));
     let all = own(s);
@@ -120,12 +122,12 @@ fn through(s: &mut dyn Session) {
     };
 
     let add = of(&all, "wbr_add");
-    assert!(add.callable && add.on.is_none(), "{kind:?} {add:?}");
+    assert!(add.callable && add.on.is_some() == (kind == Kind::Nucleus), "{kind:?} {add:?}");
     assert_eq!(add.args[0].name.trim_start_matches('@').to_lowercase(), "x", "{kind:?}");
     let given: Vec<Given> = [v("1"), v("2"), v("3")].into_iter().take(add.args.len()).collect();
     let (rows, sql) = call(&add, &given);
-    assert_eq!(rows, [[if kind == Kind::Postgres { "6" } else { "3" }]], "{kind:?} {sql}");
-    if kind == Kind::Postgres {
+    assert_eq!(rows, [[if pg { "6" } else { "3" }]], "{kind:?} {sql}");
+    if pg {
         assert_eq!(add.args.iter().map(|a| a.optional).collect::<Vec<_>>(), [false, true, true]);
         // One in the middle is left out: what follows is named.
         let (rows, sql) = call(&add, &[v("1"), left.clone(), v("3")]);
@@ -162,12 +164,13 @@ fn through(s: &mut dyn Session) {
             events: vec!["insert".into()],
             each_row: can.row,
             calls: if can.calls { "wbr_set".into() } else { String::new() },
-            when: if kind == Kind::Postgres { "NEW.a > 1".into() } else { String::new() },
+            when: if pg { "NEW.a > 1".into() } else { String::new() },
+            ..Fires::default()
         },
         again: false,
     };
     if can.many {
-        w.fires.events.push(if kind == Kind::Postgres { "update of a".into() } else { "update".into() });
+        w.fires.events.push(if pg { "update of a".into() } else { "update".into() });
     }
     let body = match kind {
         Kind::Sqlserver => "UPDATE wbr_t SET b = 7",
@@ -182,8 +185,8 @@ fn through(s: &mut dyn Session) {
         (&w.fires.moment, &w.fires.events, w.fires.each_row),
         "{kind:?}"
     );
-    if kind == Kind::Postgres {
-        assert_eq!((&*f.calls, &*f.when), ("wbr_set", "new.a > 1"));
+    if pg {
+        assert_eq!((&*f.calls, &*f.when.to_lowercase()), ("wbr_set", "new.a > 1"));
     }
     let b = |s: &mut dyn Session| {
         run(s, "DELETE FROM wbr_t");
@@ -200,12 +203,35 @@ fn through(s: &mut dyn Session) {
     } else {
         assert!(routines::switched(kind, &syntax, &made.object, false).is_err());
     }
-    if kind == Kind::Postgres {
+    if pg {
         w.again = true;
         w.fires.events = vec!["delete".into()];
         w.fires.when = String::new();
         run(s, &routines::trigger(kind, &syntax, &w).unwrap());
         assert_eq!(of(&own(s), "wbr_before").fires.unwrap().events, ["delete"]);
+        // What the form does not ask is kept: what is given, and the tables.
+        run(
+            s,
+            "CREATE FUNCTION wbr_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             IF EXISTS (SELECT 1 FROM fresh WHERE a > 0) THEN INSERT INTO wbr_t SELECT -a, NULL, TG_ARGV[1] FROM fresh; END IF; RETURN NULL; END $$",
+        );
+        run(
+            s,
+            "CREATE TRIGGER wbr_after AFTER INSERT ON wbr_t REFERENCING NEW TABLE AS fresh FOR EACH STATEMENT \
+             EXECUTE FUNCTION wbr_note('a (b)', 'it''s')",
+        );
+        let after = of(&own(s), "wbr_after");
+        let again = Wanted {
+            name: "wbr_after".into(),
+            table: "wbr_t".into(),
+            fires: Fires { when: "true".into(), ..after.fires.unwrap() },
+            again: true,
+        };
+        run(s, &routines::trigger(kind, &syntax, &again).unwrap());
+        run(s, "DELETE FROM wbr_t");
+        run(s, "INSERT INTO wbr_t (a) VALUES (4)");
+        assert_eq!(run(s, "SELECT n FROM wbr_t WHERE a = -4"), [["it's"]], "{kind:?}");
+        run(s, "DROP TRIGGER wbr_after ON wbr_t");
         run(s, "CREATE FUNCTION wbr_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$");
         run(
             s,
@@ -239,4 +265,36 @@ fn others() {
             });
         }
     });
+}
+
+/// A nucleus that has them (0.5.0): `WORKBENCH_TEST_NEWER`.
+#[test]
+fn nucleus() {
+    let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") else { return };
+    let (host, port) = at.rsplit_once(':').unwrap();
+    let mut s = Nucleus::connect(
+        host,
+        port.parse().unwrap(),
+        "nucleus",
+        Some("nucleus".into()),
+        "nucleus",
+        Some(false),
+        &Certificates::default(),
+        None,
+    )
+    .unwrap();
+    through(&mut s);
+    // Rows of no columns, which no sink could take.
+    let done = s.run("SELECT FROM generate_series(1, 3)", &mut Rows::default()).unwrap();
+    assert!(format!("{done:?}").contains('3'), "{done:?}");
+    // Off, a function is an error to whoever calls it.
+    let syntax = s.caps().syntax;
+    run(&mut s, "CREATE FUNCTION wbr_one() RETURNS integer LANGUAGE sql REACH database AS 'SELECT 1'");
+    let one = own(&mut s).remove(0);
+    assert_eq!((&*one.reach, one.on), ("database", Some(true)));
+    run(&mut s, &routines::switched(Kind::Nucleus, &syntax, &one.object, false).unwrap());
+    assert_eq!(s.run("SELECT wbr_one()", &mut Rows::default()).unwrap_err().code, "55000");
+    let text = wb_core::objects::definition(&mut s, &one.object).unwrap();
+    assert!(text.starts_with("CREATE OR REPLACE FUNCTION"), "{text}");
+    clear(&mut s, Kind::Nucleus);
 }

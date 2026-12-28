@@ -3,7 +3,8 @@
 nucleus workbench's own code is under AGPL-3.0-only ([LICENSE](LICENSE)).
 What came from elsewhere:
 
-- **The marks** of PostgreSQL, MySQL, MariaDB and SQLite in
+- **The marks** of PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse
+  and Trino in
   `app/assets/logos` are from [Simple Icons](https://simpleicons.org)
   (CC0-1.0). They are their owners' trademarks and only tell which database
   a connection leads to. nucleus's mark is from
@@ -50,6 +51,8 @@ What came from elsewhere:
 | [async-trait](https://crates.io/crates/async-trait) | 0.1.92 | MIT OR Apache-2.0 |
 | [atoi_simd](https://crates.io/crates/atoi_simd) | 0.18.1 | MIT OR Apache-2.0 |
 | [atomic-waker](https://crates.io/crates/atomic-waker) | 1.1.2 | Apache-2.0 OR MIT |
+| [aws-lc-rs](https://crates.io/crates/aws-lc-rs) | 1.20.0 | ISC AND (Apache-2.0 OR ISC) |
+| [aws-lc-sys](https://crates.io/crates/aws-lc-sys) | 0.48.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) |
 | [base16ct](https://crates.io/crates/base16ct) | 1.0.0 | Apache-2.0 OR MIT |
 | [base64ct](https://crates.io/crates/base64ct) | 1.8.3 | Apache-2.0 OR MIT |
 | [bcrypt-pbkdf](https://crates.io/crates/bcrypt-pbkdf) | 0.11.0 | MIT OR Apache-2.0 |

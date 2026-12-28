@@ -2,8 +2,12 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
-## Unreleased
+## 0.6.0 — 2026-12-28
 
+- **nucleus 0.5.0 is the engine inside**, for scratch databases and folders.
+  A folder stays readable by older releases until something new to 0.5.0 is
+  made in it: a view, a schema, a function, a trigger, a schedule, a second
+  database.
 - **Views in the diagram**: told from tables by their frame, colour and an
   eye, with dashed lines to what they read from.  Both can be left out.  The
   list of tables marks them too.
@@ -28,6 +32,9 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   form, on PostgreSQL and on nucleus from 0.5.0.  Copied to a database that
   has none they are left out and named, as is told of the others.
 - `FOR UPDATE SKIP LOCKED`, `NOWAIT` and the like are coloured as what they are.
+- **Views of nucleus's** (from 0.5.0) in the list, in completion, in the
+  diagram and in the designer.  A backup has them; loaded over tables that are
+  there, it makes them anew with the tables they read.
 - A view of nucleus's gets new column names when its query is changed in the
   designer: it held on to the old ones.
 - **A server's databases** (The server › Databases), of PostgreSQL, MySQL and
@@ -39,11 +46,37 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 - **Functions and triggers** on a page of their own (the Schema menu): what
   each is given and gives back, when a trigger runs, a switch to turn it off
   and on, a form to run a function or procedure, and one to make a trigger.
-  PostgreSQL's event triggers are there too.
+  PostgreSQL's event triggers are there too.  nucleus's are there from 0.5.0,
+  where functions and procedures can be switched off as well.
 - **Schedules**: what the database runs by the clock, on a page of its own.
   MySQL's and MariaDB's events and PostgreSQL's `pg_cron` jobs are listed with
   when they run next and how they went, made and changed by a form, switched
-  off and on.
+  off and on.  nucleus's too (from 0.5.0), each with its own time zone, time
+  limit and branch, and run at once when asked.
+- **The network** (the Server menu, and the page of connections): servers as
+  spheres with their databases around them, or as a list; links, copies and
+  clusters drawn between them.  Nucleus servers are searched for on a network
+  without logging in, and those that announce themselves (nucleus 0.5.0)
+  appear by themselves.  Two pulled together are linked, after what would be
+  done is shown.
+- **nucleus's databases** (0.5.0) on the page of the server, as PostgreSQL's:
+  made, changed, dropped, and who may enter.  A login refused because an
+  administrator came from another machine leads to the SSH settings.
+- **One database made to see another's tables**, each system in its own way:
+  nucleus, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Db2, DuckDB,
+  ClickHouse and Trino; which of them to which is in the guide.  nucleus
+  reaches Oracle and Db2 through its bridge to ODBC drivers; it writes the
+  tables it has imported, and only reads those attached.  What fails
+  halfway is taken back.  A link can be tried again at any time.
+- **Links suggested** (the network's menu): by what they are wanted for —
+  everything seen from one place, going on when a server is lost, more room
+  than one machine has — with what stands in the way.  nucleus servers
+  (0.5.0) are asked whether they reach each other, and the commands for each
+  machine are written out, with encryption and a login of their own.
+- A statement whose rows have no columns (`SELECT FROM t`) no longer fails on
+  nucleus: its rows are counted.
+- A driver added again while it was in use was written over, and what ran from
+  it could fail: it is left as it is.
 - A page opened beside another is in its schema even when it connects before
   its list of schemas is read.
 - A relation knows the schema of both its ends: with tables of the same name

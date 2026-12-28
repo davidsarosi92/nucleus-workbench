@@ -10,8 +10,8 @@ a button that could not work is not there.
 
 Built in, over nucleus's own protocol (`ncp`), with TLS and client
 certificates; or as an engine inside the app, for a scratch database or a
-folder.  Made for nucleus 0.4.9, whose engine is the one inside.  Older
-servers can be connected to.  Before 0.4.9 the server does not itself refuse
+folder.  Made for nucleus 0.5.0, whose engine is the one inside.  Older
+servers can be connected to; what they do not have is not shown.  Before 0.4.9 the server does not itself refuse
 to write on a connection set to only read, so there only the workbench's own
 check does; before 0.4.8 Stop takes effect only once rows arrive, and of other
 sessions only who is connected is shown, not what they run.  Tables as they were need a server run with `--history`.
@@ -53,20 +53,34 @@ What each has beside its tables, listed under them:
 
 | | Views | Materialized | Functions, procedures | Triggers | Others |
 |---|---|---|---|---|---|
-| nucleus | | yes | | | sequences, types |
+| nucleus | from 0.5.0 | yes | from 0.5.0 | from 0.5.0 | sequences, types; event triggers from 0.5.0 |
 | PostgreSQL | yes | yes | yes | yes | event triggers |
 | MySQL, MariaDB | yes | | yes | yes | events |
 | SQL Server | yes | | yes | yes | |
 | Oracle | yes | yes | yes | yes | packages |
 
-A trigger can be switched off on PostgreSQL, SQL Server and Oracle.  Running
+A trigger can be switched off on nucleus, PostgreSQL, SQL Server and Oracle.  Running
 a function or procedure by a form, the switch and making a trigger by choices
-are tested on every change on PostgreSQL, MySQL and MariaDB; on SQL Server
-and Oracle they are not tried yet.
+are tested on every change on nucleus, PostgreSQL, MySQL and MariaDB; on SQL
+Server and Oracle they are not tried yet.
 
-**Schedules** are MySQL's and MariaDB's events, and PostgreSQL's `pg_cron`
-jobs of the database in use.  SQL Server's Agent and Oracle's scheduler are
+**Schedules** are nucleus's own (from 0.5.0), MySQL's and MariaDB's events, and
+PostgreSQL's `pg_cron` jobs of the database in use.  SQL Server's Agent and Oracle's scheduler are
 not shown yet.
+
+## Linking them
+
+One database can be made to see the tables of another where they are; the
+[guide](guide.md#one-database-linked-to-another) lists the pairs.  Db2,
+ClickHouse, DuckDB and Trino are known here by what they call themselves,
+though they have no designer.  What each can do is in one place,
+`about` in `crates/wb-core/src/links.rs`.
+
+`crates/wb-core/tests/links.rs` links every pair of the servers it is given,
+reads and writes through the link, finds it again and drops it.  All pairs of
+the guide but SQL Server's to Oracle and nucleus's to Oracle and Db2 have
+passed it on real servers (December 2026); nucleus's bridge to ODBC drivers
+was tried with SQLite's.
 
 ## Copying tables between them
 

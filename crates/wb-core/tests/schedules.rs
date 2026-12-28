@@ -14,7 +14,8 @@ use wb_core::design::Kind;
 use wb_core::driver::*;
 use wb_core::jdbc::Jdbc;
 use wb_core::library::Library;
-use wb_core::schedules::{self, Schedule, Wanted, When};
+use wb_core::nucleus::Nucleus;
+use wb_core::schedules::{self, Change, Finer, Schedule, Wanted, When};
 use wb_core::store::ColumnInfo;
 
 struct Nowhere;
@@ -59,6 +60,8 @@ fn through(s: &mut dyn Session) {
         sql: "DELETE FROM wbs_t WHERE n = 'it''s';".into(),
         on: false,
         comment: String::new(),
+        zone: String::new(),
+        finer: Finer::default(),
         was: None,
     };
     let make = |s: &mut dyn Session, w: &Wanted| {
@@ -144,4 +147,82 @@ fn schedules_are_made_changed_and_looked_at() {
             });
         }
     });
+}
+
+/// A nucleus that has them (0.5.0): `WORKBENCH_TEST_NEWER`.
+#[test]
+fn nucleus() {
+    let Ok(at) = std::env::var("WORKBENCH_TEST_NEWER") else { return };
+    let (host, port) = at.rsplit_once(':').unwrap();
+    let mut s = Nucleus::connect(
+        host,
+        port.parse().unwrap(),
+        "nucleus",
+        Some("nucleus".into()),
+        "nucleus",
+        Some(false),
+        &Certificates::default(),
+        None,
+    )
+    .unwrap();
+    let (s, kind) = (&mut s as &mut dyn Session, Kind::Nucleus);
+    let syntax = s.caps().syntax;
+    let change = |s: &mut dyn Session, c: Change| {
+        for sql in schedules::statements(kind, &syntax, &c).unwrap() {
+            run(s, &sql);
+        }
+    };
+    for old in own(s) {
+        change(s, Change::Drop { schedule: old });
+    }
+    let mut w = Wanted {
+        name: "wbs_a".into(),
+        when: When::Cron { line: "30 2 * * mon-fri".into() },
+        sql: "SELECT 'it''s';".into(),
+        on: false,
+        comment: "what for".into(),
+        zone: "Europe/Budapest".into(),
+        finer: Finer { skip: true, limit: "10 min".into(), ..Finer::default() },
+        was: None,
+    };
+    change(s, Change::Make { wanted: Box::new(w.clone()) });
+    let a = own(s).remove(0);
+    assert_eq!((&a.when, &*a.sql, a.on, &*a.zone), (&w.when, "SELECT 'it''s'", false, "Europe/Budapest"));
+    assert!(
+        a.finer.skip && !a.finer.limit.is_empty() && a.comment == "what for" && a.next.is_empty(),
+        "{a:?}"
+    );
+    // As it was told, nothing about it is new.
+    let same = Wanted { finer: a.finer.clone(), was: Some(a.clone()), ..w.clone() };
+    assert!(schedules::made(kind, &syntax, &same).is_err());
+    w = Wanted {
+        name: "wbs_b".into(),
+        when: When::Every { count: 15, unit: "minute".into(), from: String::new() },
+        sql: "SELECT 1/0".into(),
+        on: true,
+        comment: String::new(),
+        finer: Finer::default(),
+        was: Some(a),
+        ..w
+    };
+    change(s, Change::Make { wanted: Box::new(w.clone()) });
+    let b = own(s).remove(0);
+    assert_eq!((&*b.name, &b.when, b.on, &*b.comment, &b.finer), ("wbs_b", &w.when, true, "", &w.finer));
+    assert!(!b.next.is_empty());
+    // Run by hand it fails, and is told of with why.
+    change(s, Change::Run { schedule: b.clone() });
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let failed = loop {
+        let all = schedules::history(s, Some(&b.id)).unwrap_or_else(|e| panic!("{}", e.message));
+        if let Some(f) = all.into_iter().find(|r| r.failed) {
+            break f;
+        }
+        assert!(std::time::Instant::now() < until, "it was never run");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    };
+    assert!(failed.message.contains("22012"), "{failed:?}");
+    change(s, Change::Switch { schedule: b.clone(), on: false });
+    assert!(!own(s)[0].on);
+    change(s, Change::Drop { schedule: b });
+    assert!(own(s).is_empty());
 }

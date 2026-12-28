@@ -415,6 +415,9 @@ pub struct About {
     /// Named in the file; none: it goes where it is loaded.
     pub schemas: Vec<String>,
     pub tables: Vec<Told>,
+    /// By schema and name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<(String, String)>,
 }
 
 /// What a statement of a backup is for.
@@ -433,6 +436,8 @@ enum Part {
     Key,
     Number,
     Other,
+    /// A view and what is of it, by its name.
+    View,
 }
 
 /// Written before the statements it is about, as a comment.
@@ -781,26 +786,44 @@ fn around(
                 }
             }
             // Views are of the schema: only with all of its tables.
-            let views: Vec<String> =
-                words.iter().filter(|r| r[0] == "materialized view").map(|r| r[2].clone()).collect();
+            let views: Vec<(String, bool)> = words
+                .iter()
+                .filter(|r| r[0].ends_with("view"))
+                .map(|r| (r[2].clone(), r[0] != "view"))
+                .collect();
             let whole = !views.is_empty() && design::names(s, kind)?.len() == all.len();
             if !whole {
-                let left =
-                    |v: &String| format!("left out: the view {v}, as not all tables are in the backup");
+                let left = |(v, _): &(String, bool)| {
+                    format!("left out: the view {v}, as not all tables are in the backup")
+                };
                 a.notes.extend(views.iter().map(left));
             } else if there == There::Replace {
-                let drop = |v: &String| {
-                    let sql = format!("DROP MATERIALIZED VIEW IF EXISTS {}", syntax.name(v));
-                    piece(Part::Drop, "", sql)
+                let drop = |(v, kept): &(String, bool)| {
+                    let what = if *kept { "MATERIALIZED VIEW" } else { "VIEW" };
+                    piece(Part::Drop, "", format!("DROP {what} IF EXISTS {}", syntax.name(v)))
                 };
-                a.before.splice(0..0, views.iter().map(drop));
+                // What reads goes before what it reads from.
+                a.before.splice(0..0, views.iter().rev().map(drop));
             }
             let mut types = Vec::new();
             for r in words {
                 let (sql, name, table) = (r[1].clone(), &*r[2], &*r[3]);
                 let own = all.iter().find(|t| t.name == table);
-                if whole && views.iter().any(|v| v == table) {
-                    a.after.push(piece(Part::Other, "", if_not_there(&sql)));
+                if r[0] == "view" {
+                    if whole {
+                        // Loaded here it is passed over where there is one.
+                        let sql =
+                            if keep { sql.replacen("CREATE VIEW", "CREATE OR REPLACE VIEW", 1) } else { sql };
+                        let mut p = piece(Part::View, "", sql);
+                        p.tag.name = name.into();
+                        a.after.push(p);
+                    }
+                    continue;
+                }
+                if whole && views.iter().any(|(v, _)| v == table) {
+                    let mut p = piece(Part::View, "", if_not_there(&sql));
+                    p.tag.name = table.into();
+                    a.after.push(p);
                     continue;
                 }
                 if !table.is_empty() && own.is_none() {
@@ -1176,6 +1199,7 @@ fn written(
         there: if structure { choice.there } else { There::Fail },
         schemas: choice.schemas.iter().filter(|x| all.iter().any(|(a, _)| a == *x)).cloned().collect(),
         tables: Vec::new(),
+        views: Vec::new(),
     };
     let (mut parts, mut total) = (Vec::new(), 0);
     for (x, tables) in &all {
@@ -1219,6 +1243,12 @@ fn written(
                 rows: count,
                 columns: columns(t),
             });
+        }
+        for p in a.after.iter().filter(|p| p.tag.part == Part::View) {
+            let id = (x.clone(), p.tag.name.clone());
+            if !about.views.contains(&id) {
+                about.views.push(id);
+            }
         }
         parts.push((x, tables, a));
     }
@@ -1933,6 +1963,32 @@ pub fn restore(
         Vec::new()
     };
     let syntax = s.caps().syntax;
+    // Its views that are there: they hold on to the tables they read, so
+    // where those are replaced they are too.
+    let mut standing: Vec<((String, String), String)> = Vec::new();
+    if kind == Kind::Nucleus && !about.views.is_empty() {
+        let of = if design::several(s) { "schema_name, schema_name = current_schema()" } else { "'', true" };
+        let sql = format!(
+            "SELECT name, upper(kind), {of} FROM nc_catalog.definitions \
+             WHERE kind IN ('view', 'materialized view') AND table_name = name ORDER BY position"
+        );
+        for r in texts(s, &sql)? {
+            let own = matches!(&*r[3], "true" | "t");
+            let id =
+                about.views.iter().find(|(x, n)| *n == r[0] && if x.is_empty() { own } else { *x == r[2] });
+            standing.extend(id.map(|id| (id.clone(), r[1].clone())));
+        }
+    }
+    let falling = if drops.is_empty() { Vec::new() } else { std::mem::take(&mut standing) };
+    let short: Vec<String> = about
+        .tables
+        .iter()
+        .filter(|t| {
+            !fates.contains_key(&(t.schema.clone(), t.name.clone()))
+                && found(&here, &t.schema, &t.name).is_none()
+        })
+        .map(|t| t.schema.clone())
+        .collect();
     // Rows come table by table, those referred to first. Where tables refer
     // to each other in a ring that cannot be: such relations are taken off
     // and put back, checked, if that is undone with the rest should it fail.
@@ -1972,6 +2028,9 @@ pub fn restore(
         if after {
             return Ok(());
         }
+        for ((x, n), what) in falling.iter().rev() {
+            run(s, x, vec![format!("DROP {what} {}", syntax.name(n))])?;
+        }
         // The session's own schema stays the one it is in: only a file that
         // names its schemas has others.
         for (x, tables) in &here {
@@ -1999,6 +2058,19 @@ pub fn restore(
             Part::Drop => false,
             Part::Schema => fates.iter().any(|((x, _), f)| *x == t.schema && *f != Fate::Left),
             Part::Type => what != What::Rows && !types.contains(&t.name),
+            Part::View => {
+                // One of the tables it may read was not asked for, nor is there.
+                let lacks = short.contains(&t.schema);
+                if lacks && what != What::Rows {
+                    let n = format!("left out: the view {}, as not all tables are there", t.name);
+                    if !notes.contains(&n) {
+                        notes.push(n);
+                    }
+                }
+                what != What::Rows
+                    && !lacks
+                    && !standing.iter().any(|((x, n), _)| *x == t.schema && *n == t.name)
+            }
             // Without a table's name it is no table's own.
             Part::Sequence | Part::Other if t.table.is_empty() => what != What::Rows,
             Part::Number if t.table.is_empty() => what == What::All,

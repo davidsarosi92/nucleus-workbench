@@ -382,6 +382,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "pkg-config",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -528,6 +550,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -588,6 +612,15 @@ dependencies = [
  "crypto-common",
  "inout",
  "zeroize",
+]
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -877,6 +910,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecdsa"
@@ -1355,6 +1394,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1573,8 +1622,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-client"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-crypto",
  "nucleus-wire",
@@ -1582,13 +1631,13 @@ dependencies = [
 
 [[package]]
 name = "nucleus-crypto"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 
 [[package]]
 name = "nucleus-embedded"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-kv",
  "nucleus-platform",
@@ -1598,13 +1647,13 @@ dependencies = [
 
 [[package]]
 name = "nucleus-kernels"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 
 [[package]]
 name = "nucleus-kv"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-platform",
  "nucleus-storage",
@@ -1613,16 +1662,16 @@ dependencies = [
 
 [[package]]
 name = "nucleus-platform"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "getrandom 0.4.4",
 ]
 
 [[package]]
 name = "nucleus-raft"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-kernels",
  "nucleus-kv",
@@ -1633,8 +1682,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-range"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-kv",
  "nucleus-platform",
@@ -1642,8 +1691,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-server"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-client",
  "nucleus-crypto",
@@ -1658,8 +1707,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-sql"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-crypto",
  "nucleus-kernels",
@@ -1670,8 +1719,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-storage"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-crypto",
  "nucleus-kernels",
@@ -1680,19 +1729,19 @@ dependencies = [
 
 [[package]]
 name = "nucleus-tls-client"
-version = "0.1.1"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.2.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
+ "aws-lc-rs",
  "nucleus-client",
- "ring",
  "rustls",
  "webpki-roots",
 ]
 
 [[package]]
 name = "nucleus-txn"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 dependencies = [
  "nucleus-platform",
  "nucleus-storage",
@@ -1700,8 +1749,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-wire"
-version = "0.4.9"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.4.9#767eca3b6169c095da51dde488437093844b3be2"
+version = "0.5.0"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.0#c8e23a638afcaab74f099766c3f314bc15e2542c"
 
 [[package]]
 name = "num"
@@ -1989,6 +2038,12 @@ dependencies = [
  "rand_core",
  "spki",
 ]
+
+[[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "polling"
@@ -2350,8 +2405,8 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "aws-lc-rs",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -2373,6 +2428,7 @@ version = "0.103.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
  "untrusted",
@@ -3063,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "wb-core"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -3093,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "wb-ffi"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3102,14 +3158,14 @@ dependencies = [
 
 [[package]]
 name = "wb-mcp"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wb-update"
-version = "0.5.2"
+version = "0.6.0"
 
 [[package]]
 name = "web-time"

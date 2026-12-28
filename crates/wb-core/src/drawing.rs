@@ -57,7 +57,10 @@ fn question(kind: Kind, several: bool) -> &'static str {
              FROM nc_catalog.definitions WHERE kind IN ('view', 'materialized view')"
         }
         Kind::Postgres => {
-            "SELECT n.nspname::text, c.relname::text, c.relkind::text, pg_get_viewdef(c.oid, true) \
+            // Its options are not in its text, and would be lost with it.
+            "SELECT n.nspname::text, c.relname::text, c.relkind::text, \
+             CASE WHEN c.relkind = 'v' THEN coalesce('CREATE VIEW v WITH (' || array_to_string(c.reloptions, ', ') || ') AS ', '') \
+             ELSE '' END || pg_get_viewdef(c.oid, true) \
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE c.relkind IN ('v', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')"
@@ -174,7 +177,7 @@ pub fn read(s: &mut dyn Session, kind: Kind, schemas: &[String]) -> Result<Drawi
             let told = named_columns(&v.head, &syntax);
             let own = columns(&v.sql, &all, &syntax);
             if !told.is_empty() && told.iter().eq(own.iter().map(|c| &c.0)) {
-                v.head.clear();
+                v.head = v.head.split_once(')').map(|h| h.1.trim().to_string()).unwrap_or_default();
             }
         }
     }

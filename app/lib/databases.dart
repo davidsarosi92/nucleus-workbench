@@ -121,6 +121,7 @@ class _DatabasesViewState extends State<DatabasesView> {
                     final facts = [
                       if (d['current'] == true) tr('this one'),
                       if (!enter) tr('you may not enter it'),
+                      if (d['main'] == true) tr('the server’s main one'),
                       if (d['owner'] != '') tr('of {0}', [d['owner']]),
                       if (d['bytes'] case final int b) size(b),
                       if (n != null)
@@ -143,6 +144,14 @@ class _DatabasesViewState extends State<DatabasesView> {
                   },
                 ),
         ),
+        if (widget.can['hidden'] == true)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Text(
+              tr('Only those you may enter are told of. A new one is closed until its owner lets others in.'),
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
         if (widget.can['apart'] != true)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -181,7 +190,10 @@ class DatabasePageState extends State<DatabasePage> {
   late bool _closed = widget.can['open'] != true;
   final _only = <String>{};
 
-  bool _can(String what) => widget.can[what] == true;
+  /// The server's main one stays as it is, but for who may enter.
+  late final _main = _database?['main'] == true;
+
+  bool _can(String what) => widget.can[what] == true && !(_main && const {'owner', 'limit', 'rename'}.contains(what));
   bool get _reads => widget.server.w.readOnly;
 
   @override
@@ -282,7 +294,7 @@ class DatabasePageState extends State<DatabasePage> {
     final name = _database!['name'] as String;
     final how = await showDialog<bool>(
       context: context,
-      builder: (_) => _Drop(name, busy: _can('force') ? (_database['connections'] as int? ?? 0) : 0),
+      builder: (_) => _Drop(name, busy: _can('force') ? _database['connections'] as int? : 0),
     );
     if (how == null || !mounted) return;
     final done = await doChange(
@@ -313,7 +325,7 @@ class DatabasePageState extends State<DatabasePage> {
           for (final (right, label) in [
             ('connect', tr('Enter')),
             ('create', tr('Make schemas')),
-            ('temporary', tr('Temporary tables')),
+            if (_can('temporary')) ('temporary', tr('Temporary tables')),
           ])
             FilterChip(
               label: Text(label),
@@ -373,7 +385,7 @@ class DatabasePageState extends State<DatabasePage> {
       appBar: AppBar(
         title: Text(database?['name'] as String? ?? tr('New database'), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (database != null && !_reads)
+          if (database != null && !_reads && !_main)
             IconButton(
               tooltip: current && _can('apart') ? tr('It is the one this page is in') : tr('Drop'),
               icon: const Icon(Icons.delete_outline),
@@ -488,7 +500,9 @@ class DatabasePageState extends State<DatabasePage> {
 class _Drop extends StatefulWidget {
   const _Drop(this.name, {required this.busy});
   final String name;
-  final int busy;
+
+  /// How many are connected; null: it is not known.
+  final int? busy;
 
   @override
   State<_Drop> createState() => _DropState();
@@ -516,11 +530,15 @@ class _DropState extends State<_Drop> {
             onChanged: (s) => setState(() => _typed = s.trim()),
             decoration: InputDecoration(labelText: tr('Type its name to drop it')),
           ),
-          if (widget.busy > 0)
+          if (widget.busy != 0)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: Text(tr('Send away those connected ({0})', [widget.busy])),
+              title: Text(
+                widget.busy == null
+                    ? tr('Send away those connected')
+                    : tr('Send away those connected ({0})', [widget.busy]),
+              ),
               subtitle: Text(tr('Else it is refused while anyone is in it.')),
               value: _force,
               onChanged: (v) => setState(() => _force = v!),

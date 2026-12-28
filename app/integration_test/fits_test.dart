@@ -229,7 +229,7 @@ void main() {
           app,
           'Behind a rather long name',
           target: {'driver': 'nucleus', 'host': '127.0.0.1', 'port': 1, 'user': 'u'},
-          edit: () {},
+          edit: ({far = false}) {},
         ),
         then: () => t.until('why not', () => find.byType(NoConnection).evaluate().isNotEmpty),
       );
@@ -370,10 +370,10 @@ void main() {
       await t.run('CREATE MATERIALIZED VIEW a_view_with_quite_a_long_name_for_a_panel AS SELECT 1 AS one');
       t.part.show(0);
       await t.pump();
-      await t.tap(find.textContaining('Materialized views'));
+      await t.tap(find.textContaining(RegExp(r'^(Materialized v|V)iews,')));
       await t.until('the view', () => find.textContaining('a_view_with').evaluate().isNotEmpty);
       await look('objects');
-      await t.tap(find.textContaining('Materialized views'));
+      await t.tap(find.textContaining(RegExp(r'^(Materialized v|V)iews,')));
       await t.run('DROP MATERIALIZED VIEW a_view_with_quite_a_long_name_for_a_panel');
       final like = app.scratch('Another with quite a long name');
       await t.until('it', () => like.linkState == 'ready');
@@ -809,13 +809,15 @@ void main() {
                 'last': '2026-12-26 03:00:00',
                 'next': on ? '2026-12-27 03:00:00' : '',
                 'result': result,
+                'running': on ? '2026-12-27 03:00:00' : '',
+                'finer': {'branch': 'a_branch_with_quite_a_long_name', 'skip': true, 'limit': '600000ms'},
               }),
           ]);
           await t.pump(const Duration(milliseconds: 300));
           expect(find.byType(Switch), findsWidgets);
         },
       );
-      for (final how in ['cron', 'every', 'once']) {
+      for (final how in ['cron', 'every', 'once', 'span']) {
         await dialog(
           'a schedule made: $how',
           (c) => showDialog<void>(
@@ -830,6 +832,9 @@ void main() {
                 'from': true,
                 'comment': true,
                 'history': true,
+                'zone': true,
+                'finer': true,
+                'run': true,
               },
               of: Schedule({
                 'name': 'a_schedule_with_quite_a_long_name',
@@ -837,11 +842,14 @@ void main() {
                 'when': switch (how) {
                   'cron' => {'how': how, 'line': '*/15 2-4 * * mon-fri'},
                   'once' => {'how': how, 'at': '2027-01-31 03:00:00'},
+                  'span' => {'how': how, 'text': '3 days 04:05:06'},
                   _ => {'how': how, 'count': 15, 'unit': 'quarter', 'from': '2027-01-31 03:00:00'},
                 },
                 'sql': 'DELETE FROM ${table.name} WHERE a_field_with_a_long_name < now()',
                 'on': true,
                 'comment': 'what for',
+                'zone': 'America/Argentina/Buenos_Aires',
+                'finer': {'branch': 'a_branch_with_quite_a_long_name', 'skip': true, 'limit': '600000ms'},
               }),
             ),
           ),

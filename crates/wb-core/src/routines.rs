@@ -38,6 +38,15 @@ pub struct Fires {
     pub when: String,
     /// The function it calls, where it has no body of its own.
     pub calls: String,
+    /// The texts it gives that function, as SQL.
+    #[serde(default)]
+    pub given: String,
+    /// `REFERENCING …`: what a statement changed, as tables.
+    #[serde(default)]
+    pub tables: String,
+    /// It is a constraint's: it can wait for the commit.
+    #[serde(default)]
+    pub constraint: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -55,6 +64,10 @@ pub struct Routine {
     pub on: Option<bool>,
     pub fires: Option<Fires>,
     pub callable: bool,
+    /// How far it may read, where that is less than anywhere: `database`,
+    /// `server`.
+    #[serde(default)]
+    pub reach: String,
 }
 
 /// What the database can do with them.
@@ -76,8 +89,7 @@ pub struct Abilities {
 pub fn abilities(kind: Kind) -> Option<Abilities> {
     let three: &[&str] = &["insert", "update", "delete"];
     Some(match kind {
-        Kind::Nucleus => return None,
-        Kind::Postgres => Abilities {
+        Kind::Nucleus | Kind::Postgres => Abilities {
             moments: &["before", "after", "instead of"],
             events: &["insert", "update", "delete", "truncate"],
             many: true,
@@ -141,7 +153,7 @@ pub fn list(s: &mut dyn Session) -> Result<Vec<Routine>, Failure> {
         all.iter().enumerate().map(|(i, r)| ((r.object.word.clone(), r.object.id.clone()), i)).collect();
     let find = |word: &str, id: &str| at.get(&(word.to_string(), id.to_string())).copied();
     match kind {
-        Kind::Nucleus => {}
+        Kind::Nucleus => nucleus(s, &mut all, &find)?,
         Kind::Postgres => postgres(s, &mut all, &find)?,
         Kind::Mysql | Kind::Mariadb => mysql(s, &mut all, &find)?,
         Kind::Sqlserver => sqlserver(s, &mut all, &find)?,
@@ -154,6 +166,119 @@ pub fn list(s: &mut dyn Session) -> Result<Vec<Routine>, Failure> {
         };
     }
     Ok(all)
+}
+
+/// What else the SQL of a trigger says: what its function is given, the
+/// tables it calls the changes, and whether it is a constraint's.
+fn besides(made: &str, f: &mut Fires) {
+    let up = made.to_ascii_uppercase();
+    f.constraint = up.starts_with("CREATE CONSTRAINT");
+    if let Some((_, call)) = made.rsplit_once(" EXECUTE FUNCTION ") {
+        // The function's name may have brackets only in quotes.
+        let mut quoted = false;
+        let open = call.char_indices().find(|(_, c)| {
+            quoted ^= *c == '"';
+            *c == '(' && !quoted
+        });
+        if let Some((i, _)) = open {
+            f.given = call[i + 1..].trim_end().trim_end_matches(')').into();
+        }
+    }
+    if let Some(from) = up.find(" REFERENCING ")
+        && let Some(to) = up[from..].find(" FOR EACH ")
+    {
+        f.tables = made[from + 1..from + to].into();
+    }
+}
+
+fn nucleus(s: &mut dyn Session, all: &mut [Routine], find: Find) -> Result<(), Failure> {
+    let here = "schema_name = current_schema()";
+    for r in texts(
+        s,
+        &format!(
+            "SELECT upper(kind), identity, coalesce(returns, ''), returns_set::text, language, is_security_definer::text, \
+               coalesce(comment, ''), is_enabled::text, coalesce(reach, '') FROM nc_catalog.routines WHERE {here}"
+        ),
+    )? {
+        let Some(i) = find(&r[0], &r[1]) else { continue };
+        let several =
+            r[3].starts_with('t') && !["SETOF", "TABLE"].iter().any(|w| r[2].to_uppercase().starts_with(w));
+        all[i].returns = if several { format!("SETOF {}", r[2]) } else { r[2].clone() };
+        all[i].language.clone_from(&r[4]);
+        all[i].definer = r[5].starts_with('t');
+        all[i].comment.clone_from(&r[6]);
+        all[i].on = Some(r[7].starts_with('t'));
+        all[i].reach = if r[8] == "remote" { String::new() } else { r[8].clone() };
+    }
+    for r in texts(
+        s,
+        &format!(
+            "SELECT upper(r.kind), r.identity, coalesce(r.argument_names[a.n], ''), a.t, \
+               coalesce(r.argument_modes[a.n], 'in'), (r.argument_defaults[a.n] IS NOT NULL)::text \
+             FROM nc_catalog.routines r, LATERAL unnest(r.argument_types) WITH ORDINALITY AS a(t, n) \
+             WHERE r.{here} ORDER BY r.identity, a.n"
+        ),
+    )? {
+        let Some(i) = find(&r[0], &r[1]) else { continue };
+        // A column of `RETURNS TABLE` is none.
+        if r[4] != "table" {
+            all[i].args.push(Arg {
+                name: r[2].clone(),
+                type_name: r[3].clone(),
+                mode: r[4].clone(),
+                optional: r[5].starts_with('t'),
+            });
+        }
+    }
+    for r in texts(
+        s,
+        &format!(
+            "SELECT table_name, name, lower(timing), lower(array_to_string(events, ',')), \
+               coalesce(array_to_string(columns, chr(10)), ''), level, coalesce(condition, ''), function, \
+               is_enabled::text, coalesce(comment, ''), definition FROM nc_catalog.triggers WHERE {here}"
+        ),
+    )? {
+        let Some(i) = all
+            .iter()
+            .position(|x| x.object.word == "TRIGGER" && x.object.table == r[0] && x.object.name == r[1])
+        else {
+            continue;
+        };
+        let syntax = Kind::Nucleus.syntax();
+        let columns: Vec<String> = r[4].lines().map(|c| syntax.name(c)).collect();
+        let of = if columns.is_empty() { String::new() } else { format!(" of {}", columns.join(", ")) };
+        let mut fires = Fires {
+            moment: r[2].clone(),
+            events: r[3]
+                .split(',')
+                .map(|e| if e == "update" { format!("{e}{of}") } else { e.into() })
+                .collect(),
+            each_row: r[5] == "ROW",
+            when: r[6].clone(),
+            calls: syntax.name(&r[7]),
+            ..Fires::default()
+        };
+        besides(&r[10], &mut fires);
+        all[i].on = Some(r[8].starts_with('t'));
+        all[i].comment.clone_from(&r[9]);
+        all[i].fires = Some(fires);
+    }
+    for r in texts(
+        s,
+        "SELECT name, event, array_to_string(tags, ', '), function, is_enabled::text, coalesce(comment, '') \
+         FROM nc_catalog.event_triggers",
+    )? {
+        let Some(i) = find("EVENT TRIGGER", &r[0]) else { continue };
+        all[i].on = Some(r[4].starts_with('t'));
+        all[i].comment.clone_from(&r[5]);
+        all[i].fires = Some(Fires {
+            moment: r[1].clone(),
+            events: r[2].split(", ").filter(|e| !e.is_empty()).map(String::from).collect(),
+            calls: r[3].clone(),
+            ..Fires::default()
+        });
+    }
+    Ok(())
 }
 
 type Find<'a> = &'a dyn Fn(&str, &str) -> Option<usize>;
@@ -218,7 +343,7 @@ fn postgres(s: &mut dyn Session, all: &mut [Routine], find: Find) -> Result<(), 
         all[i].on = Some(r[1] != "D");
         all[i].comment.clone_from(&r[6]);
         let of = if r[5].is_empty() { String::new() } else { format!(" of {}", r[5]) };
-        all[i].fires = Some(Fires {
+        let mut fires = Fires {
             moment: if has(64) {
                 "instead of"
             } else if has(2) {
@@ -239,7 +364,10 @@ fn postgres(s: &mut dyn Session, all: &mut [Routine], find: Find) -> Result<(), 
                 .map(|(w, _)| w.to_string())
                 .unwrap_or_default(),
             calls: r[3].clone(),
-        });
+            ..Fires::default()
+        };
+        besides(&r[4], &mut fires);
+        all[i].fires = Some(fires);
     }
     for r in texts(
         s,
@@ -413,7 +541,7 @@ fn oracle(s: &mut dyn Session, all: &mut [Routine], find: Find) -> Result<(), Fa
             events: r[3].trim().split(" or ").map(String::from).collect(),
             each_row: r[2].contains("each row") || r[2].starts_with("instead"),
             when: r[4].trim().into(),
-            calls: String::new(),
+            ..Fires::default()
         });
     }
     Ok(())
@@ -599,10 +727,12 @@ pub fn call(kind: Kind, syntax: &Syntax, r: &Routine, given: &[Given]) -> Result
 pub fn switched(kind: Kind, syntax: &Syntax, o: &Object, on: bool) -> Result<String, String> {
     let how = if on { "ENABLE" } else { "DISABLE" };
     Ok(match (kind, &*o.word) {
-        (Kind::Postgres, "TRIGGER") => {
+        // A function too: a call says then that it is off.
+        (Kind::Nucleus, "FUNCTION" | "PROCEDURE") => format!("ALTER {} {} {how}", o.word, o.path),
+        (Kind::Nucleus | Kind::Postgres, "TRIGGER") => {
             format!("ALTER TABLE {} {how} TRIGGER {}", syntax.name(&o.table), syntax.name(&o.name))
         }
-        (Kind::Postgres, "EVENT TRIGGER") => format!("ALTER EVENT TRIGGER {} {how}", o.path),
+        (Kind::Nucleus | Kind::Postgres, "EVENT TRIGGER") => format!("ALTER EVENT TRIGGER {} {how}", o.path),
         (Kind::Sqlserver, "TRIGGER") => {
             // It is in its table's schema.
             let schema = o.path.split_once("].[").map(|(s, _)| format!("{s}].")).unwrap_or_default();
@@ -642,6 +772,9 @@ pub fn trigger(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<String, String
     if can.calls && f.calls.trim().is_empty() {
         return Err("choose the function it calls".into());
     }
+    if f.constraint {
+        return Err("it is a constraint's trigger: change it in its SQL".into());
+    }
     let (name, table) = (syntax.name(w.name.trim()), syntax.name(&w.table));
     let events = |by: &str| {
         let one = |e: &String| match e.split_once(' ') {
@@ -658,12 +791,13 @@ pub fn trigger(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<String, String
     };
     let replace = if w.again { "OR REPLACE " } else { "" };
     Ok(match kind {
-        Kind::Nucleus => unreachable!(),
-        Kind::Postgres => format!(
-            "CREATE {replace}TRIGGER {name}\n{moment} {} ON {table}\nFOR EACH {}\n{when}EXECUTE FUNCTION {}();\n",
+        Kind::Nucleus | Kind::Postgres => format!(
+            "CREATE {replace}TRIGGER {name}\n{moment} {} ON {table}\n{}FOR EACH {}\n{when}EXECUTE FUNCTION {}({});\n",
             events(" OR "),
+            if f.tables.is_empty() { String::new() } else { format!("{}\n", f.tables) },
             if f.each_row { "ROW" } else { "STATEMENT" },
-            f.calls.trim()
+            f.calls.trim(),
+            f.given
         ),
         Kind::Mysql | Kind::Mariadb => format!(
             "CREATE TRIGGER {name}\n{moment} {} ON {table}\nFOR EACH ROW\nBEGIN\n  …;\nEND\n/\n",
@@ -679,4 +813,40 @@ pub fn trigger(kind: Kind, syntax: &Syntax, w: &Wanted) -> Result<String, String
             if f.each_row { "FOR EACH ROW\n" } else { "" }
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trigger_keeps_what_the_form_does_not_ask() {
+        let mut f = Fires {
+            moment: "after".into(),
+            events: vec!["update of a".into()],
+            calls: "note".into(),
+            ..Fires::default()
+        };
+        besides(
+            "CREATE TRIGGER t AFTER UPDATE OF a ON x REFERENCING OLD TABLE AS o NEW TABLE AS n FOR EACH STATEMENT \
+             EXECUTE FUNCTION \"no(te\"('a)', 'b')",
+            &mut f,
+        );
+        assert_eq!((&*f.given, &*f.tables), ("'a)', 'b'", "REFERENCING OLD TABLE AS o NEW TABLE AS n"));
+        let mut w = Wanted { name: "t".into(), table: "x".into(), fires: f, again: true };
+        for kind in [Kind::Nucleus, Kind::Postgres] {
+            assert_eq!(
+                trigger(kind, &kind.syntax(), &w).unwrap(),
+                "CREATE OR REPLACE TRIGGER t\nAFTER UPDATE OF a ON x\nREFERENCING OLD TABLE AS o NEW TABLE AS n\n\
+                 FOR EACH STATEMENT\nEXECUTE FUNCTION note('a)', 'b');\n"
+            );
+        }
+        w.fires = Fires { calls: "note".into(), ..w.fires };
+        besides(
+            "CREATE CONSTRAINT TRIGGER t AFTER INSERT ON x FOR EACH ROW EXECUTE FUNCTION note()",
+            &mut w.fires,
+        );
+        assert!(w.fires.constraint && w.fires.given.is_empty());
+        assert!(trigger(Kind::Postgres, &Kind::Postgres.syntax(), &w).is_err());
+    }
 }

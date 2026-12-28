@@ -53,8 +53,7 @@ Each update is checked against a key built into the app.
   result of its own, two of them side by side, one pinned to compare the
   next with.
 - **Views, functions, procedures and triggers** opened, changed, made, run
-  by a form and switched off;
-  a row's relations followed; **two schemas compared**, and one made like the
+  by a form and switched off; **schedules** kept beside them; a row's relations followed; **two schemas compared**, and one made like the
   other, at once or as **migrations** kept in git, with each database
   knowing which it has.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
@@ -82,6 +81,10 @@ Each update is checked against a key built into the app.
 - **Results as charts**, in a click, saved as SVG or PNG.
 - **One query over several databases**: results and files become tables of a
   scratch nucleus, joined there.
+- **Your databases as one network**: which server reads whose tables, which is
+  a copy of which, as a graph or a list.  Pull one onto another to **link
+  them**, whoever made them, encrypted and with the SQL shown first; nucleus
+  servers near you appear by themselves.
 - **Vectors**: the rows most alike, and how many of the truly nearest an index
   finds at each setting — nucleus and pgvector.
 - **Notebooks**: words, statements, rows and charts on one page, kept as
@@ -116,6 +119,7 @@ Each update is checked against a key built into the app.
 | | |
 |---|---|
 | ![A schema drawn before it is made, with what a relation is](docs/screenshots/desktop-designer-relation.png) | ![A schema's diagram](docs/screenshots/desktop-diagram-large.png) |
+| ![One nucleus that reads the tables of six other servers](docs/screenshots/desktop-network.png) | ![Linking two databases](docs/screenshots/desktop-network-link.png) |
 | ![A schema's diagram, one table's relations](docs/screenshots/desktop-diagram-chosen.png) | ![A saved query and its values](docs/screenshots/desktop-query.png) |
 | ![A server's load, one session waiting for another](docs/screenshots/desktop-load.png) | ![Its sessions](docs/screenshots/desktop-who-waits.png) |
 | ![An AI agent's change waiting for a decision](docs/screenshots/desktop-agents.png) | ![Two schemas compared](docs/screenshots/desktop-compare.png) |

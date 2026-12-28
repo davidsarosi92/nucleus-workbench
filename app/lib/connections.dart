@@ -16,6 +16,7 @@ import 'core.dart';
 import 'marks.dart';
 import 'export.dart';
 import 'model.dart';
+import 'network.dart';
 import 'status_bar.dart';
 import 'sessions.dart';
 import 'reaching.dart';
@@ -33,7 +34,7 @@ class ConnectionsPage extends StatelessWidget {
     app,
     c.name,
     saved: c,
-    edit: () => showConnectionForm(context, app, edit: c),
+    edit: ({far = false}) => showConnectionForm(context, app, edit: c, far: far),
   );
 
   Future<void> _remove(BuildContext context, SavedConnection c) async {
@@ -177,6 +178,11 @@ class ConnectionsPage extends StatelessWidget {
                       ),
                     ),
                   OutlinedButton(onPressed: () => Tour.start(app), child: Text(tr('Tour of nucleus'))),
+                  OutlinedButton.icon(
+                    onPressed: () => NetworkPage.show(context, app),
+                    icon: const Icon(Icons.hub_outlined, size: 18),
+                    label: Text(tr('Network')),
+                  ),
                   if (hasAgents)
                     OutlinedButton.icon(
                       onPressed: () => AgentsPage.show(context, app),
@@ -281,30 +287,38 @@ Future<void> showConnectionForm(
   AppState app, {
   SavedConnection? edit,
   ({String name, Map<String, Object?> target})? again,
+  Map<String, Object?>? start,
+  bool far = false,
 }) => showDialog(
   context: context,
   builder: (_) => Dialog(
     insetPadding: const EdgeInsets.all(16),
     // Wider than the others, for its four buttons in one line.
     constraints: const BoxConstraints(minWidth: 280, maxWidth: 620),
-    child: ConnectionForm(app, edit: edit, again: again),
+    child: ConnectionForm(app, edit: edit, again: again, start: start, far: far),
   ),
 );
 
 class ConnectionForm extends StatefulWidget {
-  const ConnectionForm(this.app, {super.key, this.edit, this.again});
+  const ConnectionForm(this.app, {super.key, this.edit, this.again, this.start, this.far = false});
   final AppState app;
   final SavedConnection? edit;
 
   /// Not saved, connected before: only its password is to be given.
   final ({String name, Map<String, Object?> target})? again;
 
+  /// What a new one is filled in with.
+  final Map<String, Object?>? start;
+
+  /// It opens with an SSH server to be given.
+  final bool far;
+
   @override
   State<ConnectionForm> createState() => _ConnectionFormState();
 }
 
 class _ConnectionFormState extends State<ConnectionForm> {
-  late final Map<String, Object?> _t = widget.edit?.target ?? widget.again?.target ?? const {};
+  late final Map<String, Object?> _t = widget.edit?.target ?? widget.again?.target ?? widget.start ?? const {};
   late final _name = TextEditingController(text: widget.edit?.name ?? widget.again?.name);
   late final _host = TextEditingController(text: '${_t['host'] ?? '127.0.0.1'}');
   late final _port = TextEditingController(text: '${_t['port'] ?? 20035}');
@@ -320,7 +334,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
   late bool _favourite = widget.edit?.favourite ?? false;
   late String? _driver = _t['id'] as String?;
   late final Map<Object?, Object?>? _ssh = _t['ssh'] as Map?;
-  late bool _far = _ssh != null;
+  late bool _far = widget.far || _ssh != null;
   late final _sshHost = TextEditingController(text: '${_ssh?['host'] ?? ''}');
   late final _sshPort = TextEditingController(text: '${_ssh?['port'] ?? 22}');
   late final _sshUser = TextEditingController(text: '${_ssh?['user'] ?? ''}');

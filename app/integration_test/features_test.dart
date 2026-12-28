@@ -581,77 +581,103 @@ void main() {
   /// A PostgreSQL's address and its driver's jar.
   const jdbc = String.fromEnvironment('JDBC'), jar = String.fromEnvironment('JAR');
 
-  testWidgets('Schemas stand beside each other in the diagram', skip: jdbc.isEmpty, (t) async {
-    await start(t);
-    final app = t.state<HomeState>(find.byType(Home)).app;
-    final d = await Core.slow({
-      'op': 'driver_add',
-      'files': [jar],
-    }) as Map<String, dynamic>;
-    app.connect('Postgres', target: {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'});
-    final w = t.workspace;
-    await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
-    for (final sql in [
-      'DROP SCHEMA IF EXISTS wbd_crm CASCADE',
-      'DROP SCHEMA IF EXISTS wbd_shop CASCADE',
-      'CREATE SCHEMA wbd_crm',
-      'CREATE SCHEMA wbd_shop',
-      'CREATE TABLE wbd_crm.customer (id int PRIMARY KEY, name text, city text)',
-      'CREATE TABLE wbd_crm.contact (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, email text)',
-      'CREATE TABLE wbd_shop.product (id int PRIMARY KEY, name text, price numeric(10,2))',
-      'CREATE TABLE wbd_shop.customer (id int PRIMARY KEY, nick text)',
-      'CREATE TABLE wbd_shop.orders (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, product int REFERENCES wbd_shop.product, n int)',
-      'CREATE VIEW wbd_shop.income AS SELECT c.city, sum(o.n * p.price) AS total FROM wbd_shop.orders o '
-          'JOIN wbd_shop.product p ON p.id = o.product JOIN wbd_crm.customer c ON c.id = o.customer GROUP BY c.city',
-      'CREATE MATERIALIZED VIEW wbd_crm.best AS SELECT * FROM wbd_shop.income',
-    ]) {
-      await t.run(sql);
-    }
-    await t.until('them', () => w.schemas.contains('wbd_shop') && w.tables.any((x) => x.name == 'best'));
-    w.chooseSchema('wbd_shop');
-    await t.until('the schema', () => w.schema == 'wbd_shop' && w.tables.any((x) => x.path == 'wbd_crm.customer'));
-    final page = await diagram(t, w);
-    expect(page.drawing!.tables, hasLength(4));
-    expect(page.drawing!.frames, isEmpty);
-    // Its key goes to the other schema's customer, not to this one's.
-    List<String> lines() => [
-      for (final r in page.drawing!.relations)
-        '${page.drawing!.tables[r.from].table.path} ${r.reads ? '<' : '>'} ${page.drawing!.tables[r.to].table.path}',
-    ];
-    expect(lines(), unorderedEquals(['orders > product', 'income < orders', 'income < product']));
-    await page.showSchemas(['wbd_crm']);
-    await t.pumpAndSettle();
-    expect(page.drawing!.tables, hasLength(7));
-    expect(
-      lines(),
-      unorderedEquals([
-        'orders > product',
-        'orders > wbd_crm.customer',
-        'wbd_crm.contact > wbd_crm.customer',
-        'income < orders',
-        'income < product',
-        'income < wbd_crm.customer',
-        'wbd_crm.best < income',
-      ]),
-    );
-    final [a, b] = page.drawing!.frames.values.toList();
-    expect(a.overlaps(b), isFalse);
-    final colors = DiagramColors(Theme.of(t.element(find.byType(DiagramPage))).colorScheme);
-    const shots = String.fromEnvironment('SEEN');
-    if (shots.isNotEmpty) {
-      await t.runAsync(() async => File('$shots/schemas.png').writeAsBytes(await page.drawing!.png(colors)));
-      File('$shots/schemas.svg').writeAsStringSync(page.drawing!.svg(colors));
-    }
-    Navigator.pop(t.element(find.byType(DiagramPage)));
-    await t.pumpAndSettle();
-    // It is known the next time.
-    final again = await diagram(t, w);
-    expect(again.drawing!.frames, hasLength(2));
-    Navigator.pop(t.element(find.byType(DiagramPage)));
-    await t.pumpAndSettle();
-    await t.run('DROP SCHEMA wbd_crm CASCADE');
-    await t.run('DROP SCHEMA wbd_shop CASCADE');
-  });
+  // What nucleus has from 0.5.0 as well (`NEWER`, the port of such a server).
+  const newer = int.fromEnvironment('NEWER');
+  final both = <(String, bool, Future<Map<String, Object?>> Function())>[
+    (
+      'PostgreSQL',
+      jdbc.isNotEmpty,
+      () async {
+        final d = await Core.slow({
+          'op': 'driver_add',
+          'files': [jar],
+        }) as Map<String, dynamic>;
+        return {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'};
+      },
+    ),
+    (
+      'nucleus',
+      newer > 0,
+      () async => {
+        'driver': 'nucleus',
+        'host': '127.0.0.1',
+        'port': newer,
+        'user': 'nucleus',
+        'password': 'nucleus',
+        'database': 'nucleus',
+        'tls': false,
+      },
+    ),
+  ];
+  for (final (on, given, target) in both) {
+    testWidgets('Schemas stand beside each other in the diagram, $on', skip: !given, (t) async {
+      await start(t);
+      final app = t.state<HomeState>(find.byType(Home)).app;
+      app.connect(on, target: await target());
+      final w = t.workspace;
+      await t.until('it', () => w.linkState == 'ready' && w.schemas.isNotEmpty);
+      for (final sql in [
+        'DROP SCHEMA IF EXISTS wbd_crm CASCADE',
+        'DROP SCHEMA IF EXISTS wbd_shop CASCADE',
+        'CREATE SCHEMA wbd_crm',
+        'CREATE SCHEMA wbd_shop',
+        'CREATE TABLE wbd_crm.customer (id int PRIMARY KEY, name text, city text)',
+        'CREATE TABLE wbd_crm.contact (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, email text)',
+        'CREATE TABLE wbd_shop.product (id int PRIMARY KEY, name text, price numeric(10,2))',
+        'CREATE TABLE wbd_shop.customer (id int PRIMARY KEY, nick text)',
+        'CREATE TABLE wbd_shop.orders (id int PRIMARY KEY, customer int REFERENCES wbd_crm.customer, product int REFERENCES wbd_shop.product, n int)',
+        'CREATE VIEW wbd_shop.income AS SELECT c.city, sum(o.n * p.price) AS total FROM wbd_shop.orders o '
+            'JOIN wbd_shop.product p ON p.id = o.product JOIN wbd_crm.customer c ON c.id = o.customer GROUP BY c.city',
+        'CREATE MATERIALIZED VIEW wbd_crm.best AS SELECT * FROM wbd_shop.income',
+      ]) {
+        await t.run(sql);
+      }
+      await t.until('them', () => w.schemas.contains('wbd_shop') && w.tables.any((x) => x.name == 'best'));
+      w.chooseSchema('wbd_shop');
+      await t.until('the schema', () => w.schema == 'wbd_shop' && w.tables.any((x) => x.path == 'wbd_crm.customer'));
+      final page = await diagram(t, w);
+      expect(page.drawing!.tables, hasLength(4));
+      expect(page.drawing!.frames, isEmpty);
+      // Its key goes to the other schema's customer, not to this one's.
+      List<String> lines() => [
+        for (final r in page.drawing!.relations)
+          '${page.drawing!.tables[r.from].table.path} ${r.reads ? '<' : '>'} ${page.drawing!.tables[r.to].table.path}',
+      ];
+      expect(lines(), unorderedEquals(['orders > product', 'income < orders', 'income < product']));
+      await page.showSchemas(['wbd_crm']);
+      await t.pumpAndSettle();
+      expect(page.drawing!.tables, hasLength(7));
+      expect(
+        lines(),
+        unorderedEquals([
+          'orders > product',
+          'orders > wbd_crm.customer',
+          'wbd_crm.contact > wbd_crm.customer',
+          'income < orders',
+          'income < product',
+          'income < wbd_crm.customer',
+          'wbd_crm.best < income',
+        ]),
+      );
+      final [a, b] = page.drawing!.frames.values.toList();
+      expect(a.overlaps(b), isFalse);
+      final colors = DiagramColors(Theme.of(t.element(find.byType(DiagramPage))).colorScheme);
+      const shots = String.fromEnvironment('SEEN');
+      if (shots.isNotEmpty) {
+        await t.runAsync(() async => File('$shots/schemas.png').writeAsBytes(await page.drawing!.png(colors)));
+        File('$shots/schemas.svg').writeAsStringSync(page.drawing!.svg(colors));
+      }
+      Navigator.pop(t.element(find.byType(DiagramPage)));
+      await t.pumpAndSettle();
+      // It is known the next time.
+      final again = await diagram(t, w);
+      expect(again.drawing!.frames, hasLength(2));
+      Navigator.pop(t.element(find.byType(DiagramPage)));
+      await t.pumpAndSettle();
+      await t.run('DROP SCHEMA wbd_crm CASCADE');
+      await t.run('DROP SCHEMA wbd_shop CASCADE');
+    });
+  }
 
   testWidgets('a new row as the query asks, NULL and an empty text', (t) async {
     await t.pumpWidget(const WorkbenchApp());
@@ -893,7 +919,7 @@ void main() {
     await t.until('the tables', () => w.tables.length == 2);
     unawaited(showPalette(t.element(find.byType(Home)), app));
     await t.pumpAndSettle();
-    await t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'ocu');
+    await t.enterText(find.descendant(of: find.byType(Palette), matching: find.byType(TextField)), 'ocust');
     await t.pump();
     await t.testTextInput.receiveAction(TextInputAction.done);
     await t.pumpAndSettle();
@@ -1751,7 +1777,7 @@ void main() {
     // Found under the tables, and its SQL on a page of its own.
     t.part.show(0);
     await t.pump();
-    await t.tap(find.textContaining('Materialized views'));
+    await t.tap(find.textContaining(RegExp(r'^(Materialized v|V)iews,')));
     // Among the tables too, to see its rows.
     await t.until('the view', () => find.byTooltip('materialized view').evaluate().isNotEmpty);
     await t.tap(find.text('busy').last);
@@ -2731,34 +2757,6 @@ void main() {
     await t.pump();
   });
 
-  // What nucleus has from 0.5.0 as well (`NEWER`, the port of such a server).
-  const newer = int.fromEnvironment('NEWER');
-  final both = <(String, bool, Future<Map<String, Object?>> Function())>[
-    (
-      'PostgreSQL',
-      jdbc.isNotEmpty,
-      () async {
-        final d = await Core.slow({
-          'op': 'driver_add',
-          'files': [jar],
-        }) as Map<String, dynamic>;
-        return {'driver': 'jdbc', 'id': d['id'], 'url': jdbc, 'user': 'wb'};
-      },
-    ),
-    (
-      'nucleus',
-      newer > 0,
-      () async => {
-        'driver': 'nucleus',
-        'host': '127.0.0.1',
-        'port': newer,
-        'user': 'nucleus',
-        'password': 'nucleus',
-        'database': 'nucleus',
-        'tls': false,
-      },
-    ),
-  ];
   for (final (on, given, target) in both) {
     testWidgets('An index of some of the rows is made in the form, $on', skip: !given, (t) async {
       await start(t);
@@ -3082,7 +3080,7 @@ void main() {
     expect(k('b')['name'], 'b_of_a');
     await pick('Many to one', 'One to one');
     expect(page.drawing!.relations.single.one, isTrue);
-    await t.reach(find.byType(Switch));
+    await t.reach(find.byType(Switch).first);
     await t.pumpUntilSettled();
     expect(page.plan.of('b')!.column('a_id')!['nullable'], isFalse);
     // What takes no NULL is not set to it: the one gives way to the other.

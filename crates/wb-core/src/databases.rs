@@ -26,10 +26,26 @@ pub struct Abilities {
     pub apart: bool,
     /// Those connected can be sent away when it is dropped.
     pub force: bool,
+    /// Who may make temporary tables is said by database.
+    pub temporary: bool,
+    /// One that may not be entered is not told of.
+    pub hidden: bool,
 }
 
 pub fn abilities(kind: Kind) -> Option<Abilities> {
     match kind {
+        // Since 0.5.0; see [`crate::admin::Admin::several`].
+        Kind::Nucleus => Some(Abilities {
+            owner: true,
+            limit: true,
+            rename: true,
+            enter: true,
+            open: false,
+            apart: true,
+            force: true,
+            temporary: false,
+            hidden: true,
+        }),
         Kind::Postgres => Some(Abilities {
             owner: true,
             limit: true,
@@ -38,6 +54,8 @@ pub fn abilities(kind: Kind) -> Option<Abilities> {
             open: true,
             apart: true,
             force: true,
+            temporary: true,
+            hidden: false,
         }),
         Kind::Mysql | Kind::Mariadb => Some(Abilities {
             owner: false,
@@ -47,6 +65,8 @@ pub fn abilities(kind: Kind) -> Option<Abilities> {
             open: false,
             apart: false,
             force: false,
+            temporary: false,
+            hidden: false,
         }),
         _ => None,
     }
@@ -65,10 +85,18 @@ pub struct Database {
     pub connections: Option<u32>,
     /// None: as many as the server takes.
     pub limit: Option<u32>,
+    /// The server's own: neither renamed, given away nor dropped.
+    pub main: bool,
 }
 
 fn question(kind: Kind) -> Option<&'static str> {
     Some(match kind {
+        // Its main one is nobody's.
+        Kind::Nucleus => {
+            "SELECT name, coalesce(owner, ''), CASE WHEN current THEN 'y' ELSE '' END, 'y', '', '', \
+               coalesce(CAST(connection_limit AS text), ''), CASE WHEN owner IS NULL THEN 'y' ELSE '' END \
+             FROM nc_catalog.databases ORDER BY 1"
+        }
         // The size of one that may not be entered is an error.
         Kind::Postgres => {
             "SELECT d.datname::text, pg_get_userbyid(d.datdba)::text, \
@@ -103,6 +131,7 @@ pub fn list(s: &mut dyn Session, kind: Kind) -> Result<Vec<Database>, Failure> {
             bytes: r[4].split('.').next().and_then(|n| n.parse().ok()),
             connections: r[5].parse().ok(),
             limit: r[6].parse().ok(),
+            main: r.get(7).is_some_and(|m| m == "y"),
         })
         .collect())
 }
@@ -120,16 +149,26 @@ pub struct Entry {
 
 /// Its owner and the server's administrators may without being told here.
 pub fn entries(s: &mut dyn Session, kind: Kind, database: &str) -> Result<Vec<Entry>, Failure> {
-    if kind != Kind::Postgres {
+    if !matches!(kind, Kind::Postgres | Kind::Nucleus) {
         return Ok(Vec::new());
     }
     let mut literal = String::new();
     crate::script::text(&mut literal, kind, database);
-    let sql = format!(
-        "SELECT CASE WHEN x.grantee = 0 THEN '' ELSE pg_get_userbyid(x.grantee)::text END, x.privilege_type \
+    // The rights on the databases are kept in the main one.
+    let sql = if kind == Kind::Nucleus {
+        format!(
+            "SELECT CASE WHEN g.grantee = 'public' THEN '' ELSE g.grantee END, g.privilege \
+             FROM nucleus.nc_catalog.grants g WHERE g.kind = 'database' AND g.object = {literal} \
+               AND g.grantee NOT IN (SELECT d.owner FROM nc_catalog.databases d \
+                                     WHERE d.name = {literal} AND d.owner IS NOT NULL) ORDER BY 1"
+        )
+    } else {
+        format!(
+            "SELECT CASE WHEN x.grantee = 0 THEN '' ELSE pg_get_userbyid(x.grantee)::text END, x.privilege_type \
          FROM pg_database d CROSS JOIN LATERAL aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) x \
          WHERE d.datname = {literal} AND x.grantee <> d.datdba ORDER BY 1"
-    );
+        )
+    };
     let mut out: Vec<Entry> = Vec::new();
     for r in texts(s, &sql)? {
         if out.last().is_none_or(|e| e.role != r[0]) {
@@ -154,7 +193,7 @@ pub enum Change {
         owner: String,
         #[serde(default)]
         limit: Option<u32>,
-        /// Who may enter, where that is said; none: as the server has it.
+        /// Who may enter, where that is said; none: everybody.
         #[serde(default)]
         only: Option<Vec<String>>,
     },
@@ -232,13 +271,19 @@ pub fn statements(kind: Kind, change: &Change) -> Result<Vec<Step>, String> {
                 sql += &format!(" CONNECTION LIMIT {}", most(*limit));
             }
             out.push(sql);
-            if let Some(only) = only.as_ref().filter(|_| can.enter) {
-                if can.open {
-                    out.push(format!("REVOKE CONNECT, TEMPORARY ON DATABASE {n} FROM PUBLIC"));
+            let rights = if can.temporary { "CONNECT, TEMPORARY" } else { "CONNECT" };
+            match only.as_ref().filter(|_| can.enter) {
+                Some(only) => {
+                    // Closed by itself too, unless its administrator set that otherwise.
+                    out.push(format!("REVOKE {rights} ON DATABASE {n} FROM PUBLIC"));
+                    for r in only.iter().filter(|r| *r != owner) {
+                        out.push(format!("GRANT {rights} ON DATABASE {n} TO {}", who(r)));
+                    }
                 }
-                for r in only.iter().filter(|r| *r != owner) {
-                    out.push(format!("GRANT CONNECT, TEMPORARY ON DATABASE {n} TO {}", who(r)));
+                None if can.enter && !can.open => {
+                    out.push(format!("GRANT CONNECT ON DATABASE {n} TO PUBLIC"))
                 }
+                None => {}
             }
         }
         Change::Alter { name, rename, owner, limit } => {
@@ -330,6 +375,17 @@ mod tests {
             ]
         );
         assert_eq!(say(Kind::Mysql, made), ["CREATE DATABASE `Shop 2`"]);
+        assert_eq!(
+            say(Kind::Nucleus, made)[1..],
+            [
+                r#"REVOKE CONNECT ON DATABASE "Shop 2" FROM PUBLIC"#,
+                r#"GRANT CONNECT ON DATABASE "Shop 2" TO "bob""#,
+            ]
+        );
+        assert_eq!(
+            say(Kind::Nucleus, r#"{"what":"make","name":"a"}"#),
+            [r#"CREATE DATABASE "a""#, r#"GRANT CONNECT ON DATABASE "a" TO PUBLIC"#]
+        );
         assert_eq!(
             say(Kind::Postgres, r#"{"what":"enter","name":"a","role":"","take":["connect"]}"#),
             [r#"REVOKE CONNECT ON DATABASE "a" FROM PUBLIC"#]
