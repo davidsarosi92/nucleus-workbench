@@ -1833,9 +1833,8 @@ class NetworkPageState extends State<NetworkPage> {
         ]),
         if (reads) ...[
           Hint(switch (LinkAbout.of(net.servers[l.from.server]!, net.servers[l.to.server]!)) {
-            final a? when a.writes == 'never' || a.attachedReads && where.isNotEmpty => tr(
-              'Its tables are read where they are, and cannot be written from here.',
-            ),
+            final a? when a.writes == 'never' || a.attachedChoice && where.isNotEmpty && l.told['writable'] != true =>
+              tr('Its tables are read where they are, and cannot be written from here.'),
             _ => tr(
               'Its tables stay where they are. What the link’s login may write there, can be written from here too.',
             ),

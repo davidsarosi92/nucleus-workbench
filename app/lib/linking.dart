@@ -294,8 +294,11 @@ class LinkAbout {
   /// `never`, `choice`: as the link is made, `login`: as its login may.
   String get writes => _told['writes'] as String;
 
-  /// Attached, its tables are only read: to be written they are imported.
-  bool get attachedReads => _told['attached_reads'] == true;
+  /// Attached, its tables are only read unless the link says otherwise.
+  bool get attachedChoice => _told['attached_choice'] == true;
+
+  /// [writes], of the way that was chosen.
+  String writing(String way) => writes == 'login' && attachedChoice && way == 'attach' ? 'choice' : writes;
   bool get tables => _told['tables'] == true;
 
   /// Through a program of nucleus's beside the vendor's driver.
@@ -471,7 +474,7 @@ class _LinkPageState extends State<LinkPage> {
     'tls': _tls,
     'trust': _tls && _about.trust ? _trust.text.trim() : '',
     'way': _way,
-    'reads_only': _about.writes == 'choice' && _readsOnly,
+    'reads_only': _about.writing(_way) == 'choice' && _readsOnly,
     if (_tables case final t?) ...{'tables': t['tables'], 'version': t['version']},
     'schema': _schema.text.trim(),
     'into': _into.text.trim(),
@@ -688,7 +691,7 @@ class _LinkPageState extends State<LinkPage> {
                           value: 'attach',
                           contentPadding: EdgeInsets.zero,
                           title: Text(tr('All its tables, as they are there')),
-                          subtitle: Text(tr('New ones are seen too. They are only read. From nucleus 0.5.0.')),
+                          subtitle: Text(tr('New ones are seen too. From nucleus 0.5.0.')),
                         ),
                         RadioListTile(
                           value: 'import',
@@ -815,15 +818,21 @@ class _LinkPageState extends State<LinkPage> {
                   ),
                   gap,
                 ],
-                if (about.writes == 'choice')
+                if (about.writing(_way) == 'choice')
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(tr('Only reading')),
-                    subtitle: Text(tr('Off: what the user above may write there, can be written from here.')),
+                    subtitle: Text(
+                      about.attachedChoice
+                          ? tr(
+                              'Off: what the user above may write there, can be written from here. From nucleus 0.5.1.',
+                            )
+                          : tr('Off: what the user above may write there, can be written from here.'),
+                    ),
                     value: _readsOnly,
                     onChanged: _busy ? null : (v) => setState(() => _readsOnly = v),
                   )
-                else if (about.writes == 'login' && !(_way == 'attach' && about.attachedReads))
+                else if (about.writing(_way) == 'login')
                   Hint(
                     tr('What the user above may write there, can be written from here too: give one that only reads.'),
                   ),

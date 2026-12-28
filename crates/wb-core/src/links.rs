@@ -138,8 +138,8 @@ pub struct About {
     /// It can be told which certificate to trust.
     pub trust: bool,
     pub writes: Writes,
-    /// Attached, the tables are only read: to be written they are imported.
-    pub attached_reads: bool,
+    /// Attached, the tables are only read unless the link says otherwise.
+    pub attached_choice: bool,
     /// Through nucleus's bridge to ODBC drivers: host and port are the
     /// bridge's, and the database is what the bridge calls it.
     pub bridge: bool,
@@ -152,6 +152,16 @@ pub struct About {
     pub path: &'static str,
 }
 
+impl About {
+    /// The same, of the way that was chosen.
+    pub fn writing(&self, way: Way) -> Writes {
+        match self.writes {
+            Writes::Login if self.attached_choice && way == Way::Attach => Writes::Choice,
+            w => w,
+        }
+    }
+}
+
 pub fn about(reader: Engine, other: Engine) -> Option<About> {
     let import = About {
         ways: &[Way::Import],
@@ -160,7 +170,7 @@ pub fn about(reader: Engine, other: Engine) -> Option<About> {
         tls: false,
         trust: false,
         writes: Writes::Login,
-        attached_reads: false,
+        attached_choice: false,
         bridge: false,
         tables: false,
         passing: false,
@@ -175,14 +185,14 @@ pub fn about(reader: Engine, other: Engine) -> Option<About> {
             tls: true,
             trust: true,
             writes: if other == Nucleus { Writes::Never } else { Writes::Login },
-            attached_reads: true,
+            attached_choice: true,
             ..import
         },
         (Nucleus, Oracle | Db2) => About {
             ways: &[Way::Attach, Way::Import],
             tls: true,
             trust: true,
-            attached_reads: true,
+            attached_choice: true,
             bridge: true,
             ..import
         },
@@ -433,7 +443,14 @@ fn nucleus(l: &Link, trusted: Option<(&str, String)>) -> Vec<Act> {
     }
     out.push(act(format!("CREATE USER MAPPING FOR CURRENT_USER SERVER {name} OPTIONS ({by})")));
     if l.way == Way::Attach {
-        out.push(act(format!("ATTACH SERVER {name} AS {} OPTIONS (schema {})", q(&l.into), t(schema))));
+        // From 0.5.1; said only where it is asked for, so that 0.5.0 attaches too.
+        let write = about(Nucleus, l.kind).is_some_and(|a| a.writing(l.way) == Writes::Choice);
+        let write = if write && !l.reads_only { ", writable 'true'" } else { "" };
+        out.push(act(format!(
+            "ATTACH SERVER {name} AS {} OPTIONS (schema {}{write})",
+            q(&l.into),
+            t(schema)
+        )));
     } else {
         // Every nucleus has `public`; one before 0.5.0 makes no other.
         if l.into != "public" {
@@ -1024,6 +1041,8 @@ pub struct Reads {
     pub database: String,
     /// Where its tables are seen as they are there.
     pub attached: Vec<String>,
+    /// Those can be written too, where that is said of them (nucleus's).
+    pub writable: bool,
     /// In nucleus's words; empty: it is not told.
     pub secured: String,
 }
@@ -1326,6 +1345,19 @@ mod tests {
         assert!(
             link(Nucleus, &l).unwrap().last().unwrap().sql.starts_with("IMPORT FOREIGN SCHEMA \"shop\" ")
         );
+    }
+
+    /// As a nucleus of 0.5.0 takes it, unless writing is asked for.
+    #[test]
+    fn attached_to_be_written() {
+        let last = |l: &Link| link(Nucleus, l).unwrap().pop().unwrap().sql;
+        let read = a_link(Mysql, Way::Attach);
+        assert!(!last(&read).contains("writable"));
+        assert!(last(&Link { reads_only: false, ..read }).ends_with(", writable 'true')"));
+        // Another nucleus takes no writes, and an import has no such option.
+        for l in [a_link(Nucleus, Way::Attach), a_link(Mysql, Way::Import)] {
+            assert!(!last(&Link { reads_only: false, ..l }).contains("writable"));
+        }
     }
 
     #[test]

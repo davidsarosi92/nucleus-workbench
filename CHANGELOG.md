@@ -2,6 +2,17 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## 0.6.1 — 2026-12-28
+
+- **nucleus 0.5.1 is the engine inside.**  A folder that was being written when
+  the machine lost its power, after an earlier crash, could be left so that it
+  did not open: that is put right in it.
+- **Attached tables can be written**, on nucleus from 0.5.1: **Only reading** in
+  the form of a link, on unless you turn it off.  Until now only imported ones
+  could be.  The panel of a link tells which it is.
+- On a server of 0.5.1 a transaction that changes the schema is no longer ended
+  by somebody logging in meanwhile (`40001`).
+
 ## 0.6.0 — 2026-12-28
 
 - **nucleus 0.5.0 is the engine inside**, for scratch databases and folders.

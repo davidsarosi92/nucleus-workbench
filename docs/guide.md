@@ -729,8 +729,8 @@ the SQL that will run.
 | Who sees them | Whose tables | How | Writing |
 |---|---|---|---|
 | nucleus | nucleus | attached or imported foreign tables | no |
-| nucleus (0.5.0) | PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, Trino | the same | imported: as its login may, ClickHouse new rows only; attached: no |
-| nucleus (0.5.0) | Oracle, Db2 | the same, through `nucleus-odbc` | imported: as its login may; attached: no |
+| nucleus (0.5.0) | PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, Trino | the same | imported: as its login may; attached: as you choose (0.5.1); ClickHouse new rows only |
+| nucleus (0.5.0) | Oracle, Db2 | the same, through `nucleus-odbc` | imported: as its login may; attached: as you choose (0.5.1) |
 | PostgreSQL | PostgreSQL | `postgres_fdw` | as you choose |
 | PostgreSQL | MySQL, MariaDB | `mysql_fdw` | as its login may |
 | PostgreSQL | SQL Server | `tds_fdw` | no |
@@ -751,7 +751,10 @@ What each needs first:
   form, as the authority's certificate or as the fingerprint of the server's
   own.  If the link does not work, the form tells where it got stuck: the
   name, the network, the encryption or the login.  The panel of a link tells
-  how it is secured.
+  how it is secured.  Attached tables are only read unless you turn **Only
+  reading** off (from 0.5.1).  They have no rights of their own then: whoever may
+  use the link may write what its login may.  Where rights are to be given table
+  by table, import them.
 - **nucleus to Oracle and Db2**: `nucleus-odbc`, a program that comes with
   nucleus's releases, and the vendor's ODBC driver, which you install under the
   vendor's terms.  Run it beside nucleus or beside the other database, with

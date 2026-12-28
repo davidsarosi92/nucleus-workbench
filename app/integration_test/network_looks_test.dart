@@ -374,6 +374,31 @@ void _hub(AppState app, Network net) {
   net.refresh();
 }
 
+/// Attached, the tables are written only where that is asked for.
+Future<void> _writes(WidgetTester t, String lang) async {
+  final list = find.descendant(of: find.byType(LinkPage), matching: find.byType(Scrollable)).first;
+  final only = find.widgetWithText(SwitchListTile, lang == 'hu' ? 'Csak olvasás' : 'Only reading');
+  Future<String> sql() async {
+    await t.scrollUntilVisible(find.byType(SqlView), 200, scrollable: list);
+    return t.widget<SqlView>(find.byType(SqlView)).sql;
+  }
+
+  expect(await sql(), allOf(contains('ATTACH SERVER'), isNot(contains('writable'))));
+  await t.scrollUntilVisible(only, -200, scrollable: list);
+  await t.tap(only);
+  await t.pumpUntilSettled();
+  expect(await sql(), contains("writable 'true'"));
+  // Imported, each has rights of its own.
+  final import = find.byWidgetPredicate((w) => w is RadioListTile<String> && w.value == 'import');
+  await t.scrollUntilVisible(import, -200, scrollable: list);
+  await t.ensureVisible(import);
+  await t.pumpUntilSettled();
+  await t.tap(import);
+  await t.pumpUntilSettled();
+  expect(await sql(), allOf(contains('IMPORT FOREIGN SCHEMA'), isNot(contains('writable'))));
+  expect(only, findsNothing);
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(useOwnFolder);
@@ -425,6 +450,7 @@ void main() {
       await t.pumpUntilSettled();
       expect(find.byType(LinkPage), findsOneWidget);
       await shot('-link');
+      await _writes(t, lang);
       Navigator.of(t.element(find.byType(LinkPage))).pop();
       await t.pumpUntilSettled();
       page.join((server: '10.0.0.11:20035', base: null), (server: '10.0.0.12:20035', base: null)).ignore();

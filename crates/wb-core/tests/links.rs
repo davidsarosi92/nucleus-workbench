@@ -219,8 +219,7 @@ fn pair(
         }
         let id = 10 + r * 4 + usize::from(way == Way::Attach) * 2 + usize::from(reads_only);
         let wrote = ask(&format!("INSERT INTO {table} VALUES ({id}, 'new')"));
-        let may = match about.writes {
-            _ if about.attached_reads && way == Way::Attach => false,
+        let may = match about.writing(way) {
             Writes::Never => false,
             Writes::Choice => !reads_only,
             Writes::Login => true,
@@ -254,6 +253,11 @@ fn pair(
         .map_err(|e| format!("dropping it: {e}"));
     done?;
     let found = found.ok_or_else(|| format!("not found again, but {:?}", seen.reads))?;
+    if reader.engine == Engine::Nucleus
+        && found.writable != (way == Way::Attach && !reads_only && about.writing(way) == Writes::Choice)
+    {
+        return Err(format!("told as writable or not, wrongly: {found:?}"));
+    }
     // Trino does not tell where it leads.
     if reader.engine != Engine::Trino && (&found.host, found.port) != (&link.host, Some(link.port)) {
         return Err(format!("found as {found:?}"));

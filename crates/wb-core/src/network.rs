@@ -314,10 +314,11 @@ fn nucleus(s: &mut dyn Session, out: &mut Seen) {
     for r in servers("secured").or_else(|_| servers("''")).unwrap_or_default() {
         out.reads.push(Reads { secured: r[3].clone(), ..reads(&r[0], &r[1], &items(&r[2])) });
     }
-    let attached = texts(s, "SELECT server, name FROM nc_catalog.attached ORDER BY name");
+    let attached = texts(s, "SELECT server, name, options FROM nc_catalog.attached ORDER BY name");
     for r in attached.unwrap_or_default() {
         if let Some(of) = out.reads.iter_mut().find(|x| x.name == r[0]) {
             of.attached.push(r[1].clone());
+            of.writable |= items(&r[2]).iter().any(|o| o == "writable=true");
         }
     }
 }
