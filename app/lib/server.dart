@@ -226,12 +226,15 @@ class Server extends ChangeNotifier {
 }
 
 class ServerPage extends StatefulWidget {
-  const ServerPage(this.app, this.w, {super.key});
+  const ServerPage(this.app, this.w, {super.key, this.part});
   final AppState app;
   final Workspace w;
 
-  static Future<void> show(BuildContext context, AppState app, Workspace w) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ServerPage(app, w)));
+  /// The part it opens with, if not the first.
+  final String? part;
+
+  static Future<void> show(BuildContext context, AppState app, Workspace w, {String? part}) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ServerPage(app, w, part: part)));
 
   @override
   State<ServerPage> createState() => ServerPageState();
@@ -241,7 +244,7 @@ class ServerPageState extends State<ServerPage> {
   late final server = Server(widget.app, widget.w);
 
   /// The part in view; null: the first, in a narrow window their list.
-  String? part;
+  late String? part = widget.part;
 
   void go(String? to) => setState(() => part = to);
 
@@ -255,7 +258,10 @@ class ServerPageState extends State<ServerPage> {
     'Load' => LoadView(server, onSessions: () => go(word('Sessions'))),
     'Sessions' => SessionsView(server),
     'Users and roles' => RolesView(server),
-    'Databases' => DatabasesView(server, server.databaseRules!),
+    'Databases' => switch (server.databaseRules) {
+      final rules? => DatabasesView(server, rules),
+      null => Nothing(tr('This server’s databases cannot be listed here.')),
+    },
     'Statements' => CostsView(server.app, server.w, server: server),
     _ => ServerList(server, server.lists.firstWhere((l) => l['name'] == part), key: ValueKey(part)),
   };

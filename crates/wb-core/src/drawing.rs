@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::building;
 use crate::compare::{self, Comparison, Difference};
 use crate::complete;
 use crate::design::{self, Kind, TableDesign, texts};
@@ -426,19 +427,7 @@ fn order(d: &Drawing, home: &str, syntax: &Syntax) -> Vec<usize> {
 pub fn joined(d: &Drawing, home: &str, names: &[(String, String)], syntax: &Syntax) -> String {
     let of = |s: &str, n: &str| d.tables.iter().find(|t| t.schema == s && t.name == n);
     let path = |s: &str, n: &str| if s == home { syntax.name(n) } else { syntax.path(s, n) };
-    let mut short: Vec<String> = Vec::new();
-    for (_, n) in names {
-        let first: String =
-            n.chars().find(|c| c.is_ascii_alphabetic()).unwrap_or('t').to_lowercase().collect();
-        let mut a = first.clone();
-        for i in 2.. {
-            if !short.contains(&a) {
-                break;
-            }
-            a = format!("{first}{i}");
-        }
-        short.push(a);
-    }
+    let short = building::shorts(names.iter().map(|(_, n)| &**n));
     if let [(s, n)] = names {
         return format!("SELECT *\nFROM {}", path(s, n));
     }

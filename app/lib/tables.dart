@@ -3,6 +3,8 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import 'alike.dart';
+import 'databases.dart';
 import 'design.dart';
 import 'dictionary.dart';
 import 'diagram.dart';
@@ -10,6 +12,7 @@ import 'export.dart';
 import 'files.dart';
 import 'migrate.dart';
 import 'model.dart';
+import 'renaming.dart';
 import 'objects.dart';
 import 'server.dart';
 import 'past.dart';
@@ -36,6 +39,20 @@ class _TablesPanelState extends State<TablesPanel> {
   final _filter = TextEditingController();
   final _expanded = <String>{};
   late final _objects = ObjectList(widget.app, widget.w)..addListener(() => setState(() {}));
+
+  /// Whether there are other databases to go to; asked once for each session.
+  bool get _databases {
+    final w = widget.w;
+    if (w.linkState != 'ready') return _several;
+    if (w.conn != _askedOf) {
+      _askedOf = w.conn;
+      _several = w.hasDatabases;
+    }
+    return _several;
+  }
+
+  int? _askedOf;
+  bool _several = false;
 
   @override
   void dispose() {
@@ -92,6 +109,11 @@ class _TablesPanelState extends State<TablesPanel> {
     final above = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (_databases)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 0, 0),
+            child: DatabaseSwitch(widget.app, w, size: size),
+          ),
         if (w.canBranch && w.branches.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -360,6 +382,16 @@ class _TablesPanelState extends State<TablesPanel> {
                                       value: () => DictionaryPage.show(context, w, table: t),
                                       child: Text(tr('What it means…')),
                                     ),
+                                    if (t.kind == 'table' && w.design != null && t.schema.isEmpty)
+                                      PopupMenuItem(
+                                        value: () => RenamePage.show(context, widget.app, w, t),
+                                        child: Text(tr('Rename everywhere…')),
+                                      ),
+                                    if (t.kind == 'table')
+                                      PopupMenuItem(
+                                        value: () => RowsPage.show(context, widget.app, w, t),
+                                        child: Text(tr('Compare its rows…')),
+                                      ),
                                     PopupMenuItem(
                                       value: () => showMigrate(context, widget.app, w, table: t),
                                       child: Text(tr('Copy to another database…')),

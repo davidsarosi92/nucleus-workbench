@@ -1,0 +1,15 @@
+[package]
+name = "wb-cli"
+description = "The workbench without its window: for scripts and CI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "workbench-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde = "1.0.230"
+serde_json = "1.0.157"
+wb-core = { path = "../wb-core" }

@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/alike.dart';
 import 'package:workbench/assistant.dart';
 import 'package:workbench/cells.dart';
 import 'package:workbench/compare.dart';
@@ -29,6 +30,7 @@ import 'package:workbench/editing.dart';
 import 'package:workbench/edits.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/finding.dart';
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -37,6 +39,7 @@ import 'package:workbench/notebook.dart';
 import 'package:workbench/palette.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/reaching.dart';
+import 'package:workbench/renaming.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/routines.dart';
@@ -51,6 +54,9 @@ import 'package:workbench/ui.dart';
 import 'package:workbench/updates.dart';
 import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
+
+import 'package:workbench/map.dart';
+import 'package:workbench/stepping.dart';
 
 import 'support.dart';
 
@@ -627,6 +633,40 @@ void main() {
       await shot('diagram');
       Navigator.pop(t.element(find.byType(DiagramPage)));
       await t.pump(const Duration(milliseconds: 500));
+      BuilderPage.show(t.element(find.byType(Home)), app, shop).ignore();
+      await t.until('the page', () => find.byType(BuilderPage).evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 500));
+      final built = t.state<BuilderPageState>(find.byType(BuilderPage));
+      built.add([
+        for (final n in const ['orders', 'customers', 'order_lines']) shop.tables.firstWhere((x) => x.name == n),
+      ]);
+      built
+        ..toggle(1, 'name')
+        ..toggle(0, 'id')
+        ..toggle(2, 'quantity')
+        ..change(() {
+          built.asked.fields[1]['made'] = 'count_distinct';
+          built.asked.fields[2]
+            ..['made'] = 'sum'
+            ..['sort'] = 'down';
+          built.asked.conditions.add({'table': 1, 'column': 'city', 'is': 'one_of', 'value': 'Pécs, Szeged'});
+        });
+      // On the phone it is further down, not in the picture.
+      if (name != 'phone') await t.enterText(find.widgetWithText(TextField, 'At most this many rows'), '20');
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('query-built');
+      Navigator.pop(t.element(find.byType(BuilderPage)));
+      await t.pump(const Duration(milliseconds: 500));
+      FindPage.show(t.element(find.byType(Home)), app, shop).ignore();
+      await t.until('the page', () => find.byType(FindPage).evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 500));
+      await t.enterText(find.widgetWithText(TextField, 'What to look for'), '12');
+      final looked = t.state<FindPageState>(find.byType(FindPage));
+      await looked.find();
+      await t.pump(const Duration(milliseconds: 500));
+      await shot('found');
+      Navigator.pop(t.element(find.byType(FindPage)));
+      await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       // A company's worth of tables.
       final large = app.scratch('Company');
@@ -777,7 +817,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       app.updates
-        ..version = '0.6.0'
+        ..version = '0.9.0'
         ..step = UpdateStep.offered;
       await app.updates.setOn(true);
       await t.pump(const Duration(milliseconds: 500));
@@ -1059,6 +1099,115 @@ void main() {
       Navigator.of(t.element(find.byType(QualityPage))).pop();
       await settle();
       await t.run('DROP TABLE guests');
+
+      await t.run('CREATE TABLE prices (id int PRIMARY KEY, name text, price numeric(8,2), stock int)');
+      await t.run(
+        "INSERT INTO prices SELECT i, 'Product ' || i, i * 7 % 90 + 0.5, i % 40 FROM generate_series(1, 400) AS g(i)",
+      );
+      await t.run('CREATE TABLE prices_new (id int PRIMARY KEY, name text, price numeric(8,2), stock int)');
+      await t.run(
+        'INSERT INTO prices_new SELECT id, name, CASE WHEN id % 90 = 0 THEN price + 1 ELSE price END, stock FROM prices WHERE id > 2',
+      );
+      await t.run("INSERT INTO prices_new VALUES (401, 'Product 401', 19.90, 12), (402, 'Product 402', 24.50, 3)");
+      await t.until('both', () => w.tables.where((x) => x.name.startsWith('prices')).length == 2);
+      RowsPage.show(t.element(find.byType(Home)), app, w, w.tables.firstWhere((x) => x.name == 'prices')).ignore();
+      await t.until('the page', () => find.byType(RowsPage).evaluate().isNotEmpty);
+      final compared = t.state<RowsPageState>(find.byType(RowsPage));
+      compared
+        ..key.add('id')
+        ..like = w
+        ..other = w.tables.firstWhere((x) => x.name == 'prices_new');
+      await compared.compare();
+      await settle();
+      await shot('rows');
+      Navigator.of(t.element(find.byType(RowsPage))).pop();
+      await settle();
+      await t.run('CREATE VIEW cheap AS SELECT id, name FROM prices WHERE price < 20');
+      await t.run(
+        r'CREATE FUNCTION price_of(product int) RETURNS numeric LANGUAGE sql AS $$ SELECT price FROM prices WHERE id = product $$',
+      );
+      await t.until('the view', () => w.tables.any((x) => x.name == 'cheap'));
+      RenamePage.show(t.element(find.byType(Home)), app, w, w.tables.firstWhere((x) => x.name == 'prices')).ignore();
+      await t.until('the page', () => find.byType(RenamePage).evaluate().isNotEmpty);
+      final renamed = t.state<RenamePageState>(find.byType(RenamePage));
+      renamed.name.text = 'price_list';
+      await renamed.look();
+      await settle();
+      await t.tap(find.text('price_of(integer)'));
+      await settle();
+      await shot('rename');
+      Navigator.of(t.element(find.byType(RenamePage))).pop();
+      await settle();
+      await t.run('DROP FUNCTION price_of(int)');
+      await t.run('DROP VIEW cheap');
+      await t.run('DROP TABLE prices');
+      await t.run('DROP TABLE prices_new');
+      // Where its rows are, on a map.
+      await t.run(
+        "SELECT * FROM (VALUES ('Budapest', 47.498, 19.040, 'office', 1240), ('Debrecen', 47.532, 21.627, 'shop', 310), "
+        "('Szeged', 46.253, 20.141, 'shop', 290), ('Pécs', 46.073, 18.232, 'shop', 220), "
+        "('Győr', 47.687, 17.650, 'store', 260), ('Miskolc', 48.103, 20.778, 'shop', 180), "
+        "('Vienna', 48.208, 16.372, 'office', 980), ('Bratislava', 48.149, 17.107, 'store', 340), "
+        "('Zagreb', 45.815, 15.982, 'shop', 270), ('Kraków', 50.065, 19.945, 'store', 410)) "
+        "AS t(name, latitude, longitude, kind, orders)",
+      );
+      w.toggleMap(w.run!);
+      t.part.show(2);
+      final map = find.byKey(const ValueKey('map'));
+      await t.until('the map', () => map.evaluate().isNotEmpty);
+      final places = t.state<ResultMapState>(find.byType(ResultMap));
+      await t.until('its places', () => places.places == 10);
+      await places.colourBy(3);
+      await settle();
+      await t.tapAt(t.getTopLeft(map) + places.marks[2].at);
+      await settle();
+      await shot('map');
+      w.toggleMap(w.run!);
+      await settle();
+      // A function gone through step by step.
+      await t.run(r'''CREATE FUNCTION discount(quantity int) RETURNS numeric LANGUAGE plpgsql AS $$
+BEGIN
+  IF quantity >= 10 THEN
+    RETURN 0.15;
+  END IF;
+  RETURN 0;
+END $$''');
+      await t.run(
+        r'''CREATE FUNCTION price_of_order(quantities int[], unit numeric) RETURNS numeric LANGUAGE plpgsql AS $$
+DECLARE
+  total numeric := 0;
+  part  numeric;
+  q     int;
+BEGIN
+  FOREACH q IN ARRAY quantities LOOP
+    part := q * unit * (1 - discount(q));
+    total := total + part;
+  END LOOP;
+  IF total > 100 THEN
+    RAISE NOTICE 'sent for free';
+  END IF;
+  RETURN round(total, 2);
+END $$''',
+      );
+      SteppingPage.show(t.element(find.byType(Home)), app, w, {
+        'word': 'FUNCTION',
+        'name': 'price_of_order(integer[], numeric)',
+        'path': 'price_of_order(integer[], numeric)',
+        'id': 'price_of_order(integer[], numeric)',
+      }, "SELECT price_of_order('{2, 12, 5}', 4.90)").ignore();
+      await t.until('the page', () => find.byType(SteppingPage).evaluate().isNotEmpty);
+      final stepping = t.state<SteppingPageState>(find.byType(SteppingPage));
+      await t.until('its steps', () => stepping.steps.isNotEmpty || stepping.error != null);
+      expect(stepping.error, null);
+      for (var i = 0; i < 6; i++) {
+        stepping.over();
+      }
+      await settle();
+      await shot('steps');
+      Navigator.of(t.element(find.byType(SteppingPage))).pop();
+      await settle();
+      await t.run('DROP FUNCTION price_of_order(int[], numeric)');
+      await t.run('DROP FUNCTION discount(int)');
 
       // Rows alike, with an index and what it finds.
       await t.run('CREATE TABLE songs (id int PRIMARY KEY, title text, mood vector(8))');

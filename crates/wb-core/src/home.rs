@@ -363,6 +363,34 @@ impl Home {
     }
 
     /// What is noted of a database: see [`crate::known::place`].
+    /// What was noted of a table or a column goes with its new name: first of
+    /// all that it is about people.
+    pub fn rename_notes(
+        &self,
+        place: &str,
+        schema: &str,
+        table: &str,
+        column: &str,
+        to: &str,
+    ) -> Result<(), String> {
+        let text = |s: &str| Value::Text(s.into());
+        let (sql, mut with) = if column.is_empty() {
+            (
+                "UPDATE notes SET table_name = $4 WHERE place = $1 AND schema_name = $2 AND table_name = $3",
+                vec![],
+            )
+        } else {
+            (
+                "UPDATE notes SET column_name = $4 WHERE place = $1 AND schema_name = $2 AND table_name = $3 \
+                 AND column_name = $5",
+                vec![text(column)],
+            )
+        };
+        let mut all = vec![text(place), text(schema), text(table), text(to)];
+        all.append(&mut with);
+        lock(&self.db).client().execute(sql, &all).map(|_| ()).map_err(why)
+    }
+
     pub fn notes(&self, place: &str) -> Result<Vec<Note>, String> {
         let rows = lock(&self.db)
             .client()

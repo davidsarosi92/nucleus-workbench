@@ -14,6 +14,7 @@ import 'core.dart';
 import 'design.dart';
 import 'model.dart';
 import 'objects.dart';
+import 'stepping.dart';
 import 'words.dart';
 import 'ui.dart';
 
@@ -133,6 +134,26 @@ class RoutinesPageState extends State<RoutinesPage> {
     if (sql == null || !mounted) return;
     widget.app.page(w, sql).runWhenReady();
     _leave();
+  }
+
+  /// Whether its steps can be recorded: of a trigger, those of its function.
+  bool _steps(Routine r) {
+    final calls = '${r.fires?['calls'] ?? ''}'.split('(').first;
+    final own = calls.isEmpty ? r : all?.where((x) => x.word == 'FUNCTION' && x.plain == calls).firstOrNull;
+    return own?.json['language'] == 'plpgsql' && own!.returns != 'event_trigger';
+  }
+
+  Future<void> stepThrough(Routine r) async {
+    var sql = '';
+    if (r.callable) {
+      final given = await showDialog<String>(
+        context: context,
+        builder: (_) => CallForm(w, r, go: tr('Step through')),
+      );
+      if (given == null || !mounted) return;
+      sql = given;
+    }
+    await SteppingPage.show(context, widget.app, w, r.json, sql);
   }
 
   Future<void> turn(Routine r, bool on) async {
@@ -359,6 +380,12 @@ class RoutinesPageState extends State<RoutinesPage> {
             onSelected: (f) => f(),
             itemBuilder: (_) => [
               if (r.callable) PopupMenuItem(value: () => call(r).ignore(), child: Text(tr('Run it…'))),
+              if (_steps(r))
+                PopupMenuItem(
+                  enabled: !w.readOnly,
+                  value: () => stepThrough(r).ignore(),
+                  child: Text(tr('Step through…')),
+                ),
               PopupMenuItem(value: () => open(r).ignore(), child: Text(tr('Open its SQL'))),
               // Where it has a body of its own, that is in its SQL.
               if (r.word == 'TRIGGER' && routinesOf(w)?['calls'] == true && r.fires?['constraint'] != true)
@@ -374,9 +401,12 @@ class RoutinesPageState extends State<RoutinesPage> {
 
 /// A value for each argument, and the SQL that comes of them.
 class CallForm extends StatefulWidget {
-  const CallForm(this.w, this.r, {super.key});
+  const CallForm(this.w, this.r, {this.go, super.key});
   final Workspace w;
   final Routine r;
+
+  /// The button that goes on, if not `Run`.
+  final String? go;
 
   @override
   State<CallForm> createState() => _CallFormState();
@@ -487,7 +517,7 @@ class _CallFormState extends State<CallForm> {
       ),
       actions: [
         cancelButton(context),
-        MainButton(tr('Run'), _wrong != null ? null : () => Navigator.pop(context, _sql)),
+        MainButton(widget.go ?? tr('Run'), _wrong != null ? null : () => Navigator.pop(context, _sql)),
       ],
     );
   }

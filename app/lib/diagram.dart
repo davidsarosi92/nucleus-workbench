@@ -30,6 +30,7 @@ import 'types.dart';
 import 'words.dart';
 import 'ui.dart';
 
+part 'builder.dart';
 part 'designer.dart';
 
 const _head = 30.0;
@@ -463,6 +464,33 @@ mixin _Paper<T extends StatefulWidget> on State<T> {
     final at = _origin + p / _scale;
     final i = drawing!.tables.lastIndexWhere((t) => t.rect.contains(at));
     return i < 0 ? null : i;
+  }
+
+  Offset _world(Offset p) => _origin + p / _scale;
+
+  /// The field drawn at a place of the paper.
+  String? _fieldAt(int table, Offset world) {
+    final t = drawing!.tables[table];
+    final i = ((world.dy - t.place.dy - _head - 4) / _line).floor();
+    return i < 0 || i >= t.columns.length ? null : t.columns[i].name;
+  }
+
+  int? _lineAt(Offset world) {
+    var near = 8 / _scale;
+    int? found;
+    for (final (i, r) in drawing!.relations.indexed) {
+      if (r.reads) break;
+      final (a, b, sa, sb) = drawing!.ends(r);
+      final reach = Drawing._reach(a, b, sa, sb);
+      final p = a.translate(sa * reach, 0), q = b.translate(sb * reach, 0);
+      for (var n = 0; n <= 40; n++) {
+        final t = n / 40, u = 1 - t;
+        final at = a * (u * u * u) + p * (3 * u * u * t) + q * (3 * u * t * t) + b * (t * t * t);
+        final d = (at - world).distance;
+        if (d < near) (near, found) = (d, i);
+      }
+    }
+    return found;
   }
 
   /// The colours are others: so are the texts.
@@ -1015,7 +1043,17 @@ class DiagramPageState extends State<DiagramPage> with _Paper {
 }
 
 class _Painter extends CustomPainter {
-  _Painter(this.drawing, this.colors, this.origin, this.scale, this.chosen, {this.field, this.line, this.pulled});
+  _Painter(
+    this.drawing,
+    this.colors,
+    this.origin,
+    this.scale,
+    this.chosen, {
+    this.field,
+    this.line,
+    this.pulled,
+    this.picked = const {},
+  });
   final Drawing drawing;
   final DiagramColors colors;
   final Offset origin;
@@ -1028,6 +1066,9 @@ class _Painter extends CustomPainter {
   final int? line;
   final (int, String, Offset)? pulled;
 
+  /// Columns marked, by their tables' places.
+  final Set<(int, String)> picked;
+
   @override
   void paint(Canvas canvas, Size size) {
     canvas
@@ -1035,6 +1076,17 @@ class _Painter extends CustomPainter {
       ..scale(scale)
       ..translate(-origin.dx, -origin.dy);
     drawing.paint(canvas, colors, seen: origin & size / scale, scale: scale, chosen: chosen);
+    for (final (i, column) in picked) {
+      final t = drawing.tables[i];
+      if (!t.columns.any((c) => c.name == column)) continue;
+      final r = Rect.fromLTWH(t.place.dx + 3, t.lineOf(column) - _line / 2, t.size.width - 6, _line);
+      canvas
+        ..drawRRect(
+          RRect.fromRectAndRadius(r, const Radius.circular(4)),
+          Paint()..color = colors.strong.withValues(alpha: 0.2),
+        )
+        ..drawRect(Rect.fromLTWH(r.left, r.top + 3, 3, r.height - 6), Paint()..color = colors.strong);
+    }
     final pen = Paint()
       ..style = PaintingStyle.stroke
       ..color = colors.strong

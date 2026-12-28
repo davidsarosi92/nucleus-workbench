@@ -75,6 +75,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "RETURNING",
     "CREATE TABLE",
     "ALTER TABLE",
+    "ALTER DATABASE",
     "DROP TABLE",
     "WITH",
     "EXPLAIN",

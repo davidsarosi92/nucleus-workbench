@@ -3118,6 +3118,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wb-cli"
+version = "0.6.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wb-core",
+]
+
+[[package]]
 name = "wb-core"
 version = "0.6.1"
 dependencies = [

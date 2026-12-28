@@ -380,6 +380,10 @@ impl Session for Nucleus {
         Ok(Done { command: command.into(), count })
     }
 
+    fn said(&mut self) -> Vec<String> {
+        self.client.take_notices().into_iter().map(|n| n.says.message).collect()
+    }
+
     fn catalog(&mut self) -> Result<Catalog, Failure> {
         let mut c = Catalog::default();
         if self.schemas {

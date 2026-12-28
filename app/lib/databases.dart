@@ -12,12 +12,22 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'design.dart' show Json;
 import 'model.dart';
+import 'network.dart' show placeOf;
 import 'reaching.dart';
 import 'roles.dart';
 import 'server.dart';
 import 'status_bar.dart';
 import 'words.dart';
 import 'ui.dart';
+
+/// Whether a server like [target]'s has databases to go between; a nucleus
+/// before 0.5.0 has not, which it tells only once connected.
+bool listsDatabases(Map<String, Object?> target) {
+  final kind = placeOf(target)?.kind;
+  return kind != null && _apart.putIfAbsent(kind, () => Core.ask({'op': 'databases_apart', 'kind': kind}) == true);
+}
+
+final _apart = <String, bool>{};
 
 class DatabasesView extends StatefulWidget {
   const DatabasesView(this.server, this.can, {super.key});
@@ -549,6 +559,121 @@ class _DropState extends State<_Drop> {
     actions: [
       cancelButton(context),
       MainButton(tr('Go on…'), _typed == widget.name.trim() ? () => Navigator.pop(context, _force) : null, loses: true),
+    ],
+  );
+}
+
+/// The database a page is in: tapped, the others of its server, to open one.
+class DatabaseSwitch extends StatefulWidget {
+  const DatabaseSwitch(this.app, this.w, {super.key, required this.size});
+  final AppState app;
+  final Workspace w;
+  final double size;
+
+  @override
+  State<DatabaseSwitch> createState() => _DatabaseSwitchState();
+}
+
+class _DatabaseSwitchState extends State<DatabaseSwitch> {
+  final _field = GlobalKey();
+  bool _asking = false;
+
+  /// As the server told it, where the address does not.
+  String? _told;
+
+  Workspace get _w => widget.w;
+
+  String get _name {
+    final said = _w.openedDatabase ?? placeOf(_w.target)?.database ?? 'nucleus';
+    return said.isEmpty ? _told ?? '…' : said;
+  }
+
+  void _all() => ServerPage.show(context, widget.app, _w, part: word('Databases'));
+
+  Future<void> _choose() async {
+    setState(() => _asking = true);
+    final List<Json> all;
+    try {
+      all = (await Core.slow({'op': 'databases', 'conn': _w.conn}) as List).cast();
+      _told = all.where((d) => d['current'] == true).firstOrNull?['name'] as String?;
+    } on CoreError catch (e) {
+      if (mounted) fail(context, e.message);
+      return;
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+    if (!mounted) return;
+    final box = _field.currentContext!.findRenderObject()! as RenderBox;
+    final over = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: over);
+    final chosen = await showMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, over.size.width - at.dx - box.size.width, 0),
+      constraints: BoxConstraints(minWidth: box.size.width, maxWidth: 360),
+      items: [
+        for (final d in all)
+          PopupMenuItem(
+            enabled: d['enter'] == true && d['current'] != true,
+            value: () => openBeside(context, widget.app, _w, d['name'] as String),
+            child: Row(
+              spacing: 10,
+              children: [
+                Icon(
+                  d['current'] == true
+                      ? Icons.check
+                      : d['enter'] == true
+                      ? Icons.storage_outlined
+                      : Icons.lock_outline,
+                  size: 18,
+                ),
+                Expanded(child: Text(d['name'] as String, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+            ),
+          ),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: _all, child: Text(tr('All of them, and a new one…'))),
+      ],
+    );
+    if (mounted) chosen?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            key: _field,
+            borderRadius: BorderRadius.circular(4),
+            onTap: _asking ? null : _choose,
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: tr('Database'),
+                suffixIconConstraints: const BoxConstraints(minWidth: 32),
+                suffixIcon: _asking
+                    ? const Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : const Icon(Icons.arrow_drop_down),
+              ),
+              child: Text(
+                _name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: widget.size),
+              ),
+            ),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: tr('The server’s databases'),
+        icon: const Icon(Icons.storage_outlined, size: 18),
+        onPressed: _all,
+      ),
     ],
   );
 }

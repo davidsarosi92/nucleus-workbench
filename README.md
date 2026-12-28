@@ -53,9 +53,15 @@ Each update is checked against a key built into the app.
   result of its own, two of them side by side, one pinned to compare the
   next with.
 - **Views, functions, procedures and triggers** opened, changed, made, run
-  by a form and switched off; **schedules** kept beside them; a row's relations followed; **two schemas compared**, and one made like the
-  other, at once or as **migrations** kept in git, with each database
-  knowing which it has.
+  by a form and switched off; **schedules** kept beside them; a row's relations
+  followed.
+- **Two schemas compared**, and one made like the other, at once or as
+  **migrations** kept in git, with each database knowing which it has; **the
+  rows of two tables compared**, of different makers' databases too; **a text
+  found in every table**; a table or a column **renamed with the views,
+  functions and queries that speak of it**.
+- **Queries built with the mouse**: tables joined by their relations, columns
+  ticked, summed and sorted, the SQL written meanwhile.
 - **Queries kept**, with `:name` where a value is to be asked for: a form
   by the column's type.  A statement that comes back with other values is
   offered to be kept.  They are shared as plain `.sql` files.
@@ -76,9 +82,13 @@ Each update is checked against a key built into the app.
   any two of the databases below, with what stands on them; backups.
 - **The server looked after**: its load as it changes, who is connected and
   what they run, who holds up whom and the way out, users, roles and
-  rights, its databases and who may enter them, what runs by the clock.  **What its statements cost**, drawn, with what stands out said in
+  rights, its databases, a tap away, and who may enter them, what runs by the clock.  **What its statements cost**, drawn, with what stands out said in
   words.
 - **Results as charts**, in a click, saved as SVG or PNG.
+- **Results on a map**: points, lines and areas, drawn without telling anybody
+  what you look at; streets from OpenStreetMap if you ask for them.
+- **Functions step by step**: PL/pgSQL functions, procedures and triggers,
+  with their variables, forwards and backwards; nothing they write stays.
 - **One query over several databases**: results and files become tables of a
   scratch nucleus, joined there.
 - **Your databases as one network**: which server reads whose tables, which is
@@ -93,13 +103,16 @@ Each update is checked against a key built into the app.
   by themselves.
 - **Test data** by the names, types, relations and rules of your tables, and a
   **data check** that says what is out of the ordinary in them.
-- **Backups and exports on a schedule**, while the workbench runs.
+- **Reports as PDF** of a notebook or a dashboard, once or by themselves.
+- **Backups, exports and reports on a schedule**, while the workbench runs.
 - **Alerts**: a query asked again and again tells when a value crosses a
   limit.
 - **Anything found by a few letters**: ⌘K.
 - **A query from a question**, or why one failed: asked of a model on your own
   computer, free and downloaded from the settings, or of Claude with your own
   key.  Off until you turn it on; told of the tables, never of a row.
+- **A command line** for scripts and CI: [`workbench-cli`](docs/command-line.md)
+  exports, backs up, compares two databases and applies migrations.
 - **AI agents let in, on your terms**: Claude Code, Cursor and others reach
   the connections you choose [through the workbench](docs/ai-agents.md).  They see
   no password; what would change something waits for you, with its SQL and
@@ -125,6 +138,8 @@ Each update is checked against a key built into the app.
 | ![An AI agent's change waiting for a decision](docs/screenshots/desktop-agents.png) | ![Two schemas compared](docs/screenshots/desktop-compare.png) |
 | ![What the statements cost](docs/screenshots/desktop-statements.png) | ![A notebook: words, a statement and its chart](docs/screenshots/desktop-notebook.png) |
 | ![Rows alike, and what the index finds](docs/screenshots/desktop-alike.png) | ![A query asked for in words](docs/screenshots/desktop-ask-ai.png) |
+| ![A query built with the mouse](docs/screenshots/desktop-query-built.png) | ![A function, step by step](docs/screenshots/desktop-steps.png) |
+| ![A result on a map](docs/screenshots/desktop-map.png) | ![The rows of two tables compared](docs/screenshots/desktop-rows.png) |
 | ![A plan drawn](docs/screenshots/desktop-plan.png) | ![Dark](docs/screenshots/desktop-dark-server.png) |
 
 ## Databases
@@ -181,6 +196,7 @@ of nucleus**, or connect to a server.
 ## Documentation
 
 - [docs/guide.md](docs/guide.md): using it, with the keys
+- [docs/command-line.md](docs/command-line.md): the same from a shell or CI
 - [docs/ai-agents.md](docs/ai-agents.md): AI agents let in, and what to know
 - [docs/databases.md](docs/databases.md): what each database can do, drivers,
   teaching it another

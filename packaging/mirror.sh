@@ -39,7 +39,7 @@ latest=$(mktemp -d)
 trap 'rm -r "$latest"' EXIT
 cp "$dist"/* "$latest/"
 v=${tag#v}
-for f in "$latest"/nucleus-workbench[-_]"$v"[-_]*; do
+for f in "$latest"/nucleus-workbench[-_]"$v"[-_]* "$latest"/workbench-cli-"$v"-*; do
   n=$(basename "$f")
   # nucleus-workbench_0.5.0_amd64.deb: nucleus-workbench_amd64.deb
   n=${n/[-_]$v/}

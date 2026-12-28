@@ -12,6 +12,16 @@ a driver is added, a JDBC address.  Two need no server:
 - **Scratch database**: a nucleus in memory, gone when it is closed.
 - **Database in a folder…**: a nucleus kept on this computer.
 
+**On this computer** lists the nucleus servers that run here and have no
+connection yet; tap one to log in.  Ports 20030 to 20199 of this computer are
+asked whether a nucleus is there, without a login; for others use [**Search a
+network**](#the-network).
+
+The button with the drum, beside a connection to nucleus or PostgreSQL, opens
+the list of its server's databases.  On a page **Database**, above the tables,
+tells which one you are in: tap it for the others.  Each opens on a page of
+its own, with the same login.
+
 **Test connection** in the form says whether what you gave works, with the
 server that answered and how long it took, or why not; it keeps nothing.
 **Connect once** and **Save and connect** open a page only when they are
@@ -153,6 +163,28 @@ found in the log on your computer, nothing is sent anywhere, and
 Queries are written into and read from `.sql` files, whose first lines hold
 their names, tags and parameters: they can be kept in git.
 
+### Built with the mouse
+
+![A query built from tables, their columns ticked, joined by their relations](screenshots/desktop-query-built.png)
+
+**Build a query…** (the Schema menu, or ⋯) writes the SQL while you choose:
+
+- **Choose tables…**: they are joined by the relations between them.  Where
+  there is none, draw a column to the other table's with the mouse, or tap the
+  table's head and **Join it by…**.  The same table can be there twice.
+- Tap a line to say whose rows stay without a pair: only pairs, every row of
+  the one, of the other, or of both.
+- Tap the columns you want to see.  Beside the tables each can be counted,
+  summed, averaged, or its smallest and largest taken: the rest is grouped by
+  itself.  Sort by it, leave it out of the result, or drag it to its place.
+- **Add a condition…** tells which rows: all conditions must hold, or one is
+  enough.  A value written as `:name` is asked for each time the query runs.
+
+**Run** opens the result on a page of its own, **Open as SQL** the query
+alone, to be gone on with by hand.  What was built is there when you come back,
+until the connection is closed.  It does not read SQL back: what you change by
+hand stays there.
+
 ### AI in the editor
 
 Off until you turn it on under **Settings → AI in the editor**.  Then **Ask
@@ -230,6 +262,29 @@ fit — more than 20 000 rows, more names than there is room for — is said
 under the chart, not left out in silence.  It is saved as SVG or PNG; the
 rows are a click away as they were.
 
+### On a map
+
+The map button above the grid, or **Show it on a map** in the Result menu,
+draws where the rows are.  It takes
+
+- two columns of degrees, named like `latitude` and `longitude` (`lat`, `lng`,
+  `shop_lat` and the like as well), or
+- one column of places: PostGIS's and MySQL's geometries, `POINT(19 47.5)`,
+  GeoJSON, PostgreSQL's points, or `47.5, 19` in a column named after it.
+
+If there are several, choose under **Where**.  **Coloured by** tells the rows
+apart by a column.  Points that would cover each other are drawn as one, with
+their number: a tap goes nearer.  A tap on a point, a line or an area shows its
+row.  What is measured in metres of another system (its SRID is told) is not
+drawn: ask for it with `ST_Transform(…, 4326)`.
+
+The outlines of the world, its lakes and towns are in the app: nobody is told
+what you look at.  **Show streets** asks OpenStreetMap for pictures of the part
+you see, and says so before the first time.  Its servers then know your address
+and that part of the world, but nothing of your data.
+
+![Rows on a map, coloured by their kind](screenshots/desktop-map.png)
+
 ### Alerts
 
 **Alert when a value changes…** (the Query menu) asks the statement at the
@@ -262,6 +317,25 @@ run meanwhile does not hold them up.  When one cannot be asked, what it gave
 last stays, with the reason under it.  Each connection has one dashboard, kept
 on this device with its queries, never with their rows; a scratch database's
 is gone with it.
+
+### A report as PDF
+
+**Save as PDF…** in a dashboard's ⋮, or **Save as PDF, with its results…** in
+a notebook's, writes what is there to be printed or sent: words, charts as
+drawings, and tables that go on from page to page under their headings, up to
+1000 rows each.  A table too wide for a standing page turns the paper; one
+too wide even for that is told in several, each with its first column.  The
+statements themselves are in it only if you tick **With the statements**.
+
+**Make a report regularly…** does the same by itself, every hour, day or week,
+with the rows of that moment ([By themselves, at a time](#by-themselves-at-a-time)).
+If one of its statements fails there is no report but a failure told, so none
+goes out that lacks a part.
+
+What is [about people](#hidden-from-others) is hidden in it if it is hidden on
+the screen.  Its letters are Latin, Greek and Cyrillic; others, such as
+Chinese or Arabic, are not in the font it carries and are drawn as boxes: use
+**Save as a page, with its results…** for those.
 
 ### Joined with others
 
@@ -427,7 +501,8 @@ columns.  A cell that cannot be changed says why when it is opened.
   schema's tables differ from another's — of this connection, or of another
   open one of the same kind of database — and the statements that would make
   it alike.  You tick the tables; one that would be dropped is not ticked by
-  itself.  Rows, views and functions are not compared.
+  itself.  Views and functions are not compared; rows are
+  [table by table](#the-rows-of-two-tables-compared).
 - **Migrations…** keeps changes of the schema as files:
   [below](#migrations).
 - **As it was…** shows a table at an earlier time, or restores it into a new
@@ -438,6 +513,30 @@ columns.  A cell that cannot be changed says why when it is opened.
   What the other database has no equal for is named in the report: such an
   index, default or check is left out, never guessed at.  Views, functions
   and triggers are not taken.
+
+### Another name, everywhere
+
+![A table renamed, with the view and the function that speak of it](screenshots/desktop-rename.png)
+
+**Rename everywhere…** in a table's menu gives the table, or one of its
+columns, another name, and looks for what speaks of it: views, functions,
+procedures, triggers, and the queries kept here for this connection or for
+any.  Nothing is changed until you say so.
+
+- What the database changes by itself is only told: views and triggers on
+  nucleus and PostgreSQL.  The rest is written with the new name; open one to
+  see it as it will be and as it is, and tick those you want.
+- Only what surely means it is changed.  A name that may be another table's
+  column, or stands in SQL put together as a text, is counted and left for you.
+- What a view or a query shows keeps its name (`full_name AS name`), so that
+  what reads from it goes on working.
+- On nucleus, PostgreSQL and SQL Server all of it is done or none.  On MySQL,
+  MariaDB and Oracle a change of a table cannot be taken back: if a step
+  fails, you are told how far it got.
+- What you noted of the table, and which of its columns are about people, goes
+  with the new name.
+
+It looks at the schema in use.  Programs outside the database it cannot see.
 
 ### Test data
 
@@ -464,6 +563,46 @@ numbers far from the others, one word written in several ways (*Pécs*,
 **See them** opens the rows on a page of their own.  It changes nothing, and
 what it finds may well be right: it does not know what the data means.  On a
 large table it takes as long as reading it does.
+
+### A text in every table
+
+![A text found in the tables of a database](screenshots/desktop-found.png)
+
+**Find in every table…** (the Schema menu, or ⋯) looks for a text where you do
+not know which table has it: an e-mail address, a name, an order's number.  It
+says which tables have it, in which columns, with one of the values; a click
+opens the rows on a page of their own.  Capitals do not matter unless you say
+so.  Texts are looked at, and **In numbers and dates too** those as they are
+written; views are not, as their rows are those of tables.  It stays in the
+schema you work in until you turn that off.
+
+It reads every row, a table at a time, and changes nothing.  On a large
+database that takes a while and is work for the server; **Stop** ends it in
+the middle of a table, and what was found until then stays.
+
+### The rows of two tables compared
+
+![The rows of two tables that differ](screenshots/desktop-rows.png)
+
+**Compare its rows…** in a table's menu sets it beside another: of another open
+connection, whoever made its database, or of the same one.
+
+- A row is known by the primary key of the table you started from, or by the
+  columns you choose; if two rows have the same, it says so and stops.
+  Columns that **may differ**, such as when a row was written, can be left out.
+- Values are compared by what they mean, not by how a database writes them:
+  `12.30` and `12.3`, `true` and `1`, midnight and a day without a time are the
+  same.  On Oracle an empty text and `NULL` are.
+- It lists the rows missing here, those that are different, value by value,
+  and those that are only here.  Tick what is to be done.  Rows that would be
+  deleted are never ticked by themselves.
+- **Open as SQL** puts the statements on a page; **Apply…** runs them: all, or
+  none if one of the rows has changed since it was read.
+
+Tables of any size can be compared: they are read once, and little is kept of
+them in memory.  The first 10,000 rows that differ are listed; the rest are
+counted.  It can be applied to the databases whose tables can be designed here;
+others can be read from.
 
 ### Migrations
 
@@ -585,6 +724,7 @@ when a trigger runs.
   statement, and the condition.  You get the SQL, to be looked at and run.  On
   PostgreSQL and nucleus **When it runs…** changes one that is there the same
   way.
+- **Step through…** shows how one written in PL/pgSQL works, see below.
 - A click opens its SQL, which makes it again in place of the one there when
   you run it.
 - On nucleus (from 0.5.0) one may read other systems' tables, and writes none:
@@ -592,6 +732,41 @@ when a trigger runs.
   database, and let a program carry it over.
 
 ![Functions and triggers](screenshots/desktop-routines.png)
+
+### Step by step
+
+**Step through…** in the ⋮ of a function, a procedure or a trigger written in
+PL/pgSQL runs it once and shows its steps: the statement that is next, what
+every variable holds there, and what changed since the step before.  For a
+trigger write the statement that makes it run.
+
+| | |
+| --- | --- |
+| → | a step on, into what the statement calls |
+| ← | a step back |
+| ↓ | over what the statement calls |
+| ↑ | out, to what called it |
+| a tap on a statement | the next time that it runs |
+
+The functions it calls and the triggers of the tables it writes are gone
+through as well, up to 20 of the same schema.  What it says with `RAISE` is
+beside the step, and an error at the statement where it happened.
+
+The run is not held up at a statement: it is **recorded, then undone**.  In a
+transaction of its own the routine is made to tell of its steps, your statement
+is run, and all of it is rolled back.  So
+
+- no lock waits while you think, and going back is as easy as going on;
+- nothing it writes stays, but sequences go on, and what it does outside the
+  database (another server, a file) is done;
+- what it locks is locked for others while it runs, as in any run of it;
+- a procedure with a `COMMIT` of its own cannot be recorded;
+- 10,000 steps are kept, and 300 letters of a value.
+
+You have to own the routine, or be allowed to replace it.  A connection that
+only reads does not record.
+
+![A function step by step, with its variables](screenshots/desktop-steps.png)
 
 ### Schedules
 
@@ -712,6 +887,8 @@ graph or as a list; both show the same and do the same.
   whether it offers encryption, and its release if its administrator lets it
   be told.  An iPhone or iPad does not hear them: search, or add by hand.
 - **Search a network** asks each address of a range whether a nucleus is there.
+  The ports are 20035 unless you say others: single ones, ranges
+  (`20130-20150`), or `201*` for 20100-20199.  The fewer, the sooner it ends.
   Nobody is logged in and no password is sent.  Search only networks that are
   yours to search.  Servers of other makers come here when you save a
   connection to them.
@@ -905,8 +1082,9 @@ Good to know:
 
 ![Backups and exports on a schedule](screenshots/desktop-scheduled.png)
 
-**Scheduled backups and exports…** (the File menu) makes a backup of the
-schema, or a file of what a query gives, every hour, day or week.  Each file
+**Scheduled backups, exports and reports…** (the File menu) makes a backup of
+the schema, a file of what a query gives, or a [report](#a-report-as-pdf) of
+the dashboard or a notebook, every hour, day or week.  Each file
 is named by what you call it and the time, so none is written over; of those
 it made itself it can keep the last few and delete the older ones, and it
 never deletes any other file.  Each is told in the log, and a failure on the
@@ -976,6 +1154,9 @@ version (GitHub, if that does not answer).  It sends nothing about you or your
 databases; the server's log keeps the addresses that asked for 30 days, to
 count downloads.  **Look for new versions** turns it off, and **Look now** asks
 at once.
+
+Otherwise it asks the internet for something only when you do: a driver or a
+model to download, an AI elsewhere, or [streets on a map](#on-a-map).
 
 When there is one, a line above the pages says so:
 

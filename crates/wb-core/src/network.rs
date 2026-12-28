@@ -31,8 +31,10 @@ pub struct Found {
     pub release: String,
 }
 
-/// No more than this is looked at in one search.
+/// No more addresses than this are looked at in one search.
 const MOST: usize = 4096;
+/// Nor more of them times ports: a quarter of an hour, if none answers.
+const MOST_ASKED: usize = 65_536;
 /// At once: enough to be quick, few enough for a home router.
 const TOGETHER: usize = 48;
 const WAIT: Duration = Duration::from_millis(600);
@@ -138,14 +140,45 @@ fn identity(answer: &[u8]) -> Option<Found> {
     }
 }
 
+/// The ports a text names: `20035`, `20130-20150`, `201*` (20100-20199, those
+/// of five digits), with commas or spaces between them; none: nucleus's own.
+pub fn ports(text: &str) -> Result<Vec<u16>, String> {
+    let mut out = std::collections::BTreeSet::new();
+    let one = |p: &str| p.parse::<u16>().ok().filter(|n| *n > 0 && !p.starts_with('+'));
+    for w in text.split([',', ';', ' ', '\n', '\t']).filter(|w| !w.is_empty()) {
+        let range = if let Some(start) = w.strip_suffix('*') {
+            let digits = (1..=4).contains(&start.len()) && start.bytes().all(|b| b.is_ascii_digit());
+            let many = 10u32.pow(5 - start.len().min(5) as u32);
+            let first = start.parse::<u32>().ok().filter(|_| digits && !start.starts_with('0'));
+            first
+                .and_then(|n| u16::try_from(n * many).ok())
+                .map(|first| (first, u16::try_from(u32::from(first) + many - 1).unwrap_or(u16::MAX)))
+        } else if let Some((a, b)) = w.split_once('-') {
+            one(a).zip(one(b)).filter(|(a, b)| a <= b)
+        } else {
+            one(w).map(|p| (p, p))
+        };
+        let (first, last) = range.ok_or_else(|| format!("“{w}” is no port or range of ports"))?;
+        out.extend(first..=last);
+    }
+    if out.is_empty() {
+        out.insert(20035);
+    }
+    Ok(out.into_iter().collect())
+}
+
 /// Every nucleus at the addresses of `text`, on any of `ports`. Stopped, it
 /// tells what it found so far.
 pub fn search(text: &str, ports: &[u16], p: &Progress) -> Result<Vec<Found>, String> {
     let all = addresses(text)?;
-    if ports.is_empty() || ports.len() > 16 {
-        return Err("from 1 to 16 ports can be searched".into());
-    }
     let n = all.len() * ports.len();
+    if n > MOST_ASKED {
+        return Err(format!(
+            "{} addresses with {} ports each are too many for one search: name fewer of either",
+            all.len(),
+            ports.len()
+        ));
+    }
     p.of.store(n as u64, Relaxed);
     let (next, found) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
@@ -447,6 +480,22 @@ mod tests {
         for wrong in ["", "10.0.0.0/8", "0.0.0.0/0", "10.0.0.9-3", "10.0.0.0/33", "a/24", "x y$"] {
             assert!(addresses(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn which_ports() {
+        assert_eq!(ports(" ").unwrap(), [20035]);
+        assert_eq!(ports("20036, 20035 20036").unwrap(), [20035, 20036]);
+        let range = |t: &str| ports(t).map(|p| (p[0], p[p.len() - 1], p.len()));
+        assert_eq!(range("20130-20150").unwrap(), (20130, 20150, 21));
+        assert_eq!(range("201*").unwrap(), (20100, 20199, 100));
+        assert_eq!(range("2013*, 20035").unwrap(), (20035, 20139, 11));
+        assert_eq!(range("6553*").unwrap(), (65530, 65535, 6));
+        for wrong in ["0", "65536", "20150-20130", "80*", "*", "20135*", "01*", "2x*", "+1", "a", "1-2-3"] {
+            assert!(ports(wrong).is_err(), "{wrong}");
+        }
+        let many = search("10.0.0.0/20", &ports("20*").unwrap(), &Progress::default());
+        assert!(many.unwrap_err().contains("too many"));
     }
 
     #[test]

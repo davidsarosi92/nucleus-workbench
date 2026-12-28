@@ -27,6 +27,7 @@ changed: what is wrong with it is put right by the next one.
 | `…-macos-universal.dmg`, `.tar.gz` | Apple's chips and Intel's in one |
 | `…-windows-x86_64.msi`, `.zip` | the installer is for the user alone, no administrator needed |
 | `…_amd64.deb`, `….x86_64.rpm`, `…-linux-x86_64.tar.gz` | built on Ubuntu 22.04; needs GTK 3 |
+| `workbench-cli-…` | for each system, the command line alone ([command-line.md](command-line.md)) |
 | `install.sh`, `install.ps1` | fetch the right one, check it, install it |
 | `SHA256SUMS` | of all of them |
 | `update.json` | what the app reads to learn of a newer version |

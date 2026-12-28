@@ -11,6 +11,9 @@
 #            are, nucleus-workbench_<v>_<arch>.deb, nucleus-workbench-<v>-1.<arch>.rpm
 #   Windows  nucleus-workbench-<v>-windows-x86_64.zip, and where WiX v5 is, .msi
 #
+# and beside each, workbench-cli-<v>-<system>: the command line alone, which
+# needs neither the app nor a display.
+#
 # The app takes the .tar.gz, .zip and .msi to replace itself (update.rs), so
 # the archives hold one thing each: the app, or its folder nucleus-workbench.
 # The .msi, .deb and .rpm leave their name in `installed-by`, by which the app
@@ -30,8 +33,14 @@ trap 'rm -r "$stage"' EXIT
 
 helper() { # rust target…
   for t in "$@"; do
-    cargo build --release --locked -p wb-update --target "$t" --manifest-path "$root/Cargo.toml"
+    cargo build --release --locked -p wb-update -p wb-cli --target "$t" --manifest-path "$root/Cargo.toml"
   done
+}
+
+cli=workbench-cli-$version
+command_line() { # the program: into its folder, with what goes with it
+  mkdir "$stage/$cli"
+  cp "$@" "$root/LICENSE" "$root/THIRD_PARTY.md" "$stage/$cli/"
 }
 
 case $(uname -s) in
@@ -47,6 +56,10 @@ Darwin)
   for f in workbench workbench-update; do
     lipo "$app/Contents/MacOS/$f" -verify_arch arm64 x86_64
   done
+  lipo -create -output "$stage/workbench-cli" "$root"/target/{aarch64,x86_64}-apple-darwin/release/workbench-cli
+  codesign --force --sign - "$stage/workbench-cli"
+  command_line "$stage/workbench-cli"
+  tar -C "$stage" -czf "$out/$cli-macos-universal.tar.gz" "$cli"
   # Not a developer's signature: only so that it is whole, as Apple's chips want.
   codesign --force --sign - "$app/Contents/MacOS/workbench-update"
   codesign --force --sign - --preserve-metadata=entitlements "$app"
@@ -76,6 +89,8 @@ Linux)
   cp "$root/target/$arch-unknown-linux-gnu/release/workbench-update" "$root/LICENSE" "$root/THIRD_PARTY.md" "$app/"
   cp "$root/app/assets/workbench.svg" "$app/org.nucleusdb.workbench.svg"
   cp "$root/packaging/linux/org.nucleusdb.workbench.desktop" "$app/"
+  command_line "$root/target/$arch-unknown-linux-gnu/release/workbench-cli"
+  tar -C "$stage" -czf "$out/$cli-linux-$arch.tar.gz" "$cli"
   # What a package installs is for every user of the machine.
   hidden=$(find "$app" ! -perm -444)
   [ -z "$hidden" ] || { echo "not readable by all: $hidden" >&2; exit 1; }
@@ -153,6 +168,10 @@ MINGW* | MSYS*)
   cp "$crt"/{msvcp140,vcruntime140,vcruntime140_1}.dll "$app/"
   zip="$name-$version-windows-x86_64.zip"
   (cd "$stage" && powershell -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath '$zip'")
+  mv "$stage/$zip" "$out/"
+  command_line "$root/target/x86_64-pc-windows-msvc/release/workbench-cli.exe" "$crt"/{vcruntime140,vcruntime140_1}.dll
+  zip="$cli-windows-x86_64.zip"
+  (cd "$stage" && powershell -NoProfile -Command "Compress-Archive -Path '$cli' -DestinationPath '$zip'")
   mv "$stage/$zip" "$out/"
   if command -v wix >/dev/null; then
     printf msi > "$app/installed-by"

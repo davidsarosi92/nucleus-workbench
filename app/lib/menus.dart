@@ -13,6 +13,7 @@ import 'connections.dart';
 import 'editing.dart';
 import 'export.dart';
 import 'files.dart';
+import 'finding.dart';
 import 'main.dart';
 import 'migrate.dart';
 import 'migrations.dart';
@@ -118,7 +119,7 @@ class Menus extends StatelessWidget {
           [
             item(tr('Import rows from a file…'), () => showImport(context, app, w!), on: w?.design != null),
             item(tr('Make a backup…'), () => showBackup(context, app, w!), on: w?.design != null),
-            item(tr('Scheduled backups and exports…'), () => TimedPage.show(context, app)),
+            item(tr('Scheduled backups, exports and reports…'), () => TimedPage.show(context, app)),
             item(tr('Load a backup or run a file…'), () => showRunFile(context, app, w!), on: w != null),
           ],
         if (hasFiles)
@@ -183,6 +184,8 @@ class Menus extends StatelessWidget {
           item(tr('Schedules…'), () => SchedulesPage.show(context, app, w!), on: schedulesOf(w) != null),
           item(tr('New table…'), () => DesignPage.show(context, app, w!), on: w?.design != null),
           item(tr('Fill with test data…'), () => showSeed(context, app, w!), on: w?.design != null && !w!.readOnly),
+          item(tr('Build a query…'), () => BuilderPage.show(context, app, w!), on: w != null),
+          item(tr('Find in every table…'), () => FindPage.show(context, app, w!), on: w != null),
           item(tr('What the data means…'), () => DictionaryPage.show(context, w!), on: w != null),
         ],
         [
@@ -257,6 +260,11 @@ class Menus extends StatelessWidget {
             () => w!.toggleChart(w.run!),
             on: result,
             keys: _keys(LogicalKeyboardKey.keyG, shift: true),
+          ),
+          item(
+            w != null && w.isMap(w.run) ? tr('Show it as rows') : tr('Show it on a map'),
+            () => w!.toggleMap(w.run!),
+            on: result,
           ),
           item(
             tr('Find in the result'),

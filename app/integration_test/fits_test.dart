@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
+import 'package:workbench/alike.dart';
 import 'package:workbench/assistant.dart';
 import 'package:workbench/cells.dart';
 import 'package:workbench/closing.dart';
@@ -26,6 +27,7 @@ import 'package:workbench/dictionary.dart';
 import 'package:workbench/editing.dart';
 import 'package:workbench/export.dart';
 import 'package:workbench/files.dart';
+import 'package:workbench/finding.dart';
 import 'package:workbench/grid.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
@@ -37,6 +39,8 @@ import 'package:workbench/palette.dart';
 import 'package:workbench/past.dart';
 import 'package:workbench/queries.dart';
 import 'package:workbench/reaching.dart';
+import 'package:workbench/renaming.dart';
+import 'package:workbench/report.dart';
 import 'package:workbench/result_chart.dart';
 import 'package:workbench/roles.dart';
 import 'package:workbench/routines.dart';
@@ -50,6 +54,10 @@ import 'package:workbench/types.dart';
 import 'package:workbench/updates.dart';
 import 'package:workbench/watch.dart';
 import 'package:workbench/words.dart';
+
+import 'package:workbench/stepping.dart';
+
+import 'package:workbench/map.dart';
 
 import 'support.dart';
 
@@ -424,6 +432,92 @@ void main() {
       await asked;
       await app.agents.turn(false);
       await dialog('as it was', (c) => showPast(c, w, table));
+      await t.run('CREATE TABLE a_table_with_other_rows (id int PRIMARY KEY, c int)');
+      await t.run('INSERT INTO a_table_with_other_rows SELECT i, i % 7 FROM generate_series(3, 40) AS g(i)');
+      await t.run('CREATE VIEW a_view_of_other_rows AS SELECT id FROM a_table_with_other_rows');
+      await t.until('the other table', () => w.tables.any((t) => t.name == 'a_table_with_other_rows'));
+      await dialog(
+        'rows compared',
+        (c) => RowsPage.show(c, app, w, w.tables.firstWhere((t) => t.name == 'a_table_with_other_rows')),
+        then: () async {
+          final page = t.state<RowsPageState>(find.byType(RowsPage));
+          page
+            ..like = w
+            ..other = w.tables.firstWhere((x) => x.sql == table.sql);
+          await page.compare();
+          await t.until('what differs', () => page.rows.isNotEmpty);
+        },
+      );
+      await dialog(
+        'renamed everywhere',
+        (c) => RenamePage.show(c, app, w, w.tables.firstWhere((t) => t.name == 'a_table_with_other_rows')),
+        then: () async {
+          final page = t.state<RenamePageState>(find.byType(RenamePage));
+          page.name.text = 'another_name_that_is_rather_long';
+          await page.look();
+          await t.until('what speaks of it', () => page.found != null);
+        },
+      );
+      await t.run(
+        r'''CREATE FUNCTION a_routine_with_a_rather_long_name(an_argument_of_it int) RETURNS int LANGUAGE plpgsql AS $$
+DECLARE
+  a_variable_with_a_long_name text := repeat('long ', 40);
+BEGIN
+  RAISE NOTICE '%', a_variable_with_a_long_name;
+  RETURN an_argument_of_it;
+END $$''',
+      );
+      await dialog(
+        'a routine step by step',
+        (c) => SteppingPage.show(c, app, w, {
+          'word': 'FUNCTION',
+          'name': 'a_routine_with_a_rather_long_name(integer)',
+          'path': 'a_routine_with_a_rather_long_name(integer)',
+          'id': 'a_routine_with_a_rather_long_name(integer)',
+        }, 'SELECT a_routine_with_a_rather_long_name(1)'),
+        then: () async {
+          final page = t.state<SteppingPageState>(find.byType(SteppingPage));
+          await t.until('its steps', () => page.steps.isNotEmpty || page.error != null);
+          expect(page.error, null);
+          page
+            ..into()
+            ..into();
+        },
+      );
+      await t.run('DROP FUNCTION a_routine_with_a_rather_long_name(int)');
+      await t.run('DROP VIEW a_view_of_other_rows');
+      await t.run('DROP TABLE a_table_with_other_rows');
+      await dialog(
+        'a query built',
+        (c) => BuilderPage.show(c, app, w),
+        then: () async {
+          final page = t.state<BuilderPageState>(find.byType(BuilderPage));
+          page.add([table, vectors]);
+          page.toggle(0, 'id');
+          page.toggle(1, 'a_title_that_is_long');
+          page.change(() => page.asked.conditions.add({'table': 0, 'column': 'id', 'is': 'more', 'value': '5'}));
+        },
+      );
+      await dialog(
+        'a query built, one of its conditions',
+        (c) => BuilderPage.show(c, app, w),
+        then: () async {
+          unawaited(t.state<BuilderPageState>(find.byType(BuilderPage)).condition());
+        },
+      );
+      Navigator.of(t.element(find.byType(BuilderPage))).pop();
+      await t.pumpUntilSettled();
+      await dialog(
+        'a text in every table',
+        (c) => FindPage.show(c, app, w),
+        then: () async {
+          await t.enterText(find.widgetWithText(TextField, 'What to look for'), 'one');
+          await t.pump();
+          final page = t.state<FindPageState>(find.byType(FindPage));
+          await page.find();
+          await t.until('what is found', () => page.found != null);
+        },
+      );
       await dialog('what the data means', (c) => DictionaryPage.show(c, w, table: table));
       await dialog(
         'anything found',
@@ -451,6 +545,21 @@ void main() {
       t.part.show(2);
       await look('a chart of a result');
       w.toggleChart(w.run!);
+      await t.run(
+        "SELECT * FROM (VALUES ('a kind with a rather long name of its own', 47.5, 19.0, repeat('long ', 60)), "
+        "('another', 46.2, 20.1, 'x'), ('a third', 46.0, 18.2, 'y'), ('nowhere', NULL, NULL, 'z')) "
+        "AS t(a_column_with_quite_a_long_name, latitude, longitude, note)",
+      );
+      w.toggleMap(w.run!);
+      t.part.show(2);
+      await t.until('its places', () {
+        final m = find.byType(ResultMap).evaluate();
+        return m.isNotEmpty && t.state<ResultMapState>(find.byType(ResultMap)).places == 3;
+      });
+      await t.state<ResultMapState>(find.byType(ResultMap)).colourBy(0);
+      t.state<ResultMapState>(find.byType(ResultMap)).choose(0);
+      await look('a result on a map');
+      w.toggleMap(w.run!);
       await t.run('SELECT * FROM ${table.sql}');
       await dialog('joined with others', (c) => showGather(c, app, w));
       await dialog('copy tables', (c) => showMigrate(c, app, w));
@@ -550,6 +659,14 @@ void main() {
       app.timed.add(timed);
       await dialog('what is scheduled', (c) => TimedPage.show(c, app));
       app.timed.remove(timed);
+      await dialog(
+        'a scheduled report',
+        (c) => showDialog<void>(
+          context: c,
+          builder: (_) => TimedForm(app, w, report: '', name: 'Dashboard'),
+        ),
+      );
+      await dialog('a report', (c) => showDialog<void>(context: c, builder: (_) => const ReportForm('Dashboard')));
       await dialog('a scheduled backup', (c) => showDialog<void>(context: c, builder: (_) => TimedForm(app, w)));
       await dialog(
         'a scheduled export',

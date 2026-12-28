@@ -66,7 +66,7 @@ struct Spill {
 }
 
 /// Makes the file gone with its handle: a crash leaves no rows behind.
-fn temporary(path: &std::path::Path) -> io::Result<File> {
+pub(crate) fn temporary(path: &std::path::Path) -> io::Result<File> {
     // Two results may be given one name (a sorted one and its pieces): where
     // an open file keeps its name, as on Windows, they would meet.
     static NEXT: AtomicU64 = AtomicU64::new(0);

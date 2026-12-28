@@ -37,6 +37,7 @@ import 'package:workbench/similar.dart';
 import 'package:workbench/types.dart';
 import 'package:workbench/status_bar.dart' show count, small;
 import 'package:workbench/grid.dart';
+import 'package:workbench/here.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/migrate.dart';
 import 'package:workbench/migrations.dart';
@@ -4112,6 +4113,52 @@ SELECT 1
 
   // What it downloads is put in place by Rust's own tests: a build of a
   // developer is never replaced.
+  testWidgets('servers on this computer, and going between their databases', skip: newer == 0, (t) async {
+    ServersHere.ports = '$newer';
+    addTearDown(() => ServersHere.ports = null);
+    await start(t);
+    final found = find.text('nucleus $newer');
+    await t.until('the server here', () => found.evaluate().isNotEmpty);
+    await t.reach(found);
+    expect(find.byType(ConnectionForm), findsOneWidget);
+    expect(find.widgetWithText(TextField, '$newer'), findsOneWidget);
+    Navigator.of(t.element(find.byType(ConnectionForm))).pop();
+    await t.pumpUntilSettled();
+
+    final target = await both.last.$3();
+    final app = t.app;
+    final (:id, warning: _) = await app.save(name: 'Here', favourite: false, target: target, password: null);
+    addTearDown(() => app.forget(app.saved.firstWhere((c) => c.id == id)));
+    await t.until('it is known', () => found.evaluate().isEmpty);
+    expect(find.byTooltip('The server’s databases'), findsOneWidget);
+
+    app.connect('Here', target: target);
+    await t.until('it', () => t.workspace.linkState == 'ready');
+    await t.run('DROP DATABASE IF EXISTS wbd_beside');
+    await t.run('CREATE DATABASE wbd_beside');
+    final first = t.workspace;
+    final field = find.descendant(of: find.byType(DatabaseSwitch), matching: find.text('nucleus'));
+    await t.until('the database', () => field.evaluate().isNotEmpty);
+    await t.tap(field);
+    await t.until('the others', () => find.text('wbd_beside').evaluate().isNotEmpty);
+    await t.pumpUntilSettled();
+    await t.tap(find.text('wbd_beside'));
+    await t.until('a page in it', () => t.workspace != first && t.workspace.linkState == 'ready');
+    await t.pumpUntilSettled();
+    expect(t.workspace.openedDatabase, 'wbd_beside');
+    expect(find.descendant(of: find.byType(DatabaseSwitch), matching: find.text('wbd_beside')), findsOneWidget);
+
+    await t.tap(find.descendant(of: find.byType(DatabaseSwitch), matching: find.byTooltip('The server’s databases')));
+    await t.until('the list', () => find.textContaining('this one').evaluate().isNotEmpty);
+    expect(find.byType(DatabasesView), findsOneWidget);
+    Navigator.of(t.element(find.byType(ServerPage))).pop();
+    await t.pumpUntilSettled();
+    app.close(t.workspace);
+    app.show(first);
+    await t.pumpUntilSettled();
+    await t.run('DROP DATABASE wbd_beside');
+  });
+
   testWidgets('a newer version is told of, once it is known for ours', (t) async {
     // Signed with a key made for this test and thrown away.
     const text =

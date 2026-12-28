@@ -13,13 +13,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'agents.dart';
 import 'core.dart';
+import 'databases.dart';
 import 'marks.dart';
 import 'export.dart';
+import 'here.dart';
 import 'model.dart';
 import 'network.dart';
 import 'status_bar.dart';
 import 'sessions.dart';
 import 'reaching.dart';
+import 'server.dart';
 import 'settings.dart';
 import 'tour.dart';
 import 'words.dart';
@@ -29,7 +32,24 @@ class ConnectionsPage extends StatelessWidget {
   const ConnectionsPage(this.app, {super.key});
   final AppState app;
 
-  void _open(BuildContext context, SavedConnection c) => openPage(
+  /// The databases of its server, over a page that is open already or a new one.
+  Future<void> _databases(BuildContext context, SavedConnection c) async {
+    final home = Navigator.of(context).context;
+    final there = app.open.where((w) => w.savedId == c.id && w.linkState == 'ready').firstOrNull;
+    if (there == null) {
+      final before = {...app.open};
+      await _open(context, c);
+      if (!app.open.any((w) => !before.contains(w) && w.savedId == c.id)) return;
+    } else {
+      app.show(there);
+    }
+    final w = app.active;
+    if (w == null || !home.mounted) return;
+    if (!w.hasDatabases) return say(home, tr('This server’s databases cannot be listed here.'));
+    await ServerPage.show(home, app, w, part: word('Databases'));
+  }
+
+  Future<void> _open(BuildContext context, SavedConnection c) => openPage(
     context,
     app,
     c.name,
@@ -78,6 +98,12 @@ class ConnectionsPage extends StatelessWidget {
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (listsDatabases(c.target))
+          IconButton(
+            tooltip: tr('The server’s databases'),
+            icon: const Icon(Icons.storage_outlined),
+            onPressed: () => _databases(context, c),
+          ),
         IconButton(
           tooltip: c.favourite ? tr('Take out of favourites') : tr('Add to favourites'),
           icon: Icon(c.favourite ? Icons.star : Icons.star_border, color: c.favourite ? Colors.amber.shade700 : null),
@@ -213,6 +239,7 @@ class ConnectionsPage extends StatelessWidget {
             for (final c in favourites) _tile(context, c),
             if (others.isNotEmpty) head(favourites.isEmpty ? tr('Connections') : tr('Others')),
             for (final c in others) _tile(context, c),
+            ServersHere(app),
             if (app.saved.isEmpty && app.trouble == null)
               Padding(
                 padding: EdgeInsets.all(16),

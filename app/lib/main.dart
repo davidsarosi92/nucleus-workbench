@@ -19,9 +19,11 @@ import 'editor.dart';
 import 'editing.dart';
 import 'export.dart';
 import 'files.dart';
+import 'finding.dart';
 import 'grid.dart';
 import 'log_panel.dart';
 import 'marks.dart';
+import 'map.dart';
 import 'menus.dart';
 import 'migrate.dart';
 import 'migrations.dart';
@@ -398,6 +400,11 @@ class MoreMenu extends StatelessWidget {
       ),
       PopupMenuItem(
         enabled: w.hasResult && w.job == null,
+        value: () => w.toggleMap(w.run!),
+        child: Text(w.isMap(w.run) ? tr('Show it as rows') : tr('Show it on a map')),
+      ),
+      PopupMenuItem(
+        enabled: w.hasResult && w.job == null,
         value: () => w.toggleFilter(w.run!),
         child: Text(tr('Find in the result')),
       ),
@@ -410,6 +417,8 @@ class MoreMenu extends StatelessWidget {
         PopupMenuItem(enabled: !w.running, value: () => w.execute('BEGIN'), child: Text(tr('Begin a transaction'))),
       if (w.canAdmin)
         PopupMenuItem(value: () => ServerPage.show(context, app, w), child: Text(tr('Server: load, sessions, users…'))),
+      PopupMenuItem(value: () => BuilderPage.show(context, app, w), child: Text(tr('Build a query…'))),
+      PopupMenuItem(value: () => FindPage.show(context, app, w), child: Text(tr('Find in every table…'))),
       PopupMenuItem(value: () => DiagramPage.show(context, app, w), child: Text(tr('Diagram'))),
       if (w.design != null)
         PopupMenuItem(value: () => DesignerPage.show(context, app, w), child: Text(tr('Design a diagram…'))),
@@ -583,6 +592,14 @@ class _ResultButtons extends StatelessWidget {
           icon: const Icon(Icons.insert_chart_outlined, size: 16),
           selectedIcon: const Icon(Icons.insert_chart, size: 16),
           onPressed: on ? () => w.toggleChart(w.run!) : null,
+        ),
+        IconButton(
+          tooltip: w.isMap(w.run) ? tr('Show it as rows') : tr('Show it on a map'),
+          visualDensity: VisualDensity.compact,
+          isSelected: w.isMap(w.run),
+          icon: const Icon(Icons.map_outlined, size: 16),
+          selectedIcon: const Icon(Icons.map, size: 16),
+          onPressed: on ? () => w.toggleMap(w.run!) : null,
         ),
         IconButton(
           tooltip: tr('Find in the result, show only some rows'),
@@ -887,6 +904,7 @@ class WorkspaceViewState extends State<WorkspaceView> {
       ], onUse: (sql) => _use(sql, touch));
     }
     if (w.isChart(run)) return ResultChart(widget.app, w, run, key: ValueKey(('chart', run)));
+    if (w.isMap(run)) return ResultMap(widget.app, w, run, key: ValueKey(('map', run)));
     final all = [for (var i = 0; i < columns.length; i++) i];
     final edits = w.editsOf(run);
     final grid = DataGrid(

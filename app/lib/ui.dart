@@ -12,6 +12,9 @@ import 'editor.dart' show SqlController;
 import 'status_bar.dart';
 import 'words.dart';
 
+/// A file's name, of whatever something is called.
+String plainName(String s) => s.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]+'), '-');
+
 // ---------------------------------------------------------------- buttons
 
 /// Leaves everything as it is. The first of a dialog's buttons.
@@ -233,6 +236,8 @@ const codeFonts = ['Consolas', 'DejaVu Sans Mono', 'Roboto Mono', 'monospace'];
 ThemeData workbenchTheme(Brightness b) => ThemeData(
   colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0891B2), brightness: b),
   visualDensity: VisualDensity.compact,
+  // On every system alike, however many buttons are beside it.
+  appBarTheme: const AppBarThemeData(centerTitle: false),
   inputDecorationTheme: const InputDecorationThemeData(border: OutlineInputBorder(), isDense: true),
   dialogTheme: const DialogThemeData(
     insetPadding: EdgeInsets.all(16),

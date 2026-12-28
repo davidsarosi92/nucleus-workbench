@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:workbench/agents.dart';
 import 'package:workbench/core.dart';
+import 'package:workbench/here.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/status_bar.dart';
@@ -18,6 +19,7 @@ import 'package:workbench/watch.dart';
 void useOwnFolder() {
   Watches.tellsSystem = false;
   Updates.looksItself = false;
+  ServersHere.ports = null;
   Core.init(data: Directory.systemTemp.createTempSync('wb-test').path);
 }
 

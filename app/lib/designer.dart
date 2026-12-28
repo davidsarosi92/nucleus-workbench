@@ -675,33 +675,6 @@ class DesignerPageState extends State<DesignerPage> with _Paper {
 
   // --------------------------------------------------------- pointer and tap
 
-  Offset _world(Offset p) => _origin + p / _scale;
-
-  /// The field drawn at a place of the paper.
-  String? _fieldAt(int table, Offset world) {
-    final t = drawing!.tables[table];
-    final i = ((world.dy - t.place.dy - _head - 4) / _line).floor();
-    return i < 0 || i >= t.columns.length ? null : t.columns[i].name;
-  }
-
-  int? _lineAt(Offset world) {
-    var near = 8 / _scale;
-    int? found;
-    for (final (i, r) in drawing!.relations.indexed) {
-      if (r.reads) break;
-      final (a, b, sa, sb) = drawing!.ends(r);
-      final reach = Drawing._reach(a, b, sa, sb);
-      final p = a.translate(sa * reach, 0), q = b.translate(sb * reach, 0);
-      for (var n = 0; n <= 40; n++) {
-        final t = n / 40, u = 1 - t;
-        final at = a * (u * u * u) + p * (3 * u * u * t) + q * (3 * u * t * t) + b * (t * t * t);
-        final d = (at - world).distance;
-        if (d < near) (near, found) = (d, i);
-      }
-    }
-    return found;
-  }
-
   void _tap(Offset p) {
     _keys.requestFocus();
     if (_spot != null) _write();
@@ -1912,16 +1885,19 @@ class _RelationNameState extends State<_RelationName> {
 
 /// Which tables of the database are to be on the diagram.
 class _Choose extends StatefulWidget {
-  const _Choose(this.names, {this.views = const {}});
+  const _Choose(this.names, {this.views = const {}, this.all = true});
   final List<String> names;
   final Set<String> views;
+
+  /// All of them are ticked to begin with.
+  final bool all;
 
   @override
   State<_Choose> createState() => _ChooseState();
 }
 
 class _ChooseState extends State<_Choose> {
-  late final Set<String> _on = {...widget.names};
+  late final Set<String> _on = {if (widget.all) ...widget.names};
 
   @override
   Widget build(BuildContext context) => AlertDialog(

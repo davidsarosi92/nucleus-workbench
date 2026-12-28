@@ -136,8 +136,8 @@ List<double> ticksOf(double from, double to, int n) {
   return [for (var i = first; i <= last; i++) i * step];
 }
 
-/// Where the drawing goes: a canvas, or SVG.
-abstract class _Pen {
+/// Where the drawing goes: a canvas, SVG, or a page of a report.
+abstract class ChartPen {
   void line(Offset a, Offset b, Color c, {double width = 1, bool dashed = false});
   void trace(List<Offset> points, Color c);
   void bar(Rect r, Color c, {required bool lying, required bool negative});
@@ -173,7 +173,7 @@ String _cut(String s, double size, double most) {
   return lo == 0 ? '' : '${s.substring(0, lo).trimRight()}…';
 }
 
-class _CanvasPen implements _Pen {
+class _CanvasPen implements ChartPen {
   _CanvasPen(this.canvas);
   final Canvas canvas;
 
@@ -228,7 +228,7 @@ class _CanvasPen implements _Pen {
   }
 }
 
-class _SvgPen implements _Pen {
+class _SvgPen implements ChartPen {
   final out = StringBuffer();
 
   static String _n(double v) => _trim(v, 2);
@@ -286,13 +286,40 @@ class _SvgPen implements _Pen {
   );
 }
 
+typedef Stroke = void Function(ChartPen pen);
+
+/// Keeps the strokes, to be made with another pen: also where letters cannot
+/// be measured.
+class _Tape implements ChartPen {
+  final strokes = <Stroke>[];
+
+  @override
+  void line(Offset a, Offset b, Color c, {double width = 1, bool dashed = false}) =>
+      strokes.add((p) => p.line(a, b, c, width: width, dashed: dashed));
+
+  @override
+  void trace(List<Offset> points, Color c) => strokes.add((p) => p.trace(points, c));
+
+  @override
+  void bar(Rect r, Color c, {required bool lying, required bool negative}) =>
+      strokes.add((p) => p.bar(r, c, lying: lying, negative: negative));
+
+  @override
+  void dot(Offset at, double r, Color c, Color ring, {double opacity = 1}) =>
+      strokes.add((p) => p.dot(at, r, c, ring, opacity: opacity));
+
+  @override
+  void text(Offset at, String s, Color c, double size, {double align = 0, bool strong = false}) =>
+      strokes.add((p) => p.text(at, s, c, size, align: align, strong: strong));
+}
+
 /// A mark, for the pointer: where, of which place and series.
 typedef ChartMark = ({Rect at, int i, int series});
 
 const _small = 11.0;
 
 /// Draws [s] into [size]; its marks.
-List<ChartMark> _draw(_Pen pen, Size size, ChartSpec s, ChartInk ink, {int? over}) {
+List<ChartMark> _draw(ChartPen pen, Size size, ChartSpec s, ChartInk ink, {int? over}) {
   final marks = <ChartMark>[];
   final n = s.labels.length;
   if (n == 0 || s.series.isEmpty || size.width < 80 || size.height < 60) return marks;
@@ -489,6 +516,12 @@ List<ChartMark> _draw(_Pen pen, Size size, ChartSpec s, ChartInk ink, {int? over
 
 /// The room the figures at the ends of the bars take.
 double figureRoom(Iterable<double> values) => values.fold(0.0, (w, v) => max(w, _wide(figure(v), _small))) + 4;
+
+List<Stroke> chartStrokes(ChartSpec s, Size size) {
+  final tape = _Tape();
+  _draw(tape, size, s, ChartInk.of(Brightness.light));
+  return tape.strokes;
+}
 
 String chartSvg(ChartSpec s, Size size, {Brightness brightness = Brightness.light}) {
   final (pen, ink) = (_SvgPen(), ChartInk.of(brightness));

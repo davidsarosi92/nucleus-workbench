@@ -9,6 +9,13 @@ What came from elsewhere:
   (CC0-1.0). They are their owners' trademarks and only tell which database
   a connection leads to. nucleus's mark is from
   [nucleus](https://github.com/davidsarosi92/nucleus).
+- **The letters of a PDF report** in `app/assets/fonts` are
+  [Noto Sans and Noto Sans Mono](https://github.com/notofonts/latin-greek-cyrillic),
+  under the SIL Open Font License 1.1 (`app/assets/fonts/OFL.txt`).
+- **The world of the map**, `app/assets/world.bin`, is made from
+  [Natural Earth](https://www.naturalearthdata.com) (public domain). Streets
+  are asked for from OpenStreetMap when the user wants them:
+  © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL.
 - **nucleus**, the database and its client, is compiled in: the same
   holder's work, AGPL-3.0-only and MIT, with third-party material of its
   own ([list](https://github.com/davidsarosi92/nucleus/blob/main/THIRD_PARTY.md)).
@@ -328,3 +335,4 @@ Flutter itself is BSD-3-Clause. The app uses, each under the licence on its page
 - [flutter_svg](https://pub.dev/packages/flutter_svg) 2.6.0
 - [hooks](https://pub.dev/packages/hooks) 2.2.0
 - [material_ui](https://pub.dev/packages/material_ui) 1.14.0
+- [pdf](https://pub.dev/packages/pdf) 3.14.0

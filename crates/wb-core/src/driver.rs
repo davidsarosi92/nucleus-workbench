@@ -155,6 +155,11 @@ pub trait Session: Send {
     fn type_elsewhere(&self, _type_name: &str) -> Option<String> {
         None
     }
+    /// What was said beside the results since this was last asked (`RAISE
+    /// NOTICE` in a routine), the oldest first.
+    fn said(&mut self) -> Vec<String> {
+        Vec::new()
+    }
     fn txn(&self) -> Txn;
     /// Says goodbye to the server and closes.
     fn leave(self: Box<Self>) {}

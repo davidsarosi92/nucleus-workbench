@@ -415,6 +415,16 @@ impl Session for Jdbc {
         Ok(c)
     }
 
+    fn said(&mut self) -> Vec<String> {
+        let mut read = || -> Result<Vec<String>, Failure> {
+            self.send(b"W")?;
+            let (_, body) = self.expect(b'W')?;
+            let mut b = Body(&body);
+            (0..b.number()?).map(|_| b.text()).collect()
+        };
+        read().unwrap_or_default()
+    }
+
     fn choose_schema(&mut self, schema: &str) -> Result<(), Failure> {
         let mut b = vec![b'S'];
         put(&mut b, schema);

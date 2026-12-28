@@ -5,6 +5,7 @@
 //! and nothing it asks makes it wait.
 
 pub mod admin;
+pub mod building;
 pub mod colour;
 pub mod compare;
 pub mod complete;
@@ -16,6 +17,7 @@ pub mod driver;
 pub mod edit;
 pub mod export;
 pub mod filter;
+pub mod find;
 pub mod format;
 pub mod gate;
 pub mod gather;
@@ -34,9 +36,12 @@ pub mod nucleus;
 pub mod objects;
 pub mod params;
 pub mod place;
+pub mod places;
 pub mod pretty;
 pub mod quality;
+pub mod renaming;
 pub mod routines;
+pub mod rows;
 pub mod schedules;
 pub mod script;
 pub mod seed;
@@ -44,6 +49,7 @@ pub mod session;
 pub mod sort;
 pub mod sql;
 pub mod stats;
+pub mod stepping;
 pub mod store;
 pub mod tunnel;
 pub mod types;
@@ -77,4 +83,73 @@ pub fn connect(target: &Target, data: &std::path::Path) -> Result<Box<dyn Sessio
             Box::new(nucleus::Nucleus::shared(path, LOCAL, database.as_deref())?)
         }
     })
+}
+
+/// What a nucleus is asked for to be on a branch, or in another database: the
+/// next is tried where the one before is not there. Up to 0.4.9 a branch was
+/// named alone, as one of the main database still is.
+fn named(own: &str, database: Option<&str>, branch: Option<&str>) -> Vec<String> {
+    let base = database.unwrap_or(own);
+    let Some(b) = branch else { return vec![base.into()] };
+    let base = base.split('@').next().unwrap_or_default();
+    match base {
+        "" | "nucleus" => vec![b.into()],
+        _ if database.is_some() => vec![format!("{base}@{b}")],
+        // What was connected to may be a branch itself.
+        _ => vec![format!("{base}@{b}"), b.into()],
+    }
+}
+
+/// Opens it on a branch, or in another database of the same server with the
+/// same login.
+pub fn connect_in(
+    t: Target,
+    branch: Option<&str>,
+    to: Option<&str>,
+    data: &std::path::Path,
+) -> Result<Box<dyn Session>, Failure> {
+    let mut t = t;
+    match &mut t {
+        Target::Nucleus { database: own, .. } => {
+            let mut last = Err(Failure::new("no database is named"));
+            for name in named(&own.clone(), to, branch) {
+                let mut t = t.clone();
+                if let Target::Nucleus { database, .. } = &mut t {
+                    *database = name;
+                }
+                last = connect(&t, data);
+                if !last.as_ref().is_err_and(|e| e.code == "3D000") {
+                    break;
+                }
+            }
+            return last;
+        }
+        Target::Local { database, .. } => {
+            if let Some(b) = branch {
+                *database = Some(b.into());
+            }
+        }
+        Target::Jdbc { url, .. } => {
+            if let Some(d) = to {
+                *url = databases::beside(url, d)
+                    .ok_or_else(|| Failure::new("another database cannot be told in this address"))?;
+            }
+        }
+    }
+    connect(&t, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_of_another_database() {
+        assert_eq!(named("nucleus", None, None), ["nucleus"]);
+        assert_eq!(named("nucleus", None, Some("dev")), ["dev"]);
+        assert_eq!(named("shop", None, Some("dev")), ["shop@dev", "dev"]);
+        assert_eq!(named("shop@old", None, Some("dev")), ["shop@dev", "dev"]);
+        assert_eq!(named("nucleus", Some("shop"), Some("dev")), ["shop@dev"]);
+        assert_eq!(named("dev", Some("nucleus"), Some("x")), ["x"]);
+    }
 }

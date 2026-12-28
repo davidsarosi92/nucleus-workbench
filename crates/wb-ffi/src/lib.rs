@@ -23,9 +23,9 @@ use wb_core::session::{Conn, Limits, Link, Opener, Run};
 use wb_core::sort::{self, Progress};
 use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
-    admin, colour, compare, complete, databases, design, diagram, drawing, edit, filter, guard, import,
-    known, links, network, objects, params, pretty, quality, routines, schedules, script, seed, sql, stats,
-    tunnel, types, update,
+    admin, building, colour, compare, complete, databases, design, diagram, drawing, edit, filter, find,
+    guard, import, known, links, network, objects, params, places, pretty, quality, renaming, routines, rows,
+    schedules, script, seed, sql, stats, stepping, tunnel, types, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -225,53 +225,10 @@ impl gate::Host for ForAgents {
     }
 }
 
-/// What a nucleus is asked for to be on a branch, or in another database: the
-/// next is tried where the one before is not there. Up to 0.4.9 a branch was
-/// named alone, as one of the main database still is.
-fn named(own: &str, database: Option<&str>, branch: Option<&str>) -> Vec<String> {
-    let base = database.unwrap_or(own);
-    let Some(b) = branch else { return vec![base.into()] };
-    let base = base.split('@').next().unwrap_or_default();
-    match base {
-        "" | "nucleus" => vec![b.into()],
-        _ if database.is_some() => vec![format!("{base}@{b}")],
-        // What was connected to may be a branch itself.
-        _ => vec![format!("{base}@{b}"), b.into()],
-    }
-}
-
 /// Opens it on a branch, or in another database of the same server with the
 /// same login.
 fn open_in(t: Target, branch: Option<&str>, to: Option<&str>) -> Result<Box<dyn Session>, Failure> {
-    let mut t = t;
-    match &mut t {
-        Target::Nucleus { database: own, .. } => {
-            let mut last = Err(Failure::new("no database is named"));
-            for name in named(&own.clone(), to, branch) {
-                let mut t = t.clone();
-                if let Target::Nucleus { database, .. } = &mut t {
-                    *database = name;
-                }
-                last = open(&t);
-                if !last.as_ref().is_err_and(|e| e.code == "3D000") {
-                    break;
-                }
-            }
-            return last;
-        }
-        Target::Local { database, .. } => {
-            if let Some(b) = branch {
-                *database = Some(b.into());
-            }
-        }
-        Target::Jdbc { url, .. } => {
-            if let Some(d) = to {
-                *url = databases::beside(url, d)
-                    .ok_or_else(|| Failure::new("another database cannot be told in this address"))?;
-            }
-        }
-    }
-    open(&t)
+    wb_core::connect_in(t, branch, to, &data().map_err(Failure::lost)?.0)
 }
 
 /// The statements of a change of a role, or of a database.
@@ -667,6 +624,15 @@ fn answer(q: &Value) -> Result<Value, String> {
             }
             json!(all)
         }
+        // Where on the earth a result's rows are.
+        "places" => {
+            let set = shown(number("run")?).ok_or("no result")?;
+            if q["of"].is_null() {
+                return Ok(json(&places::offered(&set)?));
+            }
+            let of: places::Of = given!("of");
+            json(&job(number("job")?, |p| places::read(&set, of, p))?)
+        }
         "export" => {
             let set = shown(number("run")?).ok_or("no result")?;
             let o: Options = serde_json::from_value(q["options"].clone()).map_err(|e| e.to_string())?;
@@ -788,6 +754,96 @@ fn answer(q: &Value) -> Result<Value, String> {
             let r = job(number("job")?, |p| migrate::migrate(&mut *from, &mut *to, &plan, p));
             json(&r.map_err(|e| e.message)?)
         }
+        "rows_compare" | "rows_apply" => {
+            // Sessions of their own: the pages stay free.
+            let session = |k: &str| {
+                let opener = app().openers.get(&number(k)?).cloned().ok_or("no such connection")?;
+                let mut s = opener().map_err(|e| e.message)?;
+                if let Some(name) = q[format!("{k}_schema")].as_str().filter(|n| !n.is_empty()) {
+                    s.choose_schema(name).map_err(|e| e.message)?;
+                }
+                Ok::<_, String>(s)
+            };
+            if text("op")? == "rows_apply" {
+                may_write(number("to")?)?;
+                let all: Vec<String> = given!("statements");
+                let mut to = session("to")?;
+                job(number("job")?, |p| rows::apply(&mut *to, &all, p))?;
+                return Ok(Value::Null);
+            }
+            let (ask, temp): (rows::Ask, _) = (given!("ask"), PathBuf::from(text("temp")?));
+            let (mut from, mut to) = (session("from")?, session("to")?);
+            json(
+                &job(number("job")?, |p| rows::compare(&mut *from, &mut *to, &ask, &temp, p))
+                    .map_err(|e| e.message)?,
+            )
+        }
+        // A routine's run, recorded step by step and undone.
+        "steps" => {
+            may_write(number("conn")?)?;
+            let opener = app().openers.get(&number("conn")?).cloned().ok_or("no such connection")?;
+            let mut s = opener().map_err(|e| e.message)?;
+            if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
+                s.choose_schema(name).map_err(|e| e.message)?;
+            }
+            let ask: stepping::Ask = given!("ask");
+            let r = job(number("job")?, |p| stepping::run(&mut *s, &ask, p));
+            s.leave();
+            json(&r.map_err(|e| e.message)?)
+        }
+        "rename_look" | "rename_apply" => {
+            let opener = app().openers.get(&number("conn")?).cloned().ok_or("no such connection")?;
+            let mut s = opener().map_err(|e| e.message)?;
+            if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
+                s.choose_schema(name).map_err(|e| e.message)?;
+            }
+            let ask: renaming::Ask = given!("ask");
+            if text("op")? == "rename_look" {
+                // Those of this connection, and of any.
+                let mut kept = home()?.queries()?;
+                let own = q["saved"].as_str().unwrap_or("");
+                kept.retain(|k| k.connection.is_empty() || k.connection == own);
+                return Ok(json(
+                    &job(number("job")?, |p| renaming::look(&mut *s, &ask, &kept, p))
+                        .map_err(|e| e.message)?,
+                ));
+            }
+            may_write(number("conn")?)?;
+            let caps = s.caps();
+            let kind = caps.design.ok_or("tables of this database cannot be renamed from here")?.kind;
+            let scripts: Vec<String> = given!("scripts");
+            let all = design::rename(kind, &caps.syntax, &ask.table, &ask.column, ask.to.trim());
+            let r = design::run(&mut *s, kind, &renaming::statements(&all, &scripts, &caps.syntax), true);
+            // The table has its new name, whatever became of the rest.
+            if r.done >= all.len() {
+                let changed: Vec<(String, String)> = given!("queries");
+                for mut k in home()?.queries()? {
+                    if let Some((_, sql)) = changed.iter().find(|(id, _)| *id == k.id) {
+                        k.sql.clone_from(sql);
+                        home()?.save_query(k)?;
+                    }
+                }
+                let schema = s.catalog().map_err(|e| e.message)?.schema;
+                home()?.rename_notes(
+                    &known::place(&q["target"]),
+                    &schema,
+                    &ask.table,
+                    &ask.column,
+                    ask.to.trim(),
+                )?;
+            }
+            json(&r)
+        }
+        // A text in every table; stopped, it tells what it found so far.
+        "find" => {
+            let opener = app().openers.get(&number("conn")?).cloned().ok_or("no such connection")?;
+            let mut s = opener().map_err(|e| e.message)?;
+            if let Some(name) = q["schema"].as_str().filter(|n| !n.is_empty()) {
+                s.choose_schema(name).map_err(|e| e.message)?;
+            }
+            let ask: find::Ask = given!("ask");
+            json(&job(number("job")?, |p| find::find(&mut *s, &ask, p)).map_err(|e| e.message)?)
+        }
         // What each view reads from: of any database, in a session of its own.
         "views" => {
             let opener = app()
@@ -899,6 +955,15 @@ fn answer(q: &Value) -> Result<Value, String> {
             // A diagram's plan, or another schema.
             let by = if q["plan"] == true { compare::planned } else { compare::compare };
             json(&by(kind, &caps.syntax, &from, &to, only.as_deref())?)
+        }
+        "query_text" => {
+            let (c, asked): (_, building::Query) = (conn()?, given!("query"));
+            let caps = c.status().caps;
+            json!(building::text(&asked, caps.design.map(|d| d.kind), &caps.syntax, &c.catalog())?)
+        }
+        "query_joins" => {
+            let tables: Vec<building::Of> = given!("tables");
+            json(&building::joins(&tables, number("at")? as usize, &conn()?.catalog()))
         }
         "drawing_compare" | "drawing_shapes" | "drawing_join" => {
             let caps = conn()?.status().caps;
@@ -1074,6 +1139,12 @@ fn answer(q: &Value) -> Result<Value, String> {
             let one = admin.kind == design::Kind::Nucleus && !admin.role.createdb;
             json(&databases::abilities(admin.kind).filter(|_| !one))
         }
+        // Whether a kind of server has databases to go between, before one is
+        // connected to.
+        "databases_apart" => {
+            let kind = serde_json::from_value::<design::Kind>(q["kind"].clone()).ok();
+            json(&kind.and_then(databases::abilities).is_some_and(|a| a.apart))
+        }
         "databases" | "database_entries" => {
             let id = number("conn")?;
             let kind = kind_of(&*conn()?)?;
@@ -1087,10 +1158,12 @@ fn answer(q: &Value) -> Result<Value, String> {
         // Servers beside each other. The session is one of its own, of a page's
         // connection or of a saved one.
         "network_search" => {
-            let ports: Vec<u16> = given!("ports");
+            let ports = network::ports(text("ports")?)?;
             let at = text("at")?;
             json(&job(number("job")?, |p| network::search(at, &ports, p))?)
         }
+        // How many a text of ports names.
+        "network_ports" => json(&network::ports(text("ports")?)?.len()),
         "network_probe" => {
             let port = u16::try_from(number("port")?).map_err(|e| e.to_string())?;
             json(&network::probe(text("host")?, port, Duration::from_secs(3)))
@@ -1512,16 +1585,6 @@ mod tests {
         assert_eq!(t, json!([9, 0, 4, 0, 5, 6]));
         let t = call(json!({"op": "tokens", "sql": "'𝄞' é"}));
         assert_eq!(t[0], 9, "without a connection: {t}");
-    }
-
-    #[test]
-    fn a_branch_of_another_database() {
-        assert_eq!(named("nucleus", None, None), ["nucleus"]);
-        assert_eq!(named("nucleus", None, Some("dev")), ["dev"]);
-        assert_eq!(named("shop", None, Some("dev")), ["shop@dev", "dev"]);
-        assert_eq!(named("shop@old", None, Some("dev")), ["shop@dev", "dev"]);
-        assert_eq!(named("nucleus", Some("shop"), Some("dev")), ["shop@dev"]);
-        assert_eq!(named("dev", Some("nucleus"), Some("x")), ["x"]);
     }
 
     /// What a session beside another can do is known as soon as it is there.

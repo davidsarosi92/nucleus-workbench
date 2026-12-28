@@ -14,6 +14,7 @@ import 'agents.dart';
 import 'assistant.dart';
 import 'watch.dart';
 import 'core.dart';
+import 'map.dart' show MapPlan;
 import 'result_chart.dart' show ChartPlan;
 import 'editor.dart';
 import 'cells.dart';
@@ -611,19 +612,11 @@ class AppState extends ChangeNotifier {
   Workspace page(Workspace of, String text, {String? schema}) {
     final w = another(of), wanted = schema ?? of.schema, there = of.schemas;
     w.sql.text = text;
-    late final VoidCallback look;
-    look = () {
-      if (w.linkState == 'connecting') return;
-      w.removeListener(look);
+    w.whenReady(() {
       // Its own list may not be read yet; it is the same server's. What is run
       // after this is run in that schema: they are done one after another.
-      if (w.schema != wanted && (schema != null || there.contains(wanted))) {
-        scheduleMicrotask(() {
-          if (!w._disposed) w.chooseSchema(wanted);
-        });
-      }
-    };
-    w.addListener(look);
+      if (w.schema != wanted && (schema != null || there.contains(wanted))) w.chooseSchema(wanted);
+    });
     return w;
   }
 
@@ -803,6 +796,7 @@ class Workspace extends ChangeNotifier {
 
   /// Another database of the server than the connection's own.
   final String? _openedDatabase;
+  String? get openedDatabase => _openedDatabase;
   final String title;
   final int conn;
 
@@ -1075,7 +1069,21 @@ class Workspace extends ChangeNotifier {
     if (isChart(r)) {
       _charts.remove(r);
     } else {
+      _maps.remove(r);
       _charts[r] = ChartPlan.guess(columnsOf(r));
+    }
+    notifyListeners();
+  }
+
+  /// The results that are looked at on a map.
+  final _maps = <int, MapPlan>{};
+  bool isMap(int? r) => _maps.containsKey(r);
+  MapPlan? mapOf(int r) => _maps[r];
+
+  void toggleMap(int r) {
+    if (_maps.remove(r) == null) {
+      _charts.remove(r);
+      _maps[r] = MapPlan();
     }
     notifyListeners();
   }
@@ -1165,6 +1173,7 @@ class Workspace extends ChangeNotifier {
     _filters.remove(r);
     filtering.remove(r);
     _charts.remove(r);
+    _maps.remove(r);
     _edits.remove(r);
   }
 
@@ -1615,6 +1624,22 @@ class Workspace extends ChangeNotifier {
 
   int get rows => ((status?['usage'] as Map?)?['rows'] as int?) ?? 0;
   String get linkState => (link?['link'] as String?) ?? 'none';
+
+  /// Once it is connected; never if it cannot be. In the order asked.
+  void whenReady(VoidCallback f) {
+    late final VoidCallback look;
+    look = () {
+      if (linkState == 'connecting') return;
+      removeListener(look);
+      // It may be reading its tables already: `busy` is connected too.
+      if (linkState == 'lost') return;
+      scheduleMicrotask(() {
+        if (!_disposed) f();
+      });
+    };
+    addListener(look);
+  }
+
   String get phase => (status?['phase'] as String?) ?? 'none';
   bool get running => const {'queued', 'waiting', 'receiving', 'live'}.contains(phase);
   bool get live => phase == 'live';
@@ -1734,6 +1759,16 @@ class Workspace extends ChangeNotifier {
   String get address {
     final t = target;
     return t == null ? _name : '${SavedConnection.addressOf(t)}/${t['database'] ?? ''}';
+  }
+
+  /// Its server has databases beside this one, each entered by itself.
+  bool get hasDatabases {
+    if (!canAdmin) return false;
+    try {
+      return (Core.ask({'op': 'database_rules', 'conn': conn}) as Map?)?['apart'] == true;
+    } on CoreError {
+      return false; // lost meanwhile
+    }
   }
 
   /// Its server can be looked after: users, sessions, load.

@@ -594,7 +594,7 @@ pub fn literal(db: Db, syntax: &Syntax, type_name: &str, v: Option<&str>) -> Res
 }
 
 /// Whether the database can say that a value is still this one.
-fn comparable(db: Db, type_name: &str) -> bool {
+pub(crate) fn comparable(db: Db, type_name: &str) -> bool {
     let low = type_name.trim().to_ascii_lowercase();
     let base = low.split('(').next().unwrap_or("").trim();
     if matches!(base, "clob" | "nclob" | "ntext" | "image" | "json" | "jsonb" | "xml")

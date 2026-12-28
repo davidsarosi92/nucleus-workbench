@@ -22,6 +22,7 @@
 | `crates/wb-core` | connections, drivers, results, SQL: all that is not drawing |
 | `crates/wb-core/java` | the host that runs JDBC drivers, a process of its own |
 | `crates/wb-ffi` | the core's C interface |
+| `crates/wb-cli` | `workbench-cli`, the core from a shell or CI: exports, scripts, backups, comparisons, migrations; no state of its own |
 | `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
 | `crates/wb-update` | `workbench-update`, which puts a new version in the app's place once that has ended |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
@@ -84,6 +85,10 @@
 | `migrate` | tables from one database into another |
 | `seed` | rows made up by names, types, relations and rules |
 | `quality` | what is out of the ordinary in a table's rows |
+| `renaming` | a table or a column renamed in what speaks of it, by the place each name stands at; in doubt it is counted, not changed |
+| `rows` | the rows of two tables compared by fingerprints of their keys and values, parted into files; the statements that make one like the other |
+| `building` | a query put together by hand, as SQL; how two tables are joined by their keys |
+| `find` | a text looked for in every table |
 
 **Results** are Arrow batches.  The UI asks for windows of rows; a window
 never touches the disk: rows not in memory are reported missing, drawn as
@@ -123,7 +128,14 @@ and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
 queries, each over a session beside its page's; `dashboard.dart` does so for
 its tiles, and `timed.dart` makes the backups and exports that are due (the
-core's `backup` and `export_sql`), deleting only files it made; `rows.dart`
+core's `backup` and `export_sql`), deleting only files it made; `report.dart` writes a notebook or a dashboard as
+PDF, in an isolate, from the same strokes as the charts' (`chartStrokes`);
+`map.dart` draws the places that `places.rs` reads from a result over the
+world in `assets/world.bin` (made by `tools/world.py`), and asks OpenStreetMap
+for streets only once the user said so; `stepping.dart`
+shows what `stepping.rs` recorded: a routine is replaced in a transaction by
+itself with a `RAISE NOTICE` before each statement, run, and rolled back;
+`rows.dart`
 asks for test data (`seed.rs`) and shows what `quality.rs` finds;
 `assistant.dart` is the only
 one that talks to an AI, over Claude's Messages API, or Ollama's own where that

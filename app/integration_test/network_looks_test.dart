@@ -464,6 +464,23 @@ void main() {
       await t.tap(find.byIcon(Icons.radar));
       await t.pumpUntilSettled();
       await shot('-search');
+      // Ports in ranges; a wrong one is told, and nothing is searched.
+      final ports = find.byType(TextField).last;
+      await t.enterText(find.byType(TextField).first, '127.0.0.1');
+      await t.enterText(ports, '20150-20130');
+      await t.tap(find.byType(MainButton));
+      await t.pumpUntilSettled();
+      expect(t.widget<TextField>(ports).decoration!.errorText, isNotNull);
+      await t.tap(ports);
+      await t.pumpUntilSettled();
+      await t.enterText(ports, '1-9, 6553*');
+      await t.pumpUntilSettled();
+      expect(t.widget<TextField>(ports).decoration!.errorText, isNull);
+      await t.tap(find.byType(MainButton));
+      await t.until('the search', () => find.byType(SearchDialog).evaluate().isEmpty);
+      await t.pumpUntilSettled();
+      await t.tap(find.byIcon(Icons.radar));
+      await t.pumpUntilSettled();
       await t.tapAt(const Offset(5, 5));
       await t.pumpUntilSettled();
       await _suggests(t, page, shot);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Dávid Sárosi
 // SPDX-License-Identifier: AGPL-3.0-only
 
-/// Backups and exports made by themselves, at a time of day or every hour,
+/// Backups, exports and reports made by themselves, at a time of day or every hour,
 /// while the workbench runs. What was due while it did not is made up for
 /// once, at the next start.
 library;
@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core.dart';
 import 'files.dart';
 import 'model.dart';
+import 'report.dart';
 import 'status_bar.dart';
 import 'ui.dart';
 import 'words.dart';
@@ -37,6 +38,9 @@ class Timed {
     required this.name,
     required this.folder,
     this.sql,
+    this.report,
+    this.statements = false,
+    this.letter = false,
     this.kind = 'csv',
     this.what = 'all',
     this.packed = true,
@@ -52,6 +56,9 @@ class Timed {
     : name = j['name']! as String,
       folder = j['folder']! as String,
       sql = j['sql'] as String?,
+      report = j['report'] as String?,
+      statements = j['statements'] == true,
+      letter = j['letter'] == true,
       kind = j['kind'] as String? ?? 'csv',
       what = j['what'] as String? ?? 'all',
       packed = j['packed'] != false,
@@ -67,8 +74,16 @@ class Timed {
   final Workspace w;
   final String name, folder;
 
-  /// What is exported; null: it is a backup of the schema.
+  /// What is exported.
   final String? sql;
+
+  /// A PDF of this notebook's file, or, empty, of the dashboard; and whether
+  /// it has the statements, and is on Letter's paper.
+  final String? report;
+  final bool statements, letter;
+
+  /// Neither: it is a backup of the schema.
+  bool get backup => sql == null && report == null;
 
   /// Of the file an export makes.
   final String kind;
@@ -95,6 +110,9 @@ class Timed {
     'name': name,
     'folder': folder,
     'sql': ?sql,
+    'report': ?report,
+    'statements': statements,
+    'letter': letter,
     'kind': kind,
     'what': what,
     'packed': packed,
@@ -145,8 +163,8 @@ class Timed {
 
   String fileAt(DateTime t) {
     String two(int n) => '$n'.padLeft(2, '0');
-    final plain = name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]+'), '-');
-    final end = sql != null ? kind : (packed ? 'sql.gz' : 'sql');
+    final plain = plainName(name);
+    final end = report != null ? 'pdf' : (sql != null ? kind : (packed ? 'sql.gz' : 'sql'));
     return '$folder${Platform.pathSeparator}$plain ${t.year}-${two(t.month)}-${two(t.day)} '
         '${two(t.hour)}${two(t.minute)}${two(t.second)}.$end';
   }
@@ -208,36 +226,50 @@ class Timetable extends ChangeNotifier {
       if (w.linkState != 'ready' && w.linkState != 'busy') throw CoreError(tr('It is not connected.'));
       await Directory(x.folder).create(recursive: true);
       final schema = w.schemas.isEmpty ? '' : w.schema;
-      final r = await Core.slow(
-        x.sql == null
-            ? {
-                'op': 'backup',
-                'job': job.id,
-                'conn': w.conn,
-                'schema': schema,
-                'path': path,
-                'choice': BackupChoice(what: x.what, packed: x.packed).json,
-                'of': '${w.address}${schema.isEmpty ? '' : ', $schema'}, ${now.toIso8601String().substring(0, 19)}',
-              }
-            : {
-                'op': 'export_sql',
-                'job': job.id,
-                'conn': w.conn,
-                'schema': schema,
-                'path': path,
-                'sql': x.sql,
-                'temp': Directory.systemTemp.path,
-                'target': w.target,
-                // As it is shown: a file nobody looks at is easily lost.
-                'hide': _app.veil,
-                'options': {
-                  ..._app.export.having('kind', x.kind).core,
-                  'dialect': w.design?['kind'] ?? 'postgres',
-                  'table': 'result',
-                },
-              },
-      ) as Map<String, dynamic>;
-      said = '$path, ${tr('{0} rows', [count(r['rows'] as int? ?? 0)])}';
+      if (x.report case final from?) {
+        await writeReport(
+          w,
+          x.name,
+          path,
+          notebook: from.isEmpty ? null : from,
+          statements: x.statements,
+          letter: x.letter,
+          stopping: () => job.stopping,
+        );
+      }
+      final r = x.report != null
+          ? const <String, dynamic>{}
+          : await Core.slow(
+              x.sql == null
+                  ? {
+                      'op': 'backup',
+                      'job': job.id,
+                      'conn': w.conn,
+                      'schema': schema,
+                      'path': path,
+                      'choice': BackupChoice(what: x.what, packed: x.packed).json,
+                      'of':
+                          '${w.address}${schema.isEmpty ? '' : ', $schema'}, ${now.toIso8601String().substring(0, 19)}',
+                    }
+                  : {
+                      'op': 'export_sql',
+                      'job': job.id,
+                      'conn': w.conn,
+                      'schema': schema,
+                      'path': path,
+                      'sql': x.sql,
+                      'temp': Directory.systemTemp.path,
+                      'target': w.target,
+                      // As it is shown: a file nobody looks at is easily lost.
+                      'hide': _app.veil,
+                      'options': {
+                        ..._app.export.having('kind', x.kind).core,
+                        'dialect': w.design?['kind'] ?? 'postgres',
+                        'table': 'result',
+                      },
+                    },
+            ) as Map<String, dynamic>;
+      said = x.report != null ? path : '$path, ${tr('{0} rows', [count(r['rows'] as int? ?? 0)])}';
       x.files.add(path);
       await _tidy(x);
     } on CoreError catch (e) {
@@ -304,7 +336,7 @@ class TimedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(tr('Scheduled backups and exports'))),
+    appBar: AppBar(title: Text(tr('Scheduled backups, exports and reports'))),
     bottomNavigationBar: app.active == null
         ? null
         : PageBar(
@@ -336,7 +368,9 @@ class TimedPage extends StatelessWidget {
                   leading: Icon(
                     x.error != null
                         ? Icons.error_outline
-                        : (x.sql == null ? Icons.save_outlined : Icons.table_view_outlined),
+                        : (x.backup
+                              ? Icons.save_outlined
+                              : (x.report != null ? Icons.picture_as_pdf_outlined : Icons.table_view_outlined)),
                     color: x.error != null ? c.error : c.primary,
                   ),
                   title: Text('${x.name} · ${x.w.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -374,10 +408,34 @@ class TimedPage extends StatelessWidget {
 }
 
 class TimedForm extends StatefulWidget {
-  const TimedForm(this.app, this.w, {this.sql, super.key});
+  const TimedForm(this.app, this.w, {this.sql, this.report, this.name, super.key});
+
+  /// Asks when, and has a report made so.
+  static Future<void> ask(
+    BuildContext context,
+    AppState app,
+    Workspace w, {
+    required String? report,
+    required String name,
+  }) async {
+    final x = await showDialog<Timed>(
+      context: context,
+      builder: (_) => TimedForm(app, w, report: report, name: name),
+    );
+    if (x == null) return;
+    app.timed.add(x);
+    if (context.mounted) {
+      say(
+        context,
+        tr('It is made from now on.'),
+        action: SnackBarAction(label: tr('Open'), onPressed: () => TimedPage.show(context, app)),
+      );
+    }
+  }
+
   final AppState app;
   final Workspace w;
-  final String? sql;
+  final String? sql, report, name;
 
   @override
   State<TimedForm> createState() => TimedFormState();
@@ -385,11 +443,11 @@ class TimedForm extends StatefulWidget {
 
 class TimedFormState extends State<TimedForm> {
   late final _name = TextEditingController(
-    text: widget.sql == null ? '${widget.w.title} ${tr('backup')}' : widget.w.title,
+    text: widget.name ?? (widget.sql == null ? '${widget.w.title} ${tr('backup')}' : widget.w.title),
   );
   late String folder = widget.app.export.folder;
   String _kind = 'csv', _what = 'all';
-  bool _packed = true;
+  bool _packed = true, _statements = false, _letter = false;
   Every _every = Every.day;
   int _hour = 2, _minute = 0, _weekday = DateTime.monday, _keep = 7;
 
@@ -418,10 +476,17 @@ class TimedFormState extends State<TimedForm> {
 
   @override
   Widget build(BuildContext context) {
-    final time = '${'$_hour'.padLeft(2, '0')}:${'$_minute'.padLeft(2, '0')}', backup = widget.sql == null;
+    final time = '${'$_hour'.padLeft(2, '0')}:${'$_minute'.padLeft(2, '0')}', report = widget.report != null;
+    final backup = widget.sql == null && !report;
     return AlertDialog(
       scrollable: true,
-      title: Text(backup ? tr('Scheduled backup') : tr('Scheduled export')),
+      title: Text(
+        backup
+            ? tr('Scheduled backup')
+            : report
+            ? tr('Scheduled report')
+            : tr('Scheduled export'),
+      ),
       content: SizedBox(
         width: 460,
         child: Column(
@@ -458,7 +523,16 @@ class TimedFormState extends State<TimedForm> {
                 value: _packed,
                 onChanged: (v) => setState(() => _packed = v!),
               ),
-            ] else
+            ] else if (report)
+              ReportChoices(
+                statements: _statements,
+                letter: _letter,
+                change: (s, l) => setState(() {
+                  _statements = s;
+                  _letter = l;
+                }),
+              )
+            else
               _pick(tr('File'), _kind, {'csv': 'CSV', 'xlsx': 'XLSX', 'json': 'JSON', 'sql': 'SQL'}, (v) => _kind = v),
             _pick(tr('When'), _every, {for (final e in Every.values) e: e.label}, (v) => _every = v),
             if (_every == Every.week)
@@ -509,6 +583,9 @@ class TimedFormState extends State<TimedForm> {
                     name: _name.text.trim(),
                     folder: folder,
                     sql: widget.sql,
+                    report: widget.report,
+                    statements: _statements,
+                    letter: _letter,
                     kind: _kind,
                     what: _what,
                     packed: _packed,

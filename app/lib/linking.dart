@@ -30,8 +30,18 @@ Future<String?> _did(AppState app, String title, List<String> shown, Future<dyna
 /// A name of letters without accents, digits and `_`, made of any other.
 String plainName(String s) {
   const accents = {
-    'áàâäãåā': 'a', 'éèêëēě': 'e', 'íìîïī': 'i', 'óòôöõőø': 'o', 'úùûüűū': 'u', //
-    'çćč': 'c', 'ñń': 'n', 'šś': 's', 'žźż': 'z', 'ýÿ': 'y', 'ß': 'ss', 'ł': 'l',
+    'áàâäãåā': 'a',
+    'éèêëēě': 'e',
+    'íìîïī': 'i',
+    'óòôöõőø': 'o',
+    'úùûüűū': 'u', //
+    'çćč': 'c',
+    'ñń': 'n',
+    'šś': 's',
+    'žźż': 'z',
+    'ýÿ': 'y',
+    'ß': 'ss',
+    'ł': 'l',
   };
   var out = s.toLowerCase();
   accents.forEach((from, to) => out = out.replaceAll(RegExp('[$from]'), to));
@@ -158,12 +168,10 @@ class _SearchDialogState extends State<SearchDialog> {
       a[0] == 10 || a[0] == 192 && a[1] == 168 || a[0] == 172 && a[1] >= 16 && a[1] < 32;
 
   Future<void> _search() async {
-    final ports = [
-      for (final p in _ports.text.split(RegExp(r'[,;\s]+')))
-        if (p.isNotEmpty) int.tryParse(p) ?? 0,
-    ];
-    if (ports.isEmpty || ports.length > 16 || ports.any((p) => p < 1 || p > 65535)) {
-      return setState(() => _wrongPorts = tr('From 1 to 16 ports, each from 1 to 65535.'));
+    try {
+      Core.ask({'op': 'network_ports', 'ports': _ports.text});
+    } on CoreError {
+      return setState(() => _wrongPorts = tr('Each from 1 to 65535, a range from the lower one to the higher.'));
     }
     final job = Job(tr('Search'));
     setState(() {
@@ -172,7 +180,8 @@ class _SearchDialogState extends State<SearchDialog> {
     });
     _timer = Timer.periodic(const Duration(milliseconds: 150), (_) => setState(() {}));
     try {
-      final got = await Core.slow({'op': 'network_search', 'at': _where.text, 'ports': ports, 'job': job.id}) as List;
+      final got =
+          await Core.slow({'op': 'network_search', 'at': _where.text, 'ports': _ports.text, 'job': job.id}) as List;
       _job = null;
       if (mounted) Navigator.pop(context, got.cast<Json>());
     } on CoreError catch (e) {
@@ -208,9 +217,16 @@ class _SearchDialogState extends State<SearchDialog> {
             controller: _ports,
             enabled: job == null,
             autocorrect: false,
-            decoration: InputDecoration(labelText: tr('Ports'), errorText: _wrongPorts),
+            decoration: InputDecoration(
+              labelText: tr('Ports'),
+              hintText: '20035',
+              errorText: _wrongPorts,
+              errorMaxLines: 3,
+            ),
             onChanged: (_) => _wrongPorts == null ? null : setState(() => _wrongPorts = null),
           ),
+          Hint(tr('Ports or ranges: 20035, 20130-20150, 201* (20100-20199). Left empty: 20035.')),
+          const SizedBox(height: 10),
           Hint(
             tr(
               'Each address is asked only whether a nucleus is there: nobody is logged in, and no password is sent. Search only networks that are yours to search.',

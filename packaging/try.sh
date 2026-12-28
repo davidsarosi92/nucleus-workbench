@@ -29,6 +29,24 @@ stays() { # what, command…
   echo "$what: runs"
 }
 
+# The command line, out of its archive: a table made, and read again.
+speaks() { # its archive
+  local at out
+  at=$(mktemp -d)
+  case $1 in *.zip) unzip -q "$1" -d "$at" ;; *) tar -xzf "$1" -C "$at" ;; esac
+  (
+    cd "$at"
+    mkdir db
+    echo "CREATE TABLE t (id int PRIMARY KEY); INSERT INTO t VALUES (7);" > t.sql
+    cli=$(ls -d workbench-cli-*/workbench-cli*)
+    "./$cli" run ./db t.sql
+    out=$("./$cli" export ./db "SELECT id FROM t" --no-header | tr -d '\r')
+    [ "$out" = 7 ] || { echo "workbench-cli: gave $out" >&2; exit 1; }
+  )
+  echo "workbench-cli: runs"
+}
+speaks "$(ls "$from"/workbench-cli-*)"
+
 case $(uname -s) in
 Darwin)
   WORKBENCH_DOWNLOAD_URL=$from sh "$here/install.sh"

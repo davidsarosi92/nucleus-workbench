@@ -2,6 +2,42 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## Unreleased
+
+- **Search a network** takes ranges of ports: `20130-20150`, or `201*` for
+  20100-20199.  Left empty, it is nucleus's own, 20035.  Until now it was 16
+  ports at most, each written out.
+- **The database you are in** is above the tables, where the server has several
+  (nucleus from 0.5.0, PostgreSQL): tap it for the others, each opened on a
+  page of its own with the same login.  The button beside it, and one beside a
+  saved connection, open the list of them all.
+- **On this computer**: the first page shows the nucleus servers that run here
+  and have no connection yet.  Ports 20030-20199 of this computer are asked,
+  without a login; not on phones.
+- `ALTER DATABASE` is among the words the editor offers.
+- **Build a query…** with the mouse: tables joined by their relations or by
+  drawing one column to another, columns ticked, summed, sorted and asked for;
+  the SQL is written meanwhile.
+- **The rows of two tables compared**, of one database or of two, whoever made
+  them, and one made like the other: **Compare its rows…** in a table's menu.
+- **Reports as PDF** of a notebook or a dashboard, with charts as drawings and
+  tables that go on from page to page; also regularly, by themselves.
+- **A result on a map**, by its latitude and longitude or its points, lines
+  and areas (PostGIS, MySQL, WKT, GeoJSON).  The world is drawn by the app
+  itself; streets come from OpenStreetMap, only if you ask for them.
+- **Step through…** a function, a procedure or a trigger written in PL/pgSQL,
+  on nucleus (from 0.5.0) and PostgreSQL: each statement with what the
+  variables held, forwards and backwards, into what it calls.  The run is
+  recorded and undone, so nothing waits and nothing stays.
+- **A command line**: `workbench-cli` exports, runs scripts, backs up and
+  restores, compares two databases or their rows, and applies migrations, for
+  scripts and CI (docs/command-line.md).
+- **Rename everywhere…**: a table or a column gets another name in the
+  functions, views, triggers and kept queries that speak of it as well; what
+  cannot be told for sure is pointed at, not touched.
+- **Find in every table…**: which tables have a text, in which columns, and
+  the rows.
+
 ## 0.6.1 — 2026-12-28
 
 - **nucleus 0.5.1 is the engine inside.**  A folder that was being written when

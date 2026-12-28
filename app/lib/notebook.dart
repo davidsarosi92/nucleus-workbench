@@ -19,8 +19,10 @@ import 'chart.dart';
 import 'core.dart';
 import 'editor.dart';
 import 'model.dart';
+import 'report.dart';
 import 'result_chart.dart';
 import 'status_bar.dart';
+import 'timed.dart';
 import 'ui.dart';
 import 'words.dart';
 
@@ -136,14 +138,14 @@ String notebookText(List<Cell> cells) =>
 
 /// The little Markdown that is drawn: headings, lists, blocks, and in a line
 /// bold, italic and code. What it does not know is shown as it is written.
-enum _Mark { heading, item, code, line }
+enum Mark { heading, item, code, line }
 
-typedef _Line = ({_Mark mark, int level, String text});
+typedef MarkLine = ({Mark mark, int level, String text});
 
-List<_Line> _linesOf(String text) {
-  final out = <_Line>[], now = <String>[];
+List<MarkLine> markLines(String text) {
+  final out = <MarkLine>[], now = <String>[];
   void done() {
-    if (now.isNotEmpty) out.add((mark: _Mark.line, level: 0, text: now.join(' ')));
+    if (now.isNotEmpty) out.add((mark: Mark.line, level: 0, text: now.join(' ')));
     now.clear();
   }
 
@@ -154,24 +156,24 @@ List<_Line> _linesOf(String text) {
       if (code == null) {
         code = [];
       } else {
-        out.add((mark: _Mark.code, level: 0, text: code.join('\n')));
+        out.add((mark: Mark.code, level: 0, text: code.join('\n')));
         code = null;
       }
     } else if (code != null) {
       code.add(l);
     } else if (RegExp(r'^(#{1,4}) +(.*)$').firstMatch(l) case final m?) {
       done();
-      out.add((mark: _Mark.heading, level: m[1]!.length, text: m[2]!));
+      out.add((mark: Mark.heading, level: m[1]!.length, text: m[2]!));
     } else if (RegExp(r'^\s*[-*] +(.*)$').firstMatch(l) case final m?) {
       done();
-      out.add((mark: _Mark.item, level: 0, text: m[1]!));
+      out.add((mark: Mark.item, level: 0, text: m[1]!));
     } else if (l.trim().isEmpty) {
       done();
     } else {
       now.add(l.trim());
     }
   }
-  if (code != null) out.add((mark: _Mark.code, level: 0, text: code.join('\n')));
+  if (code != null) out.add((mark: Mark.code, level: 0, text: code.join('\n')));
   done();
   return out;
 }
@@ -179,7 +181,7 @@ List<_Line> _linesOf(String text) {
 final _inline = RegExp(r'\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`');
 
 /// The pieces of a line: `b`, `i`, `c`, or nothing special.
-Iterable<(String, String)> _pieces(String line) sync* {
+Iterable<(String, String)> markPieces(String line) sync* {
   var at = 0;
   for (final m in _inline.allMatches(line)) {
     if (m.start > at) yield ('', line.substring(at, m.start));
@@ -201,7 +203,7 @@ class _Words extends StatelessWidget {
       TextSpan(
         style: style,
         children: [
-          for (final (k, p) in _pieces(s))
+          for (final (k, p) in markPieces(s))
             TextSpan(
               text: p,
               style: switch (k) {
@@ -217,20 +219,20 @@ class _Words extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final l in _linesOf(text))
+        for (final l in markLines(text))
           Padding(
-            padding: EdgeInsets.only(top: l.mark == _Mark.heading ? 10 : 3, bottom: 3),
+            padding: EdgeInsets.only(top: l.mark == Mark.heading ? 10 : 3, bottom: 3),
             child: switch (l.mark) {
-              _Mark.heading => line(l.text, [t.headlineSmall, t.titleLarge, t.titleMedium, t.titleSmall][l.level - 1]),
-              _Mark.item => Row(
+              Mark.heading => line(l.text, [t.headlineSmall, t.titleLarge, t.titleMedium, t.titleSmall][l.level - 1]),
+              Mark.item => Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text('  •  '),
                   Expanded(child: line(l.text)),
                 ],
               ),
-              _Mark.code => Text(l.text, style: code),
-              _Mark.line => line(l.text),
+              Mark.code => Text(l.text, style: code),
+              Mark.line => line(l.text),
             },
           ),
       ],
@@ -304,7 +306,7 @@ String notebookHtml(String title, List<Cell> cells) {
     'small,.null{color:#59636e}svg{max-width:100%;height:auto}\n</style></head><body>\n',
   );
   String line(String s) => [
-    for (final (k, p) in _pieces(s))
+    for (final (k, p) in markPieces(s))
       switch (k) {
         'b' => '<strong>${e.convert(p)}</strong>',
         'i' => '<em>${e.convert(p)}</em>',
@@ -314,12 +316,12 @@ String notebookHtml(String title, List<Cell> cells) {
   ].join();
   for (final c in cells) {
     if (!c.sql) {
-      for (final l in _linesOf(c.text.text)) {
+      for (final l in markLines(c.text.text)) {
         b.writeln(switch (l.mark) {
-          _Mark.heading => '<h${l.level}>${line(l.text)}</h${l.level}>',
-          _Mark.item => '<ul><li>${line(l.text)}</li></ul>',
-          _Mark.code => '<pre>${e.convert(l.text)}</pre>',
-          _Mark.line => '<p>${line(l.text)}</p>',
+          Mark.heading => '<h${l.level}>${line(l.text)}</h${l.level}>',
+          Mark.item => '<ul><li>${line(l.text)}</li></ul>',
+          Mark.code => '<pre>${e.convert(l.text)}</pre>',
+          Mark.line => '<p>${line(l.text)}</p>',
         });
       }
       continue;
@@ -569,7 +571,7 @@ class NotebookPageState extends State<NotebookPage> {
   }
 
   Future<void> _export() async {
-    final name = title.replaceFirst(RegExp(r'\.md$'), '');
+    final name = _name;
     final place = await getSaveLocation(
       initialDirectory: widget.app.export.folder,
       suggestedName: '$name.html',
@@ -584,6 +586,17 @@ class NotebookPageState extends State<NotebookPage> {
     } on FileSystemException catch (e) {
       if (mounted) fail(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
     }
+  }
+
+  String get _name => title.replaceFirst(RegExp(r'\.md$'), '');
+
+  Future<void> _report() =>
+      askReport(context, widget.app, w, _name, (statements) => notebookParts(cells, statements: statements));
+
+  /// Of its file, as it is then.
+  Future<void> _regularly() async {
+    if ((edited || path == null) && !await save() || !mounted) return;
+    await TimedForm.ask(context, widget.app, w, report: path, name: _name);
   }
 
   Future<bool> _leave() async {
@@ -740,6 +753,8 @@ class NotebookPageState extends State<NotebookPage> {
               itemBuilder: (_) => [
                 PopupMenuItem(value: () => save(as: true), child: Text(tr('Save as…'))),
                 PopupMenuItem(value: _export, child: Text(tr('Save as a page, with its results…'))),
+                PopupMenuItem(value: _report, child: Text(tr('Save as PDF, with its results…'))),
+                PopupMenuItem(value: _regularly, child: Text(tr('Make a report regularly…'))),
               ],
             ),
           ],

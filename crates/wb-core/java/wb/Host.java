@@ -133,6 +133,7 @@ public final class Host {
                 }
                 case 'Q' -> work.add(new Object[] {'Q', in.readLong(), text()});
                 case 'T' -> work.add(new Object[] {'T'});
+                case 'W' -> work.add(new Object[] {'W'});
                 case 'S' -> work.add(new Object[] {'S', text()});
                 case 'F', 'X' -> steps.add((char) op);
                 case 'K' -> {
@@ -236,6 +237,7 @@ public final class Host {
                             done("", 0);
                         }
                         case 'Q' -> run((long) w[1], (String) w[2]);
+                        case 'W' -> said();
                         default -> catalog();
                     }
                 } catch (IOException e) {
@@ -358,6 +360,7 @@ public final class Host {
                     }
                 }
             } finally {
+                keep(s);
                 synchronized (running) {
                     statement = null;
                     number = -1;
@@ -385,6 +388,31 @@ public final class Host {
                 connection.setAutoCommit(true);
             }
         }
+    }
+
+    /** What the database said beside its results, until it is asked for. */
+    private final List<String> said = new ArrayList<>();
+    private long saidLetters;
+
+    private void keep(Statement s) {
+        try {
+            for (SQLWarning w = s.getWarnings(); w != null; w = w.getNextWarning()) {
+                String m = w.getMessage();
+                if (m == null || said.size() >= 10_000 || saidLetters + m.length() > 8 << 20) continue;
+                said.add(m);
+                saidLetters += m.length();
+            }
+        } catch (Throwable t) { // beside the result: it is not worth losing that for
+        }
+    }
+
+    private void said() throws IOException {
+        Frame f = new Frame();
+        f.number(said.size());
+        for (String s : said) f.text(s);
+        said.clear();
+        saidLetters = 0;
+        f.send('W');
     }
 
     // -------------------------------------------------------------- results

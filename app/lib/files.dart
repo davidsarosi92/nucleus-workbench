@@ -241,7 +241,7 @@ Future<void> savePicture(
 ) async {
   final place = await getSaveLocation(
     initialDirectory: app.export.folder,
-    suggestedName: '${title.replaceAll(RegExp(r'[<>:"/\\|?*]+'), '-')}.$kind',
+    suggestedName: '${plainName(title)}.$kind',
     acceptedTypeGroups: [
       XTypeGroup(label: kind.toUpperCase(), extensions: [kind]),
     ],

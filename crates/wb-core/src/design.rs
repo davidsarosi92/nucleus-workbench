@@ -19,6 +19,7 @@ use crate::store::ColumnInfo;
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Nucleus,
+    #[serde(alias = "postgresql")]
     Postgres,
     Mysql,
     Mariadb,
@@ -1108,6 +1109,16 @@ impl Writer<'_> {
         self.put(format!("EXEC sp_rename N{}, N{}{what}", self.text(path), self.text(to)));
     }
 
+    fn rename_table(&mut self, was: &str, to: &str) {
+        if self.kind == Kind::Sqlserver {
+            let path = self.syntax.quoted(was);
+            self.sp_rename(&path, to, "");
+        } else {
+            let n = self.n(to);
+            self.alter(was, &format!("RENAME TO {n}"));
+        }
+    }
+
     fn rename_column(&mut self, table: &str, from: &str, to: &str) {
         if self.kind == Kind::Sqlserver {
             let path = format!("{}.{}", self.syntax.quoted(table), self.syntax.quoted(from));
@@ -1371,12 +1382,8 @@ impl Writer<'_> {
             if self.kind.mysql() {
                 let n = self.n(t);
                 self.alter(was, &format!("RENAME TO {n}"));
-            } else if old != new && self.kind == Kind::Sqlserver {
-                let path = self.syntax.quoted(was);
-                self.sp_rename(&path, new, "");
             } else if old != new {
-                let n = self.n(new);
-                self.alter(was, &format!("RENAME TO {n}"));
+                self.rename_table(was, new);
             }
             if from != to {
                 let (s, now) = (self.n(to), beside(was, new));
@@ -1660,6 +1667,17 @@ pub fn script(
         (None, None) => {}
     }
     Ok(w.out)
+}
+
+/// The statements that give a table, or a column of it, another name.
+pub fn rename(kind: Kind, syntax: &Syntax, table: &str, column: &str, to: &str) -> Vec<String> {
+    let mut w = Writer { kind, syntax, out: Script::default() };
+    if column.is_empty() {
+        w.rename_table(table, to)
+    } else {
+        w.rename_column(table, column, to)
+    }
+    w.out.statements
 }
 
 /// How far it got.

@@ -15,7 +15,9 @@ import 'chart.dart';
 import 'core.dart';
 import 'model.dart';
 import 'notebook.dart' show AnswerRows, CellAnswer;
+import 'report.dart';
 import 'result_chart.dart';
+import 'timed.dart';
 import 'ui.dart';
 import 'words.dart';
 
@@ -449,6 +451,27 @@ class DashboardPageState extends State<DashboardPage> {
                   (3600, tr('hour')),
                 ])
                   PopupMenuItem(value: s, child: Text(words)),
+              ],
+            ),
+          if (b != null && b.tiles.isNotEmpty)
+            PopupMenuButton<VoidCallback>(
+              tooltip: tr('More'),
+              onSelected: (f) => f(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: () => askReport(
+                    context,
+                    widget.app,
+                    w,
+                    '${tr('Dashboard')} ${w.title}',
+                    (statements) => boardParts(b, statements: statements),
+                  ),
+                  child: Text(tr('Save as PDF…')),
+                ),
+                PopupMenuItem(
+                  value: () => TimedForm.ask(context, widget.app, w, report: '', name: '${tr('Dashboard')} ${w.title}'),
+                  child: Text(tr('Make a report regularly…')),
+                ),
               ],
             ),
           const SizedBox(width: 8),

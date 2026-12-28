@@ -1,0 +1,49 @@
+workbench-cli: the nucleus workbench for scripts and CI
+
+  connections                       those saved in the workbench
+  export  <db> <sql> | -f <file>    a query's rows, to -o <file> or the output
+            --as csv|tsv|json|jsonl|xlsx|sql   (else by the file's name; csv)
+            --table <name>          the table of --as sql
+            --param <name>=<value>  for :name in the query; may be repeated
+            --no-header             without the columns' names
+            --show-private          also what is hidden, where the saved
+                                    connection has columns marked as private
+  run     <db> <file.sql>           a script: all of it or nothing, where the
+                                    database can
+            --go-on                 each statement by itself, past those that fail
+  backup  <db> -o <file.sql[.gz]>   its tables as a script
+            --schema <name>         may be repeated; else the current one
+            --table <name>          only these; may be repeated
+            --only structure|rows
+  restore <db> <file>               a backup loaded
+            --there stop|skip|add|replace   a table that is there already (stop)
+  compare <from> <to>               the tables of two databases
+            --schema, --to-schema <name>
+            --table <name>          only these; may be repeated
+            -o <file.sql>           what would make <to> like <from>
+  rows    <from> <to> <table>       the rows of a table in both
+            --to-table <name>       if it is called otherwise in <to>
+            --schema, --to-schema <name>
+            --key <column>          what a row is known by, else its primary key
+            --leave <column>        may differ; both may be repeated
+            -o <file.sql>           what would make <to> like <from>
+  migrate <db> <folder>             which files of the folder are not applied yet
+            --apply                 applies them, in the order of their names
+            --schema <name>
+
+<db> is one of
+  a name                            of a connection saved in the workbench
+  nucleus://user@host:port/database   with ?tls=true|false, ?ca=<file.pem>
+  jdbc:…                            with --driver <file.jar>, or one added before
+  a folder                          of a nucleus without a server
+  env:NAME                          any of these, in the variable NAME
+
+Passwords: in WORKBENCH_PASSWORD (WORKBENCH_USER for jdbc:), or in the address
+that env: names.  WORKBENCH_PASSWORD_TO and WORKBENCH_USER_TO are for <to>,
+where it has others.
+
+  --json      what is told, as JSON
+  --yes       writes to a connection marked as production, too
+
+It ends with 0; with 1 if the two differ, or a migration waits; with 2 if it
+could not be done.
