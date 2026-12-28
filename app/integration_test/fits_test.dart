@@ -53,10 +53,11 @@ import 'package:workbench/words.dart';
 
 import 'support.dart';
 
-const sizes = [
+final sizes = [
   Size(320, 568), // the smallest phone
   Size(390, 780),
-  Size(780, 350), // a phone on its side; but on macOS a menu takes 40 of it
+  // A phone on its side; as low on macOS as a menu in the window leaves it.
+  Size(780, Platform.isMacOS ? 350 : 390),
   Size(480, 420), // the smallest window
   Size(700, 480), // letters are a little higher on other systems
   Size(800, 600),
