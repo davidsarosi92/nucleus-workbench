@@ -747,7 +747,7 @@ class ResultMapState extends State<ResultMap> {
   }
 
   Widget _map(Size size, ChartInk ink, ColorScheme c, List<String> notes) {
-    final over = _over, chosen = this.chosen;
+    final over = _over, chosen = this.chosen, low = size.height < 130;
     Widget box(Widget child, {EdgeInsets pad = const EdgeInsets.all(8)}) => Material(
       color: c.surfaceContainerHigh,
       elevation: 2,
@@ -803,7 +803,9 @@ class ResultMapState extends State<ResultMap> {
             top: 8,
             child: box(
               pad: EdgeInsets.zero,
-              Column(
+              Flex(
+                // Beside each other where there is no height for three.
+                direction: low ? Axis.horizontal : Axis.vertical,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final (icon, name, go) in [
@@ -826,7 +828,10 @@ class ResultMapState extends State<ResultMap> {
               left: 8,
               top: 8,
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: max(80, size.width - 70), maxHeight: max(40, size.height - 60)),
+                constraints: BoxConstraints(
+                  maxWidth: max(80, size.width - (low ? 140 : 70)),
+                  maxHeight: max(40, size.height - 60),
+                ),
                 child: box(
                   SingleChildScrollView(
                     child: Wrap(
