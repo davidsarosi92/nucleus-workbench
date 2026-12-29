@@ -33,7 +33,11 @@ stays() { # what, command…
 speaks() { # its archive
   local at out
   at=$(mktemp -d)
-  case $1 in *.zip) unzip -q "$1" -d "$at" ;; *) tar -xzf "$1" -C "$at" ;; esac
+  case $1 in
+  # Windows's own tar reads it; Git's shell there has no unzip.
+  *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$(cygpath -w "$1")" -C "$(cygpath -w "$at")" ;;
+  *) tar -xzf "$1" -C "$at" ;;
+  esac
   (
     cd "$at"
     mkdir db
