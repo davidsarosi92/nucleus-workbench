@@ -149,6 +149,22 @@ fn tls(files: &Certificates) -> Result<nucleus_tls_client::ClientTls, Failure> {
     }
 }
 
+/// The engine on a folder. A program being started holds this one's files
+/// for about a millisecond, so a folder just let go of can still look in
+/// use: it is asked for again before that is believed.
+fn open_engine(place: &str, options: &str) -> Result<nucleus_embedded::Database, String> {
+    let mut tries = 0;
+    loop {
+        match nucleus_embedded::Database::open(place, options) {
+            Err(e) if tries < 10 && e.contains("in use by another process") => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            other => return other,
+        }
+    }
+}
+
 impl Nucleus {
     /// `tunnel`: leads to `host` and `port`.
     #[allow(clippy::too_many_arguments)]
@@ -265,7 +281,7 @@ impl Nucleus {
                 None => {
                     let memory = path.starts_with(nucleus_embedded::MEMORY);
                     let place = if memory { nucleus_embedded::MEMORY } else { path };
-                    let d = nucleus_embedded::Database::open(place, options);
+                    let d = open_engine(place, options);
                     let d = Arc::new(d.map_err(Failure::new)?);
                     open.insert(path.into(), Arc::downgrade(&d));
                     d
@@ -304,7 +320,7 @@ impl Nucleus {
     }
 
     pub fn local(path: &str, options: &str) -> Result<Self, Failure> {
-        let db = nucleus_embedded::Database::open(path, options).map_err(Failure::new)?;
+        let db = open_engine(path, options).map_err(Failure::new)?;
         Self::session(Arc::new(db), "nucleus")
     }
 

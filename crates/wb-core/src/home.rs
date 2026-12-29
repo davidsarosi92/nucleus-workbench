@@ -135,7 +135,8 @@ impl Home {
         crate::library::private_dir(data)
             .and_then(|()| crate::library::private_dir(&path))
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut db = Nucleus::local(&path.to_string_lossy(), "cache=8MB").map_err(|e| e.message)?;
+        let mut db =
+            Nucleus::local(&path.to_string_lossy(), "cache=8MB,checkpoint=16MB").map_err(|e| e.message)?;
         for sql in [
             "CREATE TABLE IF NOT EXISTS connections (id text PRIMARY KEY, name text NOT NULL, \
              favourite boolean NOT NULL, target text NOT NULL, last_used timestamptz)",

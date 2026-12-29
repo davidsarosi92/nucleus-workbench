@@ -214,7 +214,8 @@ impl Kind {
                 Self::Postgres | Self::Oracle => vec!["view", "materialized"],
                 _ => vec!["view"],
             },
-            plan_schemas: self != Self::Nucleus,
+            // SQL Server has them, but a session of its driver stays in one.
+            plan_schemas: !matches!(self, Self::Nucleus | Self::Sqlserver),
             objects: crate::objects::sorts(self),
             routines: crate::routines::abilities(self),
             schedules: crate::schedules::abilities(self),

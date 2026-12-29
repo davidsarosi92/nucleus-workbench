@@ -169,11 +169,26 @@ fn bounds(checks: &[design::Check], column: &str) -> Bounds {
             .map(|s| &c.expression[s])
             .filter(|w| !w.trim().is_empty() && !matches!(*w, "(" | ")"))
             .collect();
+        let name = |w: &str| w.trim_matches(['"', '`', '[', ']']).eq_ignore_ascii_case(column);
+        // SQL Server keeps `kind IN ('a', 'b')` as `[kind]='b' OR [kind]='a'`.
+        let one_of: Option<Vec<String>> = words
+            .split(|w| w.eq_ignore_ascii_case("or"))
+            .map(|part| part.iter().copied().filter(|w| !matches!(*w, "[" | "]")).collect::<Vec<_>>())
+            .map(|part| match &part[..] {
+                [n, "=", t] | [n, "=", "N" | "n", t] if name(n) => {
+                    Some(t.strip_prefix('\'')?.strip_suffix('\'')?.replace("''", "'"))
+                }
+                _ => None,
+            })
+            .collect();
+        if let Some(texts) = one_of {
+            out.among = texts;
+            continue;
+        }
         // Either may hold: neither can be counted on.
         if words.iter().any(|w| w.eq_ignore_ascii_case("or") || w.eq_ignore_ascii_case("not")) {
             continue;
         }
-        let name = |w: &str| w.trim_matches(['"', '`', '[', ']']).eq_ignore_ascii_case(column);
         let number = |at: usize| -> Option<f64> {
             let (sign, at) = if words.get(at) == Some(&"-") { (-1.0, at + 1) } else { (1.0, at) };
             words.get(at)?.trim_matches('\'').parse::<f64>().ok().map(|n| n * sign)
@@ -760,6 +775,9 @@ mod tests {
         assert_eq!(bounds(&check("[kind] IN ('x', 'y') AND n > 1"), "kind").among, ["x", "y"]);
         let pg = "((kind)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))";
         assert_eq!(bounds(&check(pg), "kind").among, ["a", "b"]);
+        let ms = "([kind]='b' OR [kind]=N'it''s')";
+        assert_eq!(bounds(&check(ms), "kind").among, ["b", "it's"]);
+        assert_eq!(bounds(&check("kind = 'a' OR other = 'b'"), "kind"), Bounds::default());
         assert_eq!(bounds(&check("n > 1 OR m > 2"), "n"), Bounds::default());
         assert_eq!(bounds(&check("m > n AND n < 4"), "n").high, Some(4.0));
         assert_eq!(listed("enum('new','sent')"), ["new", "sent"]);

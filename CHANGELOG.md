@@ -2,8 +2,12 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
-## Unreleased
+## 0.7.0 — 2026-12-29
 
+- **nucleus 0.5.2 is the engine inside.**  A full disk no longer takes a scratch
+  database, a folder or the app's own store with it: the write that found no
+  room fails, reading goes on.  The app's own store keeps 16 MB of log, where it
+  could grow to 1 GB.
 - **Search a network** takes ranges of ports: `20130-20150`, or `201*` for
   20100-20199.  Left empty, it is nucleus's own, 20035.  Until now it was 16
   ports at most, each written out.
@@ -14,7 +18,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 - **On this computer**: the first page shows the nucleus servers that run here
   and have no connection yet.  Ports 20030-20199 of this computer are asked,
   without a login; not on phones.
-- `ALTER DATABASE` is among the words the editor offers.
+- `ALTER DATABASE` and `CHECKPOINT` (nucleus from 0.5.2, PostgreSQL, SQL Server)
+  are among the words the editor offers.
 - **Build a query…** with the mouse: tables joined by their relations or by
   drawing one column to another, columns ticked, summed, sorted and asked for;
   the SQL is written meanwhile.
@@ -37,6 +42,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   cannot be told for sure is pointed at, not touched.
 - **Find in every table…**: which tables have a text, in which columns, and
   the rows.
+- On SQL Server the page of users and roles, the check of a table's dates, and
+  test data for a column that is one of a few texts did not work.
 
 ## 0.6.1 — 2026-12-28
 

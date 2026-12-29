@@ -82,6 +82,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "BEGIN",
     "COMMIT",
     "ROLLBACK",
+    "CHECKPOINT",
     "count(*)",
     "sum(",
     "avg(",

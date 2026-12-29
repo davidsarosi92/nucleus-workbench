@@ -69,8 +69,12 @@ fn short(n: f64) -> String {
 }
 
 /// How a day is written there.
-fn day(syntax: &Syntax, d: &str) -> String {
-    if syntax.text_dates { format!("'{d}'") } else { format!("DATE '{d}'") }
+fn day(kind: Option<Kind>, syntax: &Syntax, d: &str) -> String {
+    match kind {
+        Some(Kind::Sqlserver) => format!("CAST('{d}' AS date)"),
+        _ if syntax.text_dates => format!("'{d}'"),
+        _ => format!("DATE '{d}'"),
+    }
 }
 
 struct Column<'a> {
@@ -226,7 +230,7 @@ fn column(
         }
         "date" | "timestamp" | "timestamptz" => {
             let (a, b) = ("1900-01-01", crate::seed::day(today + 366 * 5));
-            let f = format!("({n} < {} OR {n} > {})", day(syntax, a), day(syntax, &b));
+            let f = format!("({n} < {} OR {n} > {})", day(kind, syntax, a), day(kind, syntax, &b));
             let r = counts(s, &format!("SELECT count(*) FROM {from} WHERE {f}"))?;
             if count(&r[0]) > 0 {
                 out.push(c.found(Oddity::Day, count(&r[0]), format!("{a} … {b}"), &f));
