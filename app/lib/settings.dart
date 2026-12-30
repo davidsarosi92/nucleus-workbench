@@ -59,8 +59,14 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  late final _all = [
+    ...settings.take(settings.length - 1),
+    for (final x in widget.app.extensions) ...x.settings,
+    settings.last,
+  ];
+
   /// Null: the first; in a narrow window, the tree itself.
-  late Category? _chosen = settings.where((c) => c.name == widget.at).firstOrNull;
+  late Category? _chosen = _all.where((c) => c.name == widget.at).firstOrNull;
   final _closed = <Category>{};
 
   static Category _first(List<Category> all) => all.first.page != null ? all.first : _first(all.first.under);
@@ -93,13 +99,13 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 700;
-    final chosen = _chosen ?? (narrow ? null : _first(settings));
+    final chosen = _chosen ?? (narrow ? null : _first(_all));
     final tree = ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
         Material(
           type: MaterialType.transparency,
-          child: Column(children: _tree(settings, chosen, 0)),
+          child: Column(children: _tree(_all, chosen, 0)),
         ),
       ],
     );

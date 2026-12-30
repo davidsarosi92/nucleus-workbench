@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import 'closing.dart';
@@ -18,6 +19,7 @@ import 'diagram.dart';
 import 'editor.dart';
 import 'editing.dart';
 import 'export.dart';
+import 'extension.dart';
 import 'files.dart';
 import 'finding.dart';
 import 'grid.dart';
@@ -50,7 +52,8 @@ import 'ui.dart';
 void main() => runApp(const WorkbenchApp());
 
 class WorkbenchApp extends StatelessWidget {
-  const WorkbenchApp({super.key});
+  const WorkbenchApp({this.extensions = const [], super.key});
+  final List<Extension> extensions;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -64,22 +67,39 @@ class WorkbenchApp extends StatelessWidget {
       locale: Locale(language.value),
       supportedLocales: [for (final l in languages.keys) Locale(l)],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: const Home(),
+      home: Home(extensions: extensions),
     ),
   );
 }
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  const Home({this.extensions = const [], super.key});
+  final List<Extension> extensions;
 
   @override
   State<Home> createState() => HomeState();
 }
 
 class HomeState extends State<Home> {
-  final app = AppState();
+  late final app = AppState(extensions: widget.extensions);
   late final AppLifecycleListener _life;
   bool _leaving = false;
+
+  /// macOS says here that the window is to be closed; elsewhere that is asked
+  /// as the app's end.
+  static const _window = MethodChannel('workbench/window');
+
+  /// The window is to be closed: does an extension keep the app?
+  Future<bool> stays() async {
+    for (final x in app.extensions) {
+      try {
+        if (await x.stays(app)) return true;
+      } catch (_) {
+        // One that fails keeps nobody in.
+      }
+    }
+    return false;
+  }
 
   /// May the app end? Asked before it does.
   Future<AppExitResponse> leave() async {
@@ -97,7 +117,11 @@ class HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onExitRequested: leave, onHide: app.keepPages);
+    _life = AppLifecycleListener(
+      onExitRequested: () async => !Platform.isMacOS && await stays() ? AppExitResponse.cancel : await leave(),
+      onHide: app.keepPages,
+    );
+    _window.setMethodCallHandler((call) async => call.method == 'close' && await stays());
     app.leave = () async => await leave() == AppExitResponse.exit;
     app.tell = (text) => mounted ? say(context, text) : null;
     app.fail = (why) => mounted ? fail(context, why) : null;
@@ -122,7 +146,16 @@ class HomeState extends State<Home> {
   }
 
   Future<void> _start() async {
+    moreWords.addAll(app.extensions.map((x) => x.words));
     await app.load();
+    for (final x in app.extensions) {
+      if (!mounted) return;
+      try {
+        await x.start(app);
+      } catch (e) {
+        app.fail?.call('$e');
+      }
+    }
     if (mounted) await app.restore();
     if (mounted) unawaited(app.updates.start());
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
@@ -145,6 +178,11 @@ class HomeState extends State<Home> {
 
   @override
   void dispose() {
+    _window.setMethodCallHandler(null);
+    moreWords.clear();
+    for (final x in app.extensions) {
+      x.stop();
+    }
     _life.dispose();
     app.dispose();
     super.dispose();

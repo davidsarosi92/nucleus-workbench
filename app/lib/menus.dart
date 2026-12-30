@@ -41,7 +41,8 @@ import 'timed.dart';
 import 'watch.dart';
 import 'words.dart';
 
-typedef _Item = ({String label, VoidCallback? run, SingleActivator? keys});
+/// Null for `run`: not now.
+typedef Command = ({String label, VoidCallback? run, SingleActivator? keys});
 
 class Menus extends StatelessWidget {
   const Menus(this.app, {super.key, required this.child});
@@ -69,15 +70,25 @@ class Menus extends StatelessWidget {
   }
 
   /// The app's own: on macOS in the menu of its name, as is usual there.
-  List<_Item> _own(BuildContext context) => [
+  List<Command> _own(BuildContext context) => [
     if (hasAgents) (label: tr('AI agents…'), run: () => AgentsPage.show(context, app), keys: null),
     (label: tr('About and updates…'), run: () => SettingsPage.show(context, app, at: 'About'), keys: null),
     (label: tr('Settings…'), run: () => SettingsPage.show(context, app), keys: _keys(LogicalKeyboardKey.comma)),
   ];
 
-  /// Groups, with lines between them.
-  Map<String, List<List<_Item>>> _menus(BuildContext context, Workspace? w) {
-    _Item item(String label, VoidCallback run, {bool on = true, SingleActivator? keys}) =>
+  /// Groups, with lines between them; last in each what the extensions add.
+  Map<String, List<List<Command>>> _menus(BuildContext context, Workspace? w) {
+    final all = _base(context, w);
+    for (final x in app.extensions) {
+      for (final MapEntry(:key, :value) in x.commands(context, app).entries) {
+        if (value.isNotEmpty) (all[key] ??= []).add(value);
+      }
+    }
+    return all;
+  }
+
+  Map<String, List<List<Command>>> _base(BuildContext context, Workspace? w) {
+    Command item(String label, VoidCallback run, {bool on = true, SingleActivator? keys}) =>
         (label: label, run: on ? run : null, keys: keys);
     final idle = w != null && !w.running;
     final result = w != null && w.hasResult && w.job == null;
@@ -306,7 +317,7 @@ class Menus extends StatelessWidget {
     builder: (context, _) {
       final menus = _menus(context, app.active);
       if (Platform.isMacOS) {
-        PlatformMenuItem item(_Item i) => PlatformMenuItem(label: i.label, onSelected: i.run, shortcut: i.keys);
+        PlatformMenuItem item(Command i) => PlatformMenuItem(label: i.label, onSelected: i.run, shortcut: i.keys);
         return PlatformMenuBar(
           menus: [
             PlatformMenu(

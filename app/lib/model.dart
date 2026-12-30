@@ -17,6 +17,7 @@ import 'core.dart';
 import 'map.dart' show MapPlan;
 import 'result_chart.dart' show ChartPlan;
 import 'editor.dart';
+import 'extension.dart';
 import 'cells.dart';
 import 'edits.dart';
 import 'ollama.dart';
@@ -299,6 +300,11 @@ final themeMode = ValueNotifier(ThemeMode.system);
 typedef Reached = ({Workspace? page, Map<String, dynamic>? error});
 
 class AppState extends ChangeNotifier {
+  AppState({this.extensions = const []});
+
+  /// What an app built on this one adds.
+  final List<Extension> extensions;
+
   final List<Workspace> open = [];
 
   /// The one shown; null: the list of connections.

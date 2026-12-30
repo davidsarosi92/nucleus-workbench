@@ -2,6 +2,8 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate {
+  private var channel: FlutterMethodChannel?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -16,15 +18,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.setFrameAutosaveName("main")
 
     self.delegate = self
+    channel = FlutterMethodChannel(
+      name: "workbench/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
   }
 
-  /// Its closing ends the app, which may ask first: the window stays till then.
+  /// Its closing ends the app, unless that goes on without it. The app may
+  /// ask first: the window stays till then.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    NSApp.terminate(nil)
+    channel?.invokeMethod("close", arguments: nil) { stays in
+      if stays as? Bool != true { NSApp.terminate(nil) }
+    }
     return false
   }
 }

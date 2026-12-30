@@ -25,14 +25,23 @@ final language = ValueNotifier('en');
 Map<String, String> _words = const {};
 final _read = <String, Map<String, String>>{'en': const {}};
 
+/// Where more texts come from, by language: what extensions say.
+final moreWords = <Future<Map<String, String>> Function(String language)>[];
+
 /// Speaks another language from now on.
 Future<void> speak(String to) async {
   final known = languages.containsKey(to) ? to : 'en';
-  _words = _read[known] ??= {
+  var words = _read[known] ??= {
     for (final MapEntry(:key, :value)
         in (jsonDecode(await ours.loadString('assets/words/$known.json')) as Map<String, dynamic>).entries)
       key: value as String,
   };
+  if (known != 'en') {
+    for (final more in moreWords) {
+      words = {...await more(known), ...words};
+    }
+  }
+  _words = words;
   language.value = known;
   // Everything in sight is said anew, and keeps its state.
   void renew(Element e) {

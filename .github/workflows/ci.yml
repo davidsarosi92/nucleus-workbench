@@ -154,6 +154,7 @@ jobs:
           cd example
           flutter create --platforms=linux .
           xvfb-run -a flutter test integration_test/inside_test.dart -d linux
+          xvfb-run -a flutter test integration_test/extension_test.dart -d linux
       - if: runner.os != 'Linux'
         shell: bash
         run: |
@@ -170,3 +171,4 @@ jobs:
           cd example
           flutter create --platforms=${{ matrix.device }} .
           flutter test integration_test/inside_test.dart -d ${{ matrix.device }}
+          flutter test integration_test/extension_test.dart -d ${{ matrix.device }}
