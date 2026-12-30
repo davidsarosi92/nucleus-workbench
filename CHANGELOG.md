@@ -2,6 +2,11 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## Unreleased
+
+- **nucleus 0.5.4 is the engine inside.**  `GET DIAGNOSTICS … = PG_CONTEXT` tells
+  the whole stack of calls in it, not only the innermost function.
+
 ## 0.7.0 — 2026-12-29
 
 - **nucleus 0.5.2 is the engine inside.**  A full disk no longer takes a scratch
