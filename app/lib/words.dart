@@ -7,8 +7,9 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+
+import 'assets.dart';
 
 /// The languages, each by its own name.
 const languages = {
@@ -29,7 +30,7 @@ Future<void> speak(String to) async {
   final known = languages.containsKey(to) ? to : 'en';
   _words = _read[known] ??= {
     for (final MapEntry(:key, :value)
-        in (jsonDecode(await rootBundle.loadString('assets/words/$known.json')) as Map<String, dynamic>).entries)
+        in (jsonDecode(await ours.loadString('assets/words/$known.json')) as Map<String, dynamic>).entries)
       key: value as String,
   };
   language.value = known;

@@ -15,9 +15,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'assets.dart';
 import 'chart.dart';
 import 'core.dart';
 import 'files.dart';
@@ -67,7 +67,7 @@ class World {
 
   static Future<World>? _read;
   static Future<World> read() => _read ??= () async {
-    final data = await rootBundle.load('assets/world.bin');
+    final data = await ours.load('assets/world.bin');
     final (rings, towns) = await compute(_parse, data);
     final (lands, lakes) = (<Drawn>[], <Drawn>[]);
     for (final (i, (lake, ring)) in rings.indexed) {

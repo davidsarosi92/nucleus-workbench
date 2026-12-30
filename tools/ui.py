@@ -22,6 +22,7 @@ RULES = [
     (r"\bsay\(context, (?:e\.message|why)\b", "fail: it is an error"),
     (r"Text\(tr\('(?:OK|Keep it|Stay|Leave it|Drop it|Change it)'\)\)", "the words in CONTRIBUTING.md"),
     (r"const Text\('OK'\)", "closeButton of ui.dart"),
+    (r"\brootBundle\b", "ours of assets.dart"),
 ]
 
 
@@ -54,6 +55,8 @@ def main():
             continue
         s = f.read_text()
         for pattern, instead in RULES:
+            if f.name == "assets.dart" and "rootBundle" in pattern:
+                continue
             for m in re.finditer(pattern, s):
                 wrong.append((f.name, s.count("\n", 0, m.start()) + 1, m[0], instead))
         # A dialog begins with the way back, and ends with what it is for.

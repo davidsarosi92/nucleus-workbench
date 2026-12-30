@@ -13,11 +13,11 @@ import 'dart:typed_data';
 import 'dart:ui' show Color, Offset, Rect, Size;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart' as ui;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart';
 
+import 'assets.dart';
 import 'chart.dart';
 import 'core.dart';
 import 'dashboard.dart';
@@ -160,7 +160,7 @@ Report reportOf(Workspace w, String title, List<Part> parts, {bool letter = fals
 Future<Uint8List> reportPdf(Report r) async {
   final fonts = [
     for (final f in const ['NotoSans-Regular', 'NotoSans-SemiBold', 'NotoSans-Italic', 'NotoSansMono-Regular'])
-      await rootBundle.load('assets/fonts/$f.ttf'),
+      await ours.load('assets/fonts/$f.ttf'),
   ];
   return _apart(r, fonts, tr('{0} of {1}', const ['{0}', '{1}']));
 }

@@ -1,0 +1,14 @@
+# The platforms' folders are made by `flutter create`.
+/android/
+/ios/
+/linux/
+/macos/
+/web/
+/windows/
+/test/
+/build/
+.dart_tool/
+.flutter-plugins-dependencies
+.metadata
+*.iml
+.idea/

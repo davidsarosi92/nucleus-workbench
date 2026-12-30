@@ -9,6 +9,8 @@ import 'dart:ui' as ui;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'assets.dart';
+
 /// The mark of the database a connection leads to. One more: a file of its
 /// JDBC name in `assets/logos`, and that name here.
 class DbMark extends StatelessWidget {
@@ -31,7 +33,7 @@ class DbMark extends StatelessWidget {
   static Future<void> ready() async {
     for (final name in _known) {
       if (_drawn.containsKey(name)) continue;
-      final got = await vg.loadPicture(SvgAssetLoader('assets/logos/$name.svg'), null);
+      final got = await vg.loadPicture(SvgAssetLoader('assets/logos/$name.svg', assetBundle: ours), null);
       _drawn[name] = (picture: got.picture, size: got.size);
     }
   }
@@ -59,6 +61,7 @@ class DbMark extends StatelessWidget {
     if (name == null) return Icon(Icons.storage_outlined, size: size, color: color);
     return SvgPicture.asset(
       'assets/logos/$name.svg',
+      bundle: ours,
       width: size,
       height: size,
       semanticsLabel: name,

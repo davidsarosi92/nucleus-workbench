@@ -137,7 +137,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev xvfb
       - run: flutter pub get --enforce-lockfile
-      - run: dart format -l 120 --output none --set-exit-if-changed lib hook integration_test test_driver
+      - run: dart format -l 120 --output none --set-exit-if-changed lib hook integration_test test_driver example/lib example/integration_test
       - run: flutter analyze
       - if: runner.os == 'Linux'
         run: |
@@ -150,6 +150,10 @@ jobs:
           xvfb-run -a flutter test integration_test/stepping_test.dart -d linux
           xvfb-run -a flutter test integration_test/fits_test.dart -d linux
           xvfb-run -a flutter test integration_test/looks_test.dart -d linux
+          # The app as a package of another one.
+          cd example
+          flutter create --platforms=linux .
+          xvfb-run -a flutter test integration_test/inside_test.dart -d linux
       - if: runner.os != 'Linux'
         shell: bash
         run: |
@@ -162,3 +166,7 @@ jobs:
           flutter test integration_test/stepping_test.dart -d ${{ matrix.device }}
           flutter test integration_test/fits_test.dart -d ${{ matrix.device }}
           flutter test integration_test/looks_test.dart -d ${{ matrix.device }}
+          # The app as a package of another one.
+          cd example
+          flutter create --platforms=${{ matrix.device }} .
+          flutter test integration_test/inside_test.dart -d ${{ matrix.device }}

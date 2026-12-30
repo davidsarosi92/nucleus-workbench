@@ -12,6 +12,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'agents.dart';
+import 'assets.dart';
 import 'core.dart';
 import 'databases.dart';
 import 'marks.dart';
@@ -174,7 +175,7 @@ class ConnectionsPage extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: Row(
                 children: [
-                  SvgPicture.asset('assets/workbench.svg', width: 44, height: 44),
+                  SvgPicture.asset('assets/workbench.svg', bundle: ours, width: 44, height: 44),
                   const SizedBox(width: 14),
                   Expanded(child: Text('nucleus workbench', style: t.textTheme.headlineSmall)),
                 ],

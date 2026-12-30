@@ -26,6 +26,7 @@
 | `crates/wb-mcp` | `workbench-mcp`, for agents that start a program: standard input and output handed to the gate |
 | `crates/wb-update` | `workbench-update`, which puts a new version in the app's place once that has ended |
 | `app` | the Flutter app; `hook/build.dart` builds the core for its target |
+| `app/example` | an app that has the workbench as a package; its test looks whether all is found from there |
 | `tools/icons.py` | the icons, from `app/assets/workbench.svg` |
 | `tools/ui.py` | the rules of the interface (`CONTRIBUTING.md`): the same buttons, messages and fields everywhere |
 | `tools/words.py` | the app's texts, and whether each language in `app/assets/words` has them all |
@@ -135,6 +136,9 @@ world in `assets/world.bin` (made by `tools/world.py`), and asks OpenStreetMap
 for streets only once the user said so; `stepping.dart`
 shows what `stepping.rs` recorded: a routine is replaced in a transaction by
 itself with a `RAISE NOTICE` before each statement, run, and rolled back;
+`assets.dart` finds the files that come with the app, also when another app has
+the workbench as a package: they are loaded through its `ours`, never through
+`rootBundle`;
 `rows.dart`
 asks for test data (`seed.rs`) and shows what `quality.rs` finds;
 `assistant.dart` is the only

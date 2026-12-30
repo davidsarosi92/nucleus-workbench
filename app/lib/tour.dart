@@ -4,9 +4,9 @@
 /// Nucleus shown step by step, on a scratch database.
 library;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'assets.dart';
 import 'model.dart';
 import 'words.dart';
 import 'ui.dart';
@@ -33,7 +33,7 @@ class Tour {
   TourStep get step => steps[at];
 
   static Future<void> start(AppState app) async {
-    final steps = readTour(await rootBundle.loadString('assets/tour.sql'));
+    final steps = readTour(await ours.loadString('assets/tour.sql'));
     final w = app.scratch('Tour');
     w.tour = Tour(steps);
     w.sql.text = steps.first.sql;

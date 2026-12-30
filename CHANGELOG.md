@@ -6,6 +6,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
 - **nucleus 0.5.4 is the engine inside.**  `GET DIAGNOSTICS … = PG_CONTEXT` tells
   the whole stack of calls in it, not only the innermost function.
+- **The app can be a package of another Flutter app**: its words, marks, map,
+  fonts and tour are found from there too (`app/example`).
 
 ## 0.7.0 — 2026-12-29
 
