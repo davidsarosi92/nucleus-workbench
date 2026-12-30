@@ -3160,6 +3160,7 @@ dependencies = [
 name = "wb-ffi"
 version = "0.7.0"
 dependencies = [
+ "ring",
  "serde",
  "serde_json",
  "wb-core",

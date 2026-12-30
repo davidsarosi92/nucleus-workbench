@@ -1948,5 +1948,8 @@
 "Where next": "Cómo seguir",
 "The catalog describes everything: nc_catalog.tables, columns, indexes, statements (what ran, how often, how long). DOCS.md has the whole reference; docs/llm.md the dialect in brief.": "El catálogo lo describe todo: nc_catalog.tables, columns, indexes, statements (qué se ejecutó, con qué frecuencia y cuánto tardó). DOCS.md contiene la referencia completa; docs/llm.md, el dialecto en resumen.",
 "The look of the report could not be had: {0}": "No se pudo obtener el aspecto del informe: {0}",
-"The logo is not a picture that can be read: it has to be PNG or JPEG.": "El logotipo no es una imagen legible: tiene que ser PNG o JPEG."
+"The logo is not a picture that can be read: it has to be PNG or JPEG.": "El logotipo no es una imagen legible: tiene que ser PNG o JPEG.",
+"Another version is being fetched.": "Se está descargando otra versión.",
+"{0} has no version yet that could take the place of this one.": "{0} aún no tiene una versión que pueda sustituir a esta.",
+"{0} {1} can take the place of this one.": "{0} {1} puede sustituir a esta versión."
 }

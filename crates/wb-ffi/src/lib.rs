@@ -94,11 +94,6 @@ fn guarded(opener: SharedOpener) -> SharedOpener {
     })
 }
 
-/// Whether this is a test, with a folder of its own.
-fn testing() -> bool {
-    DATA.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|d| d.1)
-}
-
 /// Runs a statement; how many rows it touched.
 fn exec(c: &Conn, sql: &str) -> Result<u64, String> {
     let r = c.run(sql, 1);
@@ -1374,8 +1369,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         "update_able" => update::able().err().into(),
         "update_finish" => update::finish().into(),
         "update_offer" => {
-            let key = testing().then(|| text("key").ok()).flatten();
-            json(&update::offer(text("news")?, key)?)
+            json(&update::offer(text("news")?, text("key").ok(), q["change"].as_bool() == Some(true))?)
         }
         "update_prepare" => {
             let package = serde_json::from_value(q["package"].clone()).map_err(|e| e.to_string())?;
@@ -1648,6 +1642,22 @@ mod tests {
         }
         call(json!({"op": "disconnect", "conn": c}));
         assert!(answer(&json!({"op": "conn", "conn": c})).is_err());
+    }
+
+    /// This very version is offered where another edition was asked for alone.
+    #[test]
+    fn an_edition_of_this_version_only_when_asked() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let k = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let text = json!({"version": update::VERSION, "files": {}}).to_string();
+        let news = json!({"text": text, "signature": hex(k.sign(text.as_bytes()).as_ref())}).to_string();
+        let mut q = json!({"op": "update_offer", "news": news, "key": hex(k.public_key().as_ref())});
+        assert_eq!(call(q.clone()), Value::Null);
+        q["change"] = true.into();
+        assert_eq!(call(q.clone())["version"], update::VERSION);
+        q["key"] = Value::Null;
+        assert!(answer(&q).is_err());
     }
 
     /// What ran just before counts, though the log has a thread of its own.

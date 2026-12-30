@@ -92,11 +92,13 @@ fn installer() -> Option<String> {
 }
 
 /// The newer version `news`, an `update.json`, tells of; none if it is this one or older.
-/// `key`: a test's, instead of the workbench's.
-pub fn offer(news: &str, key: Option<&str>) -> Result<Option<Offer>, String> {
+/// `key`: of an app built on the workbench, instead of the workbench's: one
+/// or the other, never both. `change`: the user asked for another edition in
+/// this one's place, which may be of the same version; an older one never is.
+pub fn offer(news: &str, key: Option<&str>, change: bool) -> Result<Option<Offer>, String> {
     let s: Signed = serde_json::from_str(news).map_err(|e| e.to_string())?;
     let signature = unhex(&s.signature).ok_or("its signature is not one")?;
-    offer_to(s.text.as_bytes(), &signature, key.unwrap_or(KEY), VERSION, &system())
+    offer_to(s.text.as_bytes(), &signature, key.unwrap_or(KEY), VERSION, change, &system())
 }
 
 fn offer_to(
@@ -104,14 +106,17 @@ fn offer_to(
     signature: &[u8],
     key: &str,
     now: &str,
+    change: bool,
     system: &str,
 ) -> Result<Option<Offer>, String> {
     let key = unhex(key).filter(|k| k.len() == 32).ok_or("this build has no key to know releases by")?;
     UnparsedPublicKey::new(&ED25519, key)
         .verify(manifest, signature)
-        .map_err(|_| "its signature is not the workbench's")?;
+        .map_err(|_| "its signature is not the one expected")?;
     let m: Manifest = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
-    if !(numbers(&m.version).ok_or("its version is not a number")? > numbers(now).unwrap_or_default()) {
+    let (new, now) =
+        (numbers(&m.version).ok_or("its version is not a number")?, numbers(now).unwrap_or_default());
+    if new < now || new == now && !change {
         return Ok(None);
     }
     let package = m.files.get(system).cloned();
@@ -363,12 +368,17 @@ mod tests {
     #[test]
     fn offers_only_what_is_ours_and_newer() {
         let (sig, key) = signed(NEWS);
-        let at = |now: &str, system: &str| offer_to(NEWS.as_bytes(), &sig, &key, now, system).unwrap();
+        let at = |now: &str, system: &str| offer_to(NEWS.as_bytes(), &sig, &key, now, false, system).unwrap();
         // By number, not by letter.
         assert_eq!(at("0.9.0", "linux-x86_64").unwrap().package.unwrap().size, 3);
         assert_eq!(at("0.9.0", "plan9-mips").unwrap().package, None);
         assert_eq!(at("0.10.0", "linux-x86_64"), None);
         assert_eq!(at("1.0.0", "linux-x86_64"), None);
+        // Another edition may be of this version, and never older.
+        let change = |now: &str| offer_to(NEWS.as_bytes(), &sig, &key, now, true, "linux-x86_64").unwrap();
+        assert_eq!(change("0.10.0").unwrap().version, "0.10.0");
+        assert!(change("0.9.0").is_some());
+        assert_eq!(change("0.10.1"), None);
 
         let other = NEWS.replace("0.10.0\",", "0.11.0\",");
         for (text, sig, key) in [
@@ -378,12 +388,13 @@ mod tests {
             (NEWS, &sig, &"11".repeat(32)),
             (NEWS, &sig, ""),
         ] {
-            assert!(offer_to(text.as_bytes(), sig, key, "0.9.0", "linux-x86_64").is_err());
+            assert!(offer_to(text.as_bytes(), sig, key, "0.9.0", false, "linux-x86_64").is_err());
+            assert!(offer_to(text.as_bytes(), sig, key, "0.9.0", true, "linux-x86_64").is_err());
         }
         for name in ["../x", "a/b", ".x", "a b", "a?b"] {
             let bad = NEWS.replace("nucleus-workbench-0.10.0-linux-x86_64.tar.gz", name);
             let (sig, key) = signed(&bad);
-            assert!(offer_to(bad.as_bytes(), &sig, &key, "0.9.0", "linux-x86_64").is_err(), "{name}");
+            assert!(offer_to(bad.as_bytes(), &sig, &key, "0.9.0", false, "linux-x86_64").is_err(), "{name}");
         }
     }
 
@@ -402,10 +413,10 @@ mod tests {
         let news = NEWS.replace("0.10.0", "99.0.0");
         let (sig, key) = signed(&news);
         let file = serde_json::json!({"text": news, "signature": hex(&sig)}).to_string();
-        assert_eq!(offer(&file, Some(&key)).unwrap().unwrap().version, "99.0.0");
+        assert_eq!(offer(&file, Some(&key), false).unwrap().unwrap().version, "99.0.0");
         // Not by the workbench's own key.
-        assert!(offer(&file, None).is_err());
-        assert!(offer("<html>", Some(&key)).is_err());
+        assert!(offer(&file, None, false).is_err());
+        assert!(offer("<html>", Some(&key), false).is_err());
     }
 
     /// From a package to files in their place, the helper a stand-in.

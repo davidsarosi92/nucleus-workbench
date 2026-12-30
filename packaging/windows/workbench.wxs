@@ -20,7 +20,8 @@
            UpgradeCode="6f1c1f4e-6a53-4d43-9a86-0c1c7e0b52d7"
            Scope="perUser" Compressed="yes" InstallerVersion="500">
     <SummaryInformation Description="Nucleus Workbench $(Version): a database manager" />
-    <MajorUpgrade DowngradeErrorMessage="A newer Nucleus Workbench is installed already." />
+    <!-- The same version too: another edition can take this one's place. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Nucleus Workbench is installed already." />
     <MediaTemplate EmbedCab="yes" />
 
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/davidsarosi92/nucleus-workbench" />

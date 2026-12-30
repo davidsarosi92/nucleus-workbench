@@ -11,7 +11,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   commands, settings and texts to it, and may keep it running when its window is
   closed; they are told when an alert rings and when a scheduled job is done or
   fails.  They may give reports a logo, a header and a colour, and keep secrets
-  in the system's keychain.
+  in the system's keychain.  Such an app may have its versions from a place of
+  its own, known by a key of its own.
 - **Alerts and scheduled backups, exports and reports go on when their page is
   closed**, and at the next start without it, until you remove them.  Before,
   closing the page ended them.  Those you have are taken over.  Each connects by

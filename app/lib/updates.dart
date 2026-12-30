@@ -23,9 +23,44 @@ import 'words.dart';
 
 const _home = 'https://github.com/davidsarosi92/nucleus-workbench';
 
+/// Where versions come from, and by whose signature they are known. An app
+/// built on the workbench has one of its own.
+class Channel {
+  const Channel({required this.name, required this.server, required this.key, required this.page, this.list});
+
+  /// Of what comes from there.
+  final String name;
+
+  /// Asked for `latest/update.json`, and `releases/v…/` for the packages.
+  final String server;
+
+  /// The public half of the Ed25519 key its releases are signed with, in
+  /// hexadecimal. null: the workbench's own, which the core knows. It is
+  /// written in the app: never taken from a setting or from the network.
+  final String? key;
+
+  /// A version's page, `{0}` in the place of its number.
+  final String page;
+
+  /// GitHub's list of releases, for where the server does not answer; their
+  /// files are the [_home]'s.
+  final String? list;
+
+  /// The free workbench's: GitHub's list, as each version before 1.0 is a
+  /// preview, which it does not count as the latest.
+  static const workbench = Channel(
+    name: 'nucleus workbench',
+    server: String.fromEnvironment('UPDATES', defaultValue: 'https://download.workbench.nucleusdb.org'),
+    key: null,
+    page: '$_home/releases/tag/v{0}',
+    list: 'https://api.github.com/repos/davidsarosi92/nucleus-workbench/releases?per_page=10',
+  );
+}
+
 /// Opens a page of the workbench's own in the browser.
-void browse(String path) {
-  final url = '$_home$path';
+void browse(String path) => _open('$_home$path');
+
+void _open(String url) {
   final (program, arguments) = Platform.isMacOS
       ? ('/usr/bin/open', [url])
       : Platform.isWindows
@@ -43,17 +78,18 @@ class Updates extends ChangeNotifier {
   /// Not in tests, which ask no one, nor in a developer's build.
   static bool looksItself = hasUpdates && !kDebugMode;
 
-  /// The workbench's own download server, asked first. GitHub is asked where
-  /// it does not answer: its list of releases, as each version before 1.0 is
-  /// a preview, which it does not count as the latest.
-  static String server = const String.fromEnvironment(
-    'UPDATES',
-    defaultValue: 'https://download.workbench.nucleusdb.org',
-  );
-  static String? list = 'https://api.github.com/repos/davidsarosi92/nucleus-workbench/releases?per_page=10';
+  /// Of tests, instead of the app's own.
+  static Channel? instead;
 
-  /// Of tests: whose signature is good.
-  static String? key;
+  /// Where this app's versions come from: the last extension that has one
+  /// says it.
+  late final Channel own =
+      instead ?? app.extensions.reversed.map((x) => x.channel).nonNulls.firstOrNull ?? Channel.workbench;
+
+  /// Where what is offered comes from. Another than [own]: the user asked for
+  /// that edition in this one's place.
+  late Channel from = own;
+  bool get changes => from != own;
 
   UpdateStep step = UpdateStep.none;
   String? version, error;
@@ -72,7 +108,8 @@ class Updates extends ChangeNotifier {
   bool _gone = false;
 
   /// Told of on every page: not what was put off.
-  bool get told => version != null && step != UpdateStep.none && step != UpdateStep.looking && version != _passed;
+  bool get told =>
+      version != null && step != UpdateStep.none && step != UpdateStep.looking && (changes || version != _passed);
 
   void _is(UpdateStep s) {
     step = s;
@@ -118,21 +155,29 @@ class Updates extends ChangeNotifier {
 
   /// Not told of again until there is a newer one.
   Future<void> pass() async {
+    if (changes) return _forget();
     _passed = version;
     notifyListeners();
     await _keep();
   }
 
+  /// Nothing is offered.
+  void _forget() {
+    from = own;
+    version = error = byHand = _package = null;
+    _is(UpdateStep.none);
+  }
+
   Future<List<int>> _get(HttpClient http, String url, {int most = 1 << 20}) async {
     final all = BytesBuilder(copy: false);
-    await for (final part in await _open(http, url)) {
+    await for (final part in await _ask(http, url)) {
       all.add(part);
       if (all.length > most) throw CoreError(tr('The answer is not as expected.'));
     }
     return all.takeBytes();
   }
 
-  Future<HttpClientResponse> _open(HttpClient http, String url) async {
+  Future<HttpClientResponse> _ask(HttpClient http, String url) async {
     final r = await (await http.getUrl(Uri.parse(url))).close().timeout(const Duration(seconds: 30));
     if (r.statusCode != 200) {
       r.drain<void>().ignore();
@@ -157,9 +202,9 @@ class Updates extends ChangeNotifier {
   /// The newest release's `update.json`; null: there is no release.
   Future<String?> _news(HttpClient http) async {
     try {
-      return utf8.decode(await _get(http, '$server/latest/update.json'));
+      return utf8.decode(await _get(http, '${from.server}/latest/update.json'));
     } catch (_) {
-      final l = list;
+      final l = from.list;
       if (l == null) rethrow;
       final all = (jsonDecode(utf8.decode(await _get(http, l))) as List).cast<Map<String, dynamic>>();
       final tag = all
@@ -171,6 +216,22 @@ class Updates extends ChangeNotifier {
     }
   }
 
+  /// Looks for [edition], which the user asked for in this one's place, of
+  /// this version or a newer one: never by itself. True: it is there, and is
+  /// offered as a newer version is. Its [Channel.key] alone is good for it.
+  Future<bool> change(Channel edition) async {
+    if (step == UpdateStep.looking || step == UpdateStep.coming) {
+      throw CoreError(tr('Another version is being fetched.'));
+    }
+    _forget();
+    from = edition;
+    final there = await look();
+    if (there) return true;
+    final why = error ?? tr('{0} has no version yet that could take the place of this one.', [edition.name]);
+    _forget();
+    throw CoreError(why);
+  }
+
   /// Looks for a newer version. True: there is one.
   Future<bool> look() async {
     if (step == UpdateStep.looking || step == UpdateStep.coming || step == UpdateStep.ready) return version != null;
@@ -179,10 +240,17 @@ class Updates extends ChangeNotifier {
     final http = _client();
     try {
       final news = await _news(http);
-      _looked = DateTime.now();
-      await _keep();
+      if (!changes) {
+        _looked = DateTime.now();
+        await _keep();
+      }
       if (news == null) return false;
-      final o = await Core.slow({'op': 'update_offer', 'news': news, 'key': key}) as Map<String, dynamic>?;
+      final o = await Core.slow({
+        'op': 'update_offer',
+        'news': news,
+        'key': from.key,
+        'change': changes,
+      }) as Map<String, dynamic>?;
       if (o == null) return false;
       version = o['version'] as String;
       _package = o['package'] as Map<String, dynamic>?;
@@ -217,11 +285,11 @@ class Updates extends ChangeNotifier {
       try {
         var shown = DateTime.now();
         final file = 'v$version/${p['name']}';
-        final from = await _open(
-          http,
-          '$server/releases/$file',
-        ).onError((_, _) => _open(http, '$_home/releases/download/$file'), test: (_) => list != null && _http != null);
-        final parts = from.timeout(const Duration(minutes: 1));
+        final answer = await _ask(http, '${from.server}/releases/$file').onError(
+          (_, _) => _ask(http, '$_home/releases/download/$file'),
+          test: (_) => from.list != null && _http != null,
+        );
+        final parts = answer.timeout(const Duration(minutes: 1));
         await out.addStream(
           parts.map((part) {
             done += part.length;
@@ -247,6 +315,9 @@ class Updates extends ChangeNotifier {
       at.delete(recursive: true).ignore();
     }
   }
+
+  /// The page of the version that is offered.
+  void show() => _open(from.page.replaceAll('{0}', version ?? ''));
 
   void stop() {
     final h = _http;
@@ -279,10 +350,8 @@ class Updates extends ChangeNotifier {
 /// What to do about it, by how far it is.
 List<Widget> _ways(Updates u, {required bool whole}) => switch (u.step) {
   UpdateStep.offered => [
-    if (whole) OtherButton(tr('What is new'), () => browse('/releases/tag/v${u.version}')),
-    u.byHand == null
-        ? OtherButton(tr('Update'), u.fetch)
-        : OtherButton(tr('Download'), () => browse('/releases/tag/v${u.version}')),
+    if (whole) OtherButton(tr('What is new'), u.show),
+    u.byHand == null ? OtherButton(tr('Update'), u.fetch) : OtherButton(tr('Download'), u.show),
   ],
   UpdateStep.coming => [OtherButton(tr('Stop'), u.stop)],
   UpdateStep.ready => [OtherButton(tr('Restart'), u.restart)],
@@ -292,6 +361,7 @@ List<Widget> _ways(Updates u, {required bool whole}) => switch (u.step) {
 String _state(Updates u) => switch (u.step) {
   UpdateStep.coming => tr('Downloading {0}: {1} of {2}', [u.version, size(u.done), size(u.total)]),
   UpdateStep.ready => tr('Version {0} is ready: restart the app to use it.', [u.version]),
+  _ when u.changes && u.error == null => tr('{0} {1} can take the place of this one.', [u.from.name, u.version]),
   _ => u.error == null ? tr('Version {0} is out.', [u.version]) : tr('Version {0}: {1}', [u.version, u.error]),
 };
 

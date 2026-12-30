@@ -143,6 +143,9 @@ void main() {
     sample.look = null;
     folder.deleteSync(recursive: true);
 
+    // Its versions come from its own place.
+    expect(home.app.updates.own.name, 'Sample');
+
     // Its secrets are its own.
     const mine = Secrets('sample'), others = Secrets('other');
     expect(await mine.read('token'), isNull);

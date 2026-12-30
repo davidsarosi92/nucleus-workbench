@@ -140,7 +140,8 @@ itself with a `RAISE NOTICE` before each statement, run, and rolled back;
 `extension.dart` is what an app built on this one may add: commands, pages of the
 settings, texts, and whether the app goes on when its window is closed; it hears
 of what happens by itself (`events.dart`: an alert, a scheduled job), may say how
-reports look (`ReportLook`: logo, header, colour), and keeps its secrets in the
+reports look (`ReportLook`: logo, header, colour) and where versions come from
+(`Channel`), and keeps its secrets in the
 keychain through `secrets.dart`; on macOS
 the window asks over the channel `workbench/window`;
 `assets.dart` finds the files that come with the app, also when another app has
@@ -199,6 +200,12 @@ if it failed and removes what is left (`finish`).
 What an installer put there leaves its name in `installed-by`: with `msi` the
 helper runs the new installer instead, and with `deb` and `rpm` the app only
 says that there is a newer one.  A debug build never replaces itself.
+
+An app built on this one has a `Channel` of its own (`updates.dart`): a server
+and the public key its releases are signed with.  One channel, one key: what
+the workbench's key signed is refused there, and the other way round.
+`Updates.change` puts another edition in this one's place, of the same version
+or a newer one, only when the user asks for it.
 
 The app started with `--dart-define=UPDATES=<address>` built in asks another
 server.

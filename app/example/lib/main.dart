@@ -11,6 +11,7 @@ import 'package:workbench/menus.dart';
 import 'package:workbench/model.dart';
 import 'package:workbench/report.dart';
 import 'package:workbench/settings.dart';
+import 'package:workbench/updates.dart';
 import 'package:workbench/words.dart';
 
 void main() => runApp(WorkbenchApp(extensions: [Sample()]));
@@ -49,6 +50,10 @@ class Sample extends Extension {
 
   @override
   Future<ReportLook?> reportLook(AppState app, String connection) async => look;
+
+  @override
+  Channel? get channel =>
+      const Channel(name: 'Sample', server: 'http://127.0.0.1:9', key: '00', page: 'http://127.0.0.1:9/{0}');
 
   @override
   Future<bool> stays(AppState app) async {

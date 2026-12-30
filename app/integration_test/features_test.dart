@@ -4292,21 +4292,22 @@ SELECT 1
     final asked = <String>[];
     server.listen((r) {
       asked.add(r.uri.path);
-      if (r.uri.path == '/latest/update.json') {
+      if (r.uri.path.endsWith('/latest/update.json')) {
         r.response.write(news);
       } else {
         r.response.statusCode = 403;
       }
       r.response.close().ignore();
     });
-    final (was, list) = (Updates.server, Updates.list);
-    Updates.server = 'http://127.0.0.1:${server.port}';
-    Updates.list = null;
-    Updates.key = 'dafafdf712a2d614b999d48121be935db85aca3c3f60a2d6a266e7bdc9ae2885';
+    final here = Channel(
+      name: 'here',
+      server: 'http://127.0.0.1:${server.port}',
+      key: 'dafafdf712a2d614b999d48121be935db85aca3c3f60a2d6a266e7bdc9ae2885',
+      page: 'http://127.0.0.1:${server.port}/{0}',
+    );
+    Updates.instead = here;
     addTearDown(() async {
-      Updates.server = was;
-      Updates.list = list;
-      Updates.key = null;
+      Updates.instead = null;
       await server.close(force: true);
     });
     await t.pumpWidget(const WorkbenchApp());
@@ -4339,6 +4340,33 @@ SELECT 1
     await t.pumpUntilSettled();
     expect(find.textContaining('99.0.0'), findsNothing);
     expect((Core.ask({'op': 'setting', 'name': 'updates'}) as Map)['passed'], '99.0.0');
+
+    // Another edition in this one's place: only by its own key, and put off
+    // it is forgotten.
+    Channel edition(String? key) => Channel(name: 'Other', server: '${here.server}/other', key: key, page: here.page);
+    Future<String?> change(String? key) => t.runAsync<String?>(() async {
+      try {
+        await u.change(edition(key));
+        return null;
+      } on CoreError catch (e) {
+        return e.message;
+      }
+    });
+    // Signed by a stranger, as to the workbench's key.
+    expect(await change(null), contains('signature'));
+    expect((u.changes, u.version, u.step), (false, null, UpdateStep.none));
+    expect(await change(here.key), isNull);
+    expect(asked.last, '/other/latest/update.json');
+    await t.pumpUntilSettled();
+    expect(find.text('Other 99.0.0 can take the place of this one.'), findsOneWidget);
+    await t.runAsync(u.fetch);
+    expect(asked.last, '/other/releases/v99.0.0/nucleus-workbench-99.0.0-test.tar.gz');
+    await t.pumpUntilSettled();
+    await t.tap(find.byTooltip('Not now'));
+    await t.pumpUntilSettled();
+    expect((u.changes, u.version, u.step), (false, null, UpdateStep.none));
+    expect(await t.runAsync(u.look), isTrue);
+    expect(asked.last, '/latest/update.json');
 
     // It is still told of where one looks for it.
     SettingsPage.show(t.element(find.byType(Home)), t.app, at: 'About').ignore();
