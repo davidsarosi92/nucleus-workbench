@@ -13,6 +13,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'events.dart';
 import 'files.dart';
 import 'model.dart';
 import 'report.dart';
@@ -276,6 +277,9 @@ class Timetable extends ChangeNotifier {
       error = e.message;
     } on FileSystemException catch (e) {
       error = e.osError?.message ?? e.message;
+    } on Object catch (e) {
+      // Whatever it is: else it would be at work for ever.
+      error = '$e';
     } finally {
       _app.copying(job, false);
     }
@@ -294,6 +298,16 @@ class Timetable extends ChangeNotifier {
         ),
       )
       ..touch();
+    _app.happened(
+      Made(
+        at: now,
+        name: x.name,
+        connection: w.title,
+        text: error ?? said,
+        failed: error != null,
+        file: error == null ? path : null,
+      ),
+    );
     if (error != null) _app.fail?.call('${x.name}: $error');
     notifyListeners();
   }

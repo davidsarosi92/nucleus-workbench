@@ -137,7 +137,8 @@ for streets only once the user said so; `stepping.dart`
 shows what `stepping.rs` recorded: a routine is replaced in a transaction by
 itself with a `RAISE NOTICE` before each statement, run, and rolled back;
 `extension.dart` is what an app built on this one may add: commands, pages of the
-settings, texts, and whether the app goes on when its window is closed; on macOS
+settings, texts, and whether the app goes on when its window is closed; it hears
+of what happens by itself (`events.dart`: an alert, a scheduled job); on macOS
 the window asks over the channel `workbench/window`;
 `assets.dart` finds the files that come with the app, also when another app has
 the workbench as a package: they are loaded through its `ours`, never through

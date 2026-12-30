@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/widgets.dart';
 
+import 'events.dart';
 import 'menus.dart';
 import 'model.dart';
 import 'settings.dart';
@@ -20,6 +21,10 @@ abstract class Extension {
 
   /// The app ends, or its window is gone.
   void stop() {}
+
+  /// An alert rang, or a scheduled job is over. Nothing waits for it. What it
+  /// throws is told to the user and is in the log.
+  Future<void> happened(AppState app, Event event) async {}
 
   /// Commands, by the menu they are added to: File, Query, Schema, Server,
   /// View, Result, or one of its own. Find anything… has them too. Asked anew

@@ -9,7 +9,10 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 - **The app can be a package of another Flutter app**: its words, marks, map,
   fonts and tour are found from there too (`app/example`).  Extensions add
   commands, settings and texts to it, and may keep it running when its window is
-  closed.
+  closed; they are told when an alert rings and when a scheduled job is done or
+  fails.
+- A scheduled report that failed in an unforeseen way was "being made now" for
+  ever, and never tried again.
 
 ## 0.7.0 — 2026-12-29
 

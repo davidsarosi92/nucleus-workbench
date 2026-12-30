@@ -17,6 +17,7 @@ import 'core.dart';
 import 'map.dart' show MapPlan;
 import 'result_chart.dart' show ChartPlan;
 import 'editor.dart';
+import 'events.dart';
 import 'extension.dart';
 import 'cells.dart';
 import 'edits.dart';
@@ -304,6 +305,20 @@ class AppState extends ChangeNotifier {
 
   /// What an app built on this one adds.
   final List<Extension> extensions;
+
+  /// Tells the extensions, each apart from the others.
+  void happened(Event event) {
+    for (final x in extensions) {
+      unawaited(
+        Future.sync(() => x.happened(this, event)).catchError((Object e) {
+          if (_disposed) return;
+          final message = '${event.name}: $e';
+          record(LogEntry(at: DateTime.now(), connection: event.connection, outcome: 'failed', message: message));
+          fail?.call(message);
+        }),
+      );
+    }
+  }
 
   final List<Workspace> open = [];
 

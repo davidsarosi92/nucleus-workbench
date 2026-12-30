@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'events.dart';
 import 'model.dart';
 import 'notebook.dart' show CellAnswer;
 import 'ui.dart';
@@ -211,6 +212,16 @@ class Watches extends ChangeNotifier {
         outcome: failed ? 'failed' : 'done',
         sql: x.sql,
         message: '${x.name}: $text',
+      ),
+    );
+    _app.happened(
+      Rang(
+        at: DateTime.now(),
+        name: x.name,
+        connection: x.w.title,
+        text: text,
+        failed: failed,
+        personal: x.private && !failed,
       ),
     );
     if (tellsSystem) unawaited(_tellSystem('${x.name} · ${x.w.title}', text));

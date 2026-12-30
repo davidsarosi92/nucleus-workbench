@@ -4,6 +4,7 @@
 // The workbench inside another app, which adds to it.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:workbench/events.dart';
 import 'package:workbench/extension.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/menus.dart';
@@ -17,12 +18,19 @@ void main() => runApp(WorkbenchApp(extensions: [Sample()]));
 class Sample extends Extension {
   bool started = false, keeps = false;
   int greeted = 0, asked = 0;
+  final heard = <Event>[];
 
   @override
   Future<void> start(AppState app) async => started = true;
 
   @override
   void stop() => started = false;
+
+  @override
+  Future<void> happened(AppState app, Event event) async {
+    heard.add(event);
+    if (event.name == 'Trouble') throw 'the sample cannot tell it';
+  }
 
   @override
   Map<String, List<Command>> commands(BuildContext context, AppState app) => {
