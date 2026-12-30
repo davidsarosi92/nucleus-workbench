@@ -163,22 +163,46 @@ fn home() -> Result<Arc<Home>, String> {
     Ok(new)
 }
 
-/// Hands an entry to the log's own thread.
-fn log(e: Entry) {
-    static T: OnceLock<std::sync::mpsc::Sender<Entry>> = OnceLock::new();
+/// For the log's own thread: an entry, or whom to tell that all before is in.
+enum Logged {
+    Entry(Box<Entry>),
+    Till(std::sync::mpsc::Sender<()>),
+}
+
+fn to_log(m: Logged) {
+    static T: OnceLock<std::sync::mpsc::Sender<Logged>> = OnceLock::new();
     let _ = T
         .get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                for e in rx {
-                    if let Err(why) = home().and_then(|h| h.log(&e)) {
-                        eprintln!("the log: {why}");
+                for m in rx {
+                    match m {
+                        Logged::Entry(e) => {
+                            if let Err(why) = home().and_then(|h| h.log(&e)) {
+                                eprintln!("the log: {why}");
+                            }
+                        }
+                        Logged::Till(done) => drop(done.send(())),
                     }
                 }
             });
             tx
         })
-        .send(e);
+        .send(m);
+}
+
+/// Hands an entry to the log's own thread.
+fn log(e: Entry) {
+    to_log(Logged::Entry(Box::new(e)));
+}
+
+/// What ran, with what was handed to the log before; not waited for longer
+/// than a user would.
+fn ran() -> Result<Vec<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    to_log(Logged::Till(tx));
+    let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+    home()?.ran()
 }
 
 /// Opens a session with the drivers of [`library`].
@@ -1415,7 +1439,7 @@ fn answer(q: &Value) -> Result<Value, String> {
         // Reads the log: off the UI's thread.
         "offer" => {
             let c = conn()?;
-            json(&params::offer(text("sql")?, &syntax()?, &c.catalog(), home()?.ran()?))
+            json(&params::offer(text("sql")?, &syntax()?, &c.catalog(), ran()?))
         }
         "params" => json(&params::find(text("sql")?, &syntax()?, &conn()?.catalog())),
         "fill" => {
@@ -1624,5 +1648,23 @@ mod tests {
         }
         call(json!({"op": "disconnect", "conn": c}));
         assert!(answer(&json!({"op": "conn", "conn": c})).is_err());
+    }
+
+    /// What ran just before counts, though the log has a thread of its own.
+    #[test]
+    fn an_offer_knows_what_just_ran() {
+        let data = std::env::temp_dir().join(format!("wb-offer-{}", std::process::id()));
+        call(json!({"op": "init", "data": data, "forgetful": true}));
+        let c = call(json!({"op": "connect", "target": {"driver": "local", "path": ":memory:"},
+            "temp": std::env::temp_dir(), "memory": 1 << 20}));
+        for round in 0..20 {
+            let sql = |i: i32| format!("SELECT a{round} FROM t WHERE id > {i}");
+            for i in 1..=3 {
+                call(json!({"op": "log", "entry": {"connection": "c", "outcome": "done", "sql": sql(i)}}));
+            }
+            let o = call(json!({"op": "offer", "conn": c, "sql": sql(3)}));
+            assert_eq!(o["times"], 3, "round {round}: {o}");
+        }
+        call(json!({"op": "disconnect", "conn": c}));
     }
 }

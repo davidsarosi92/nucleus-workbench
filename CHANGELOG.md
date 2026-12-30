@@ -11,6 +11,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   commands, settings and texts to it, and may keep it running when its window is
   closed; they are told when an alert rings and when a scheduled job is done or
   fails.
+- A query run three times in quick succession with other values was sometimes not
+  offered to be kept.
 - A scheduled report that failed in an unforeseen way was "being made now" for
   ever, and never tried again.
 
