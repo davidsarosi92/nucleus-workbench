@@ -82,8 +82,29 @@ class ChartPart extends Part {
   final Size size;
 }
 
+/// How a report looks, on top of what it says. As it is here: as ever.
+class ReportLook {
+  const ReportLook({this.logo, this.header = '', this.accent});
+
+  /// PNG or JPEG: at the top of every page.
+  final Uint8List? logo;
+
+  /// Words at the top of every page, as whose report it is.
+  final String header;
+
+  /// Of titles and headings, and of the line under the top. On white paper:
+  /// a dark one.
+  final Color? accent;
+}
+
 class Report {
-  const Report({required this.title, required this.under, required this.parts, this.letter = false});
+  const Report({
+    required this.title,
+    required this.under,
+    required this.parts,
+    this.letter = false,
+    this.look = const ReportLook(),
+  });
   final String title;
 
   /// What it is of, and when: on every page.
@@ -92,6 +113,7 @@ class Report {
 
   /// Letter's paper instead of A4.
   final bool letter;
+  final ReportLook look;
 }
 
 /// How an answer is told: as a chart, as one figure, or as rows.
@@ -147,14 +169,27 @@ List<Part> boardParts(Board b, {required bool statements}) => [
   ],
 ];
 
-Report reportOf(Workspace w, String title, List<Part> parts, {bool letter = false}) {
+Future<Report> reportOf(AppState app, Workspace w, String title, List<Part> parts, {bool letter = false}) async {
   final n = DateTime.now().toIso8601String();
   return Report(
     title: title,
     under: '${w.title} · ${n.substring(0, 10)} ${n.substring(11, 16)}',
     parts: parts,
     letter: letter,
+    look: await _lookOf(app, w.title),
   );
+}
+
+/// The last extension that has one says it.
+Future<ReportLook> _lookOf(AppState app, String connection) async {
+  for (final x in app.extensions.reversed) {
+    try {
+      if (await x.reportLook(app, connection) case final look?) return look;
+    } on Object catch (e) {
+      throw CoreError(tr('The look of the report could not be had: {0}', [e is CoreError ? e.message : e]));
+    }
+  }
+  return const ReportLook();
 }
 
 Future<Uint8List> reportPdf(Report r) async {
@@ -162,8 +197,14 @@ Future<Uint8List> reportPdf(Report r) async {
     for (final f in const ['NotoSans-Regular', 'NotoSans-SemiBold', 'NotoSans-Italic', 'NotoSansMono-Regular'])
       await ours.load('assets/fonts/$f.ttf'),
   ];
-  return _apart(r, fonts, tr('{0} of {1}', const ['{0}', '{1}']));
+  try {
+    return await _apart(r, fonts, tr('{0} of {1}', const ['{0}', '{1}']));
+  } on _NoPicture {
+    throw CoreError(tr('The logo is not a picture that can be read: it has to be PNG or JPEG.'));
+  }
 }
+
+class _NoPicture implements Exception {}
 
 /// Apart from what called it: nothing of a page is to go along.
 Future<Uint8List> _apart(Report r, List<ByteData> fonts, String page) => Isolate.run(() => _make(r, fonts, page));
@@ -182,6 +223,14 @@ double _wants(RowsPart t, int c) {
 
 Future<Uint8List> _make(Report r, List<ByteData> fonts, String page) {
   final [regular, bold, italic, mono] = [for (final f in fonts) Font.ttf(f)];
+  final ImageProvider? logo;
+  try {
+    logo = r.look.logo == null ? null : MemoryImage(r.look.logo!);
+  } on Object {
+    throw _NoPicture();
+  }
+  final accent = r.look.accent == null ? null : PdfColor.fromInt(r.look.accent!.toARGB32() | 0xFF000000);
+  final heading = accent ?? _ink;
   final paper = r.letter ? PdfPageFormat.letter : PdfPageFormat.a4;
   const margin = 42.0;
   // Lying, if a table fits on such a page that does not on one that stands.
@@ -234,7 +283,7 @@ Future<Uint8List> _make(Report r, List<ByteData> fonts, String page) {
         case Mark.heading:
           yield NewPage(freeSpace: 80);
           yield SizedBox(height: 8);
-          yield line(l.text, TextStyle(font: bold, fontSize: [18.0, 14.0, 12.0, 10.5][l.level - 1], color: _ink));
+          yield line(l.text, TextStyle(font: bold, fontSize: [18.0, 14.0, 12.0, 10.5][l.level - 1], color: heading));
           yield SizedBox(height: 5);
         case Mark.item:
           yield Row(
@@ -333,6 +382,33 @@ Future<Uint8List> _make(Report r, List<ByteData> fonts, String page) {
         margin: const EdgeInsets.all(margin),
         theme: ThemeData.withFont(base: regular, bold: bold, italic: italic, boldItalic: bold),
       ),
+      header: logo == null && r.look.header.isEmpty
+          ? null
+          : (_) => Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.only(bottom: 6),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: accent ?? _line, width: accent == null ? 0.5 : 1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  if (logo != null) ...[
+                    ConstrainedBox(constraints: const BoxConstraints(maxHeight: 30, maxWidth: 160), child: Image(logo)),
+                    SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: Text(
+                      r.look.header,
+                      maxLines: 2,
+                      textAlign: logo == null ? TextAlign.left : TextAlign.right,
+                      style: TextStyle(font: regular, fontSize: 9, color: _quiet),
+                    ),
+                  ),
+                ],
+              ),
+            ),
       footer: (c) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Row(
@@ -357,7 +433,7 @@ Future<Uint8List> _make(Report r, List<ByteData> fonts, String page) {
         if (!(r.parts.firstOrNull is WordsPart && (r.parts.first as WordsPart).text.trimLeft().startsWith('# '))) ...[
           Text(
             r.title,
-            style: TextStyle(font: bold, fontSize: 18, color: _ink),
+            style: TextStyle(font: bold, fontSize: 18, color: heading),
           ),
           SizedBox(height: 10),
         ],
@@ -370,7 +446,7 @@ Future<Uint8List> _make(Report r, List<ByteData> fonts, String page) {
               SizedBox(height: 8),
               Text(
                 text,
-                style: TextStyle(font: bold, fontSize: 12, color: _ink),
+                style: TextStyle(font: bold, fontSize: 12, color: heading),
               ),
               SizedBox(height: 5),
             ],
@@ -478,6 +554,7 @@ class _PdfPen implements ChartPen {
 /// Runs all of a notebook's or a dashboard's statements in a session of its
 /// own, and writes what they gave to [path].
 Future<void> writeReport(
+  AppState app,
   Workspace w,
   String title,
   String path, {
@@ -516,7 +593,7 @@ Future<void> writeReport(
     final parts = board != null
         ? boardParts(board, statements: statements)
         : notebookParts(cells, statements: statements);
-    await saveReport(reportOf(w, title, parts, letter: letter), path);
+    await saveReport(await reportOf(app, w, title, parts, letter: letter), path);
   } finally {
     Core.disconnect(session);
     for (final c in cells) {
@@ -642,9 +719,11 @@ Future<void> askReport(
   );
   if (place == null) return;
   try {
-    await saveReport(reportOf(w, how.title, parts(how.statements), letter: how.letter), place.path);
+    await saveReport(await reportOf(app, w, how.title, parts(how.statements), letter: how.letter), place.path);
     if (context.mounted) say(context, tr('Saved: {0}', [place.path]));
   } on FileSystemException catch (e) {
     if (context.mounted) fail(context, tr('Not saved: {0}', [e.osError?.message ?? e.message]));
+  } on CoreError catch (e) {
+    if (context.mounted) fail(context, tr('Not saved: {0}', [e.message]));
   }
 }

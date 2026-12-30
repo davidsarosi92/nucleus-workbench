@@ -10,7 +10,8 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   fonts and tour are found from there too (`app/example`).  Extensions add
   commands, settings and texts to it, and may keep it running when its window is
   closed; they are told when an alert rings and when a scheduled job is done or
-  fails.
+  fails.  They may give reports a logo, a header and a colour, and keep secrets
+  in the system's keychain.
 - **Alerts and scheduled backups, exports and reports go on when their page is
   closed**, and at the next start without it, until you remove them.  Before,
   closing the page ended them.  Those you have are taken over.  Each connects by

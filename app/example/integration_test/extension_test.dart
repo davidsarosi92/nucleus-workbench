@@ -3,7 +3,9 @@
 
 // What an extension adds is there, and what it is asked it is asked.
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +17,8 @@ import 'package:workbench/events.dart';
 import 'package:workbench/here.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/menus.dart';
+import 'package:workbench/report.dart';
+import 'package:workbench/secrets.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/timed.dart';
 import 'package:workbench/updates.dart';
@@ -107,7 +111,45 @@ void main() {
     await home.app.timed.run(Timed(w: w, name: 'Trouble', folder: folder.path, sql: 'SELECT 1 AS n'));
     await until('its failure', () => home.app.log.any((l) => l.message.contains('the sample cannot tell it')));
     [...home.app.watches.all].forEach(home.app.watches.remove);
+
+    // Its look of a report, on every page; without one it is as ever.
+    final notes = File('${folder.path}/notes.md')
+      ..writeAsStringSync(
+        '# Eladások\n\n```sql\nSELECT i AS id, i * 2 AS twice FROM generate_series(1, 90) AS g(i)\n```\n',
+      );
+    Future<(Timed, String)> report(String name) async {
+      final x = Timed(w: w, name: name, folder: folder.path, report: notes.path);
+      await home.app.timed.run(x);
+      return (x, x.files.isEmpty ? '' : latin1.decode(File(x.files.single).readAsBytesSync()));
+    }
+
+    final picture = RegExp(r'/Subtype\s*/Image');
+    final (_, plain) = await report('Plain');
+    expect((plain.startsWith('%PDF-'), picture.hasMatch(plain)), (true, false));
+    final drawn = ui.PictureRecorder();
+    Canvas(drawn).drawOval(const Rect.fromLTWH(0, 0, 240, 80), Paint()..color = const Color(0xFF0B6E4F));
+    final logo = await (await drawn.endRecording().toImage(240, 80)).toByteData(format: ui.ImageByteFormat.png);
+    sample.look = ReportLook(
+      logo: logo!.buffer.asUint8List(),
+      header: 'Minta Kft. · Őszi jelentés',
+      accent: const Color(0xFF0B6E4F),
+    );
+    final (looks, own) = await report('Looks');
+    expect((looks.error, picture.hasMatch(own)), (null, true));
+    sample.look = ReportLook(logo: utf8.encode('no picture'));
+    final (wrong, none) = await report('Wrong');
+    expect(wrong.error, contains('PNG or JPEG'));
+    expect(none, isEmpty);
+    sample.look = null;
     folder.deleteSync(recursive: true);
+
+    // Its secrets are its own.
+    const mine = Secrets('sample'), others = Secrets('other');
+    expect(await mine.read('token'), isNull);
+    await mine.keep('token', ' titok é ');
+    expect((await mine.read('token'), await others.read('token')), (' titok é ', null));
+    await mine.forget('token');
+    expect(await mine.read('token'), isNull);
 
     // The window is closed, as each system tells it.
     Future<bool> goes() async {

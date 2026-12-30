@@ -1946,5 +1946,7 @@
 "With a history kept, the database as it was is a query away: AS OF a time or a commit. Here, the products before a change.": "Mit vorgehaltenem Verlauf ist die Datenbank, wie sie war, nur eine Abfrage entfernt: AS OF mit einem Zeitpunkt oder einem Commit. Hier: die Produkte vor einer Änderung.",
 "A branch is a copy of the whole database made in constant time and space — for an experiment, a migration tried, an agent's work. A client names it as its database; nc_catalog.branches lists them.": "Ein Branch ist eine Kopie der ganzen Datenbank, angelegt mit konstantem Zeit- und Platzbedarf – für ein Experiment, eine Probemigration, die Arbeit eines Agenten. Ein Client gibt ihn als seine Datenbank an; nc_catalog.branches listet sie auf.",
 "Where next": "Wie es weitergeht",
-"The catalog describes everything: nc_catalog.tables, columns, indexes, statements (what ran, how often, how long). DOCS.md has the whole reference; docs/llm.md the dialect in brief.": "Der Katalog beschreibt alles: nc_catalog.tables, columns, indexes, statements (was lief, wie oft, wie lange). DOCS.md enthält die ganze Referenz; docs/llm.md den Dialekt in Kürze."
+"The catalog describes everything: nc_catalog.tables, columns, indexes, statements (what ran, how often, how long). DOCS.md has the whole reference; docs/llm.md the dialect in brief.": "Der Katalog beschreibt alles: nc_catalog.tables, columns, indexes, statements (was lief, wie oft, wie lange). DOCS.md enthält die ganze Referenz; docs/llm.md den Dialekt in Kürze.",
+"The look of the report could not be had: {0}": "Das Aussehen des Berichts war nicht zu bekommen: {0}",
+"The logo is not a picture that can be read: it has to be PNG or JPEG.": "Das Logo ist kein lesbares Bild: Es muss PNG oder JPEG sein."
 }

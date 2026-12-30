@@ -1946,5 +1946,7 @@
 "With a history kept, the database as it was is a query away: AS OF a time or a commit. Here, the products before a change.": "Ha van megőrzött előzmény, az adatbázis korábbi állapota egy lekérdezésnyire van: AS OF egy időpont vagy commit. Itt a termékek egy módosítás előtt.",
 "A branch is a copy of the whole database made in constant time and space — for an experiment, a migration tried, an agent's work. A client names it as its database; nc_catalog.branches lists them.": "Az ág a teljes adatbázis másolata, állandó idő és hely alatt elkészül: kísérlethez, migráció kipróbálásához, egy ügynök munkájához. Az ügyfél az ág nevét adja meg adatbázisnak; a nc_catalog.branches sorolja fel őket.",
 "Where next": "Merre tovább",
-"The catalog describes everything: nc_catalog.tables, columns, indexes, statements (what ran, how often, how long). DOCS.md has the whole reference; docs/llm.md the dialect in brief.": "A katalógus mindent leír: nc_catalog.tables, columns, indexes, statements (mi futott, hányszor, mennyi ideig). A DOCS.md a teljes leírás; a docs/llm.md a nyelvjárás röviden."
+"The catalog describes everything: nc_catalog.tables, columns, indexes, statements (what ran, how often, how long). DOCS.md has the whole reference; docs/llm.md the dialect in brief.": "A katalógus mindent leír: nc_catalog.tables, columns, indexes, statements (mi futott, hányszor, mennyi ideig). A DOCS.md a teljes leírás; a docs/llm.md a nyelvjárás röviden.",
+"The look of the report could not be had: {0}": "A riport megjelenését nem sikerült betölteni: {0}",
+"The logo is not a picture that can be read: it has to be PNG or JPEG.": "A logó nem olvasható kép: PNG vagy JPEG legyen."
 }

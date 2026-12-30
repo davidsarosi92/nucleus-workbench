@@ -9,6 +9,7 @@ import 'package:workbench/extension.dart';
 import 'package:workbench/main.dart';
 import 'package:workbench/menus.dart';
 import 'package:workbench/model.dart';
+import 'package:workbench/report.dart';
 import 'package:workbench/settings.dart';
 import 'package:workbench/words.dart';
 
@@ -19,6 +20,7 @@ class Sample extends Extension {
   bool started = false, keeps = false;
   int greeted = 0, asked = 0;
   final heard = <Event>[];
+  ReportLook? look;
 
   @override
   Future<void> start(AppState app) async => started = true;
@@ -44,6 +46,9 @@ class Sample extends Extension {
   @override
   Future<Map<String, String>> words(String language) async =>
       language == 'hu' ? const {'Greet…': 'Köszönés…', 'Greetings': 'Köszönések'} : const {};
+
+  @override
+  Future<ReportLook?> reportLook(AppState app, String connection) async => look;
 
   @override
   Future<bool> stays(AppState app) async {

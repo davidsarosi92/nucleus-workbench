@@ -235,6 +235,7 @@ class Timetable extends ChangeNotifier {
       final schema = w.schemas.isEmpty ? '' : w.schema;
       if (x.report case final from?) {
         await writeReport(
+          _app,
           w,
           x.name,
           path,

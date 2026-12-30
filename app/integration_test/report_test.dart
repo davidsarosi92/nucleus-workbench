@@ -6,6 +6,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -77,7 +78,7 @@ void main() {
       ]),
     );
     final notebook = '${folder.path}/notebook.pdf';
-    await writeReport(w, 'Eladások', notebook, notebook: file.path, statements: true);
+    await writeReport(app, w, 'Eladások', notebook, notebook: file.path, statements: true);
     final made = File(notebook).readAsBytesSync();
     expect(latin1.decode(made.sublist(0, 5)), '%PDF-');
     // Its 400 rows go on from page to page.
@@ -103,6 +104,34 @@ void main() {
     expect(File(x.files.single).lengthSync(), greaterThan(5000));
     final again = Timed.from(w.asPlace, x.json);
     expect((again.report, again.letter, again.backup), ('', true, false));
+
+    // With a logo, a header and a colour, on each of its pages.
+    final drawn = ui.PictureRecorder();
+    Canvas(drawn).drawOval(const Rect.fromLTWH(0, 0, 240, 80), Paint()..color = const Color(0xFF0B6E4F));
+    final logo = await (await drawn.endRecording().toImage(240, 80)).toByteData(format: ui.ImageByteFormat.png);
+    final looks = await reportPdf(
+      Report(
+        title: 'Havi jelentés',
+        under: w.title,
+        look: ReportLook(
+          logo: logo!.buffer.asUint8List(),
+          header: 'Minta Kft. · Őszi jelentés',
+          accent: const Color(0xFF0B6E4F),
+        ),
+        parts: [
+          const TitlePart('Városok'),
+          RowsPart(
+            const [('id', true), ('city', false)],
+            [
+              for (var i = 0; i < 90; i++) ['$i', 'Pécs'],
+            ],
+          ),
+        ],
+      ),
+    );
+    expect(pages(looks), greaterThan(1));
+    expect(latin1.decode(looks), matches(RegExp(r'/Subtype\s*/Image')));
+    if (_left.isNotEmpty) File('${folder.path}/looks.pdf').writeAsBytesSync(looks);
 
     // One that fails leaves no file.
     file.writeAsStringSync('```sql\nSELECT nothing FROM nowhere\n```\n');

@@ -10,8 +10,10 @@ import 'package:flutter/widgets.dart';
 import 'events.dart';
 import 'menus.dart';
 import 'model.dart';
+import 'report.dart';
 import 'settings.dart';
 
+/// What it has to keep secret goes to `Secrets` (`secrets.dart`).
 abstract class Extension {
   const Extension();
 
@@ -36,6 +38,11 @@ abstract class Extension {
 
   /// Its texts in [language], by their English: for `tr`.
   Future<Map<String, String>> words(String language) async => const {};
+
+  /// How the reports of [connection] look; null: as it says nothing of it. The
+  /// last extension that has one says it. If it throws, there is no report, and
+  /// the user is told why.
+  Future<ReportLook?> reportLook(AppState app, String connection) async => null;
 
   /// The user closed the window, which ends the app. True: not this time, the
   /// extension has put the window away and the app goes on. To end it all the
