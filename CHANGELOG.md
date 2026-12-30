@@ -2,10 +2,19 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
-## Unreleased
+## 0.8.0 — 2026-12-30
 
 - **nucleus 0.5.4 is the engine inside.**  `GET DIAGNOSTICS … = PG_CONTEXT` tells
   the whole stack of calls in it, not only the innermost function.
+- **Alerts and scheduled backups, exports and reports go on when their page is
+  closed**, and at the next start without it, until you remove them or their
+  connection.  Before, closing the page ended them.  Those you have are taken
+  over.  Each connects by itself, an alert as soon as the app starts; one whose
+  password was typed and not saved waits until you connect.
+- A query run three times in quick succession with other values was sometimes not
+  offered to be kept.
+- A scheduled backup, export or report that failed in an unforeseen way was
+  "being made now" for ever, and never tried again.
 - **The app can be a package of another Flutter app**: its words, marks, map,
   fonts and tour are found from there too (`app/example`).  Extensions add
   commands, settings and texts to it, and may keep it running when its window is
@@ -13,14 +22,7 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   fails.  They may give reports a logo, a header and a colour, and keep secrets
   in the system's keychain.  Such an app may have its versions from a place of
   its own, known by a key of its own.
-- **Alerts and scheduled backups, exports and reports go on when their page is
-  closed**, and at the next start without it, until you remove them.  Before,
-  closing the page ended them.  Those you have are taken over.  Each connects by
-  itself; one whose password was typed and not saved waits until you connect.
-- A query run three times in quick succession with other values was sometimes not
-  offered to be kept.
-- A scheduled report that failed in an unforeseen way was "being made now" for
-  ever, and never tried again.
+- The Windows installer replaces an app of its own version too.
 
 ## 0.7.0 — 2026-12-29
 
