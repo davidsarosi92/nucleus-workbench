@@ -1184,6 +1184,128 @@ void main() {
     expect(onlyReads('CALL p()'), isFalse);
   });
 
+  testWidgets('alerts and scheduled jobs go on without their page', (t) async {
+    await start(t);
+    var app = t.app;
+    final dir = Directory.systemTemp.createTempSync('wb-apart').path;
+    Object? kept(String name) => Core.ask({'op': 'setting', 'name': name});
+    Future<String> save(String name) async =>
+        (await app.save(name: name, favourite: false, target: {'driver': 'local', 'path': '$dir/$name'})).id;
+    final id = await save('Apart');
+    final w = app.connect('Apart', saved: id);
+    await t.until('it', () => w.linkState == 'ready');
+    await t.run('CREATE SCHEMA shop');
+    await t.run('CREATE TABLE shop.sold (id int)');
+    await t.until('its schema', () => w.schemas.contains('shop'));
+    w.chooseSchema('shop');
+    await t.until('chosen', () => w.schema == 'shop');
+
+    Watch many(Workspace w, String name) => Watch(
+      w: w,
+      name: name,
+      // Of the schema that was chosen on the page.
+      sql: 'SELECT count(*) AS n FROM sold',
+      column: 'n',
+      limit: Limit.above,
+      value: '1',
+      every: const Duration(seconds: 1),
+    );
+    app.watches.add(many(w, 'Many'));
+    app.timed.add(Timed(w: w, name: 'Rows', folder: '$dir/out', sql: 'SELECT count(*) AS n FROM sold'));
+    app.close(w);
+    await t.pump();
+    expect((app.open.length, app.watches.all.length, app.timed.all.length), (0, 1, 1));
+    final x = app.watches.all.single;
+    await t.until('asked without a page', () => x.last == '0');
+    expect(app.open, isEmpty);
+
+    // Another page of it changes what is watched.
+    final other = app.connect('Apart', saved: id);
+    await t.until('it again', () => other.linkState == 'ready');
+    await t.run('INSERT INTO shop.sold VALUES (1), (2)');
+    await t.until('it rings', () => x.rings);
+    // Its page is the open one, not one more.
+    app.turnTo(x.place);
+    expect((app.open.length, app.active), (1, other));
+    app.close(other);
+    final job = app.timed.all.single;
+    await app.timed.run(job);
+    expect(job.error, isNull);
+    expect(File(job.files.single).readAsStringSync(), contains('2'));
+    app.turnTo(x.place);
+    await t.until('a new page, in its schema', () => app.active?.schema == 'shop');
+
+    // One whose password was typed, which is not written down.
+    final typed = app.connect('Typed', target: {'driver': 'local', 'path': '$dir/typed', 'password': 'hidden-8'});
+    await t.until('the third', () => typed.linkState == 'ready');
+    await t.run('CREATE TABLE sold (id int)');
+    app.watches.add(many(typed, 'Typed'));
+    app.close(typed);
+    await app.keepPages();
+    expect(jsonEncode(kept('tasks')), allOf(contains('Typed'), isNot(contains('hidden-8'))));
+    expect(jsonEncode(kept('pages')), isNot(contains('Many')));
+
+    // The next start: they go on, but for the one that waits.
+    app.active?.sql.text = '';
+    expect(await t.state<HomeState>(find.byType(Home)).leave(), AppExitResponse.exit);
+    await t.pumpWidget(const SizedBox());
+    await start(t, again: true);
+    app = t.app;
+    Watch named(String n) => app.watches.all.singleWhere((x) => x.name == n);
+    await t.until('the alerts', () => app.watches.all.length == 2);
+    expect(app.timed.all.single.files, job.files);
+    await t.until('the first is asked', () => named('Many').last == '2');
+    await t.until('the second waits', () => named('Typed').error != null);
+    expect(named('Typed').place.locked, isTrue);
+    expect(named('Typed').error, contains('password is not known'));
+    final again = app.connect('Typed', target: {'driver': 'local', 'path': '$dir/typed', 'password': 'hidden-8'});
+    await t.until('it goes on', () => named('Typed').last == '0' && named('Typed').error == null);
+    app.close(again);
+
+    // Its connection removed, they end; the other's go on.
+    expect(app.tasksOf(id), 2);
+    await app.forget(app.saved.singleWhere((c) => c.id == id));
+    expect([for (final x in app.watches.all) x.name], ['Typed']);
+    expect(app.timed.all, isEmpty);
+
+    // Up to 0.7 a page had them: they are taken over, once.
+    app.watches.remove(named('Typed'));
+    final old = await save('Old');
+    expect(await t.state<HomeState>(find.byType(Home)).leave(), AppExitResponse.exit);
+    await t.pumpWidget(const SizedBox());
+    Core.ask({'op': 'set_setting', 'name': 'tasks', 'value': null});
+    Core.ask({
+      'op': 'set_setting',
+      'name': 'pages',
+      'value': {
+        'pages': [
+          {
+            'name': 'Old',
+            'saved': old,
+            'sql': 'SELECT 1',
+            'watches': [
+              {'name': 'Was there', 'sql': 'SELECT 5 AS n', 'column': 'n', 'limit': 'above', 'value': '9', 'every': 30},
+            ],
+            'timed': [
+              {'name': 'Also', 'folder': dir, 'last': DateTime.now().toIso8601String()},
+            ],
+          },
+        ],
+        'active': null,
+      },
+    });
+    await start(t, again: true);
+    app = t.app;
+    await t.until('those of before', () => app.watches.all.length == 1 && app.timed.all.length == 1);
+    await t.until('asked', () => app.watches.all.single.last == '5');
+    await app.keepPages();
+    expect(jsonEncode(kept('tasks')), allOf(contains('Was there'), contains('Also')));
+    expect(jsonEncode(kept('pages')), allOf(contains('SELECT 1'), isNot(contains('Was there'))));
+    app.watches.remove(app.watches.all.single);
+    app.timed.remove(app.timed.all.single);
+    await app.forget(app.saved.singleWhere((c) => c.id == old));
+  });
+
   testWidgets('the pages of the last time are there at the next start', (t) async {
     await start(t);
     var home = t.state<HomeState>(find.byType(Home));
@@ -3464,7 +3586,7 @@ void main() {
     await t.run('SELECT count(*) AS n FROM sold');
 
     // Kept with its page.
-    final again = Timed.from(w, export.json);
+    final again = Timed.from(w.asPlace, export.json);
     expect(again.files, export.files);
     expect(again.next(), export.next());
     TimedPage.show(t.element(find.byType(WorkspaceView)), app).ignore();

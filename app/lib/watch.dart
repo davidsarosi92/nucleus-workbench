@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /// Queries asked again and again, that tell when a value crosses a limit.
-/// Each works over a session of its own while its page is open.
+/// Each works over a session of its own, whether its page is open or not.
 library;
 
 import 'dart:async';
@@ -36,16 +36,16 @@ enum Limit {
 
 class Watch {
   Watch({
-    required this.w,
+    required Workspace w,
     required this.name,
     required this.sql,
     required this.limit,
     this.column,
     this.value = '',
     this.every = const Duration(seconds: 30),
-  });
+  }) : place = w.asPlace;
 
-  Watch.from(this.w, Map<String, Object?> j)
+  Watch.from(this.place, Map<String, Object?> j)
     : name = j['name']! as String,
       sql = j['sql']! as String,
       column = j['column'] as String?,
@@ -53,7 +53,7 @@ class Watch {
       value = j['value'] as String? ?? '',
       every = Duration(seconds: j['every'] as int? ?? 30);
 
-  final Workspace w;
+  final Place place;
   final String name, sql;
 
   /// Of the first row; null: how many rows there are.
@@ -77,7 +77,7 @@ class Watch {
   /// It is about people, and not told while such things are hidden.
   bool private = false;
 
-  String get shown => private && w.hides ? Core.veil : last ?? '';
+  String get shown => private && place.hides ? Core.veil : last ?? '';
 
   /// Why it could not be asked, the last time.
   String? error;
@@ -89,9 +89,11 @@ class Watch {
   /// It is so, and the user has not said that it was seen.
   bool rings = false;
 
+  /// Over which it is asked; its page's own sessions are the page's.
+  Workspace? _own;
   int? _conn;
   Timer? _timer;
-  bool _gone = false;
+  bool _gone = false, _busy = false, _waits = false;
 
   /// What is watched, in words.
   String get what => '${column ?? tr('the number of rows')} ${limit.label}${limit == Limit.changed ? '' : ' $value'}';
@@ -138,7 +140,7 @@ class Watches extends ChangeNotifier {
     for (final x in all)
       if (x.rings) x,
   ];
-  Iterable<Watch> of(Workspace w) => all.where((x) => x.w == w);
+  Iterable<Watch> of(Workspace w) => all.where((x) => x.place.page == w);
 
   void add(Watch x) {
     all = [...all, x];
@@ -151,13 +153,50 @@ class Watches extends ChangeNotifier {
     all = [...all]..remove(x);
     x._gone = true;
     x._timer?.cancel();
-    if (x._conn case final c?) Core.disconnect(c);
-    x._conn = null;
+    _drop(x);
     _app.touch();
     notifyListeners();
   }
 
   void closed(Workspace w) => [...of(w)].forEach(remove);
+
+  /// Its session, not the watch.
+  void _drop(Watch x) {
+    if (x._conn case final c?) Core.disconnect(c);
+    x._conn = null;
+    if (x._own case final w?) x.place.release(w);
+    x._own = null;
+  }
+
+  /// The saved connection [id] is another now: asked anew, over a new session.
+  void renew(String id) {
+    for (final x in all.where((x) => id.isNotEmpty && x.place.isOf(id) && !x._busy)) {
+      x._timer?.cancel();
+      _drop(x);
+      unawaited(_look(x));
+    }
+  }
+
+  void forgotten(String id) => [...all.where((x) => x.place.isOf(id))].forEach(remove);
+
+  /// Those that waited for a password and have it now.
+  void goOn() {
+    for (final x in all.where((x) => x._waits && !x.place.locked)) {
+      x._waits = false;
+      unawaited(_look(x));
+    }
+  }
+
+  /// The app ends: nothing is asked any more.
+  void rest() {
+    _rests = true;
+    for (final x in all) {
+      x._timer?.cancel();
+      _drop(x);
+    }
+  }
+
+  bool _rests = false;
 
   void seen(Watch x) {
     x.rings = false;
@@ -165,15 +204,26 @@ class Watches extends ChangeNotifier {
   }
 
   Future<void> _look(Watch x) async {
-    // A page of the last time is not connected before it is turned to.
-    if (x.w.linkState == 'asleep' || x.w.linkState == 'connecting') {
+    if (x._gone || x._busy || _rests) return;
+    if (x.place.page?.linkState case 'asleep' || 'connecting') {
       return _again(x, const Duration(milliseconds: 500));
     }
     final before = x.last;
+    x._busy = true;
     try {
-      final (c, a) = await _ask(x.w, x._conn, x.sql);
-      if (x._gone) return Core.disconnect(c);
-      x._conn = c;
+      final CellAnswer a;
+      if (x.place.page case final page?) {
+        final (c, got) = await _ask(page, x._conn, x.sql);
+        if (x._gone || _rests) return Core.disconnect(c);
+        x._conn = c;
+        a = got;
+      } else {
+        final w = x._own ??= await x.place.connect(stopping: () => x._gone || _rests);
+        if (x._gone || _rests) return _drop(x);
+        final r = await Core.slow({'op': 'cell', 'conn': w.conn, 'sql': x.sql, 'target': w.target, 'hide': true});
+        if (x._gone || _rests) return;
+        a = CellAnswer(w, r as Map<String, dynamic>);
+      }
       final at = x.column == null ? -1 : a.columns.indexWhere((c) => c.name == x.column);
       if (x.column != null && at < 0) throw CoreError(tr('There is no column {0} in it.', [x.column]));
       final now = x.column == null ? '${a.rows.length}' : a.rows.firstOrNull?[at] ?? 'NULL';
@@ -188,11 +238,20 @@ class Watches extends ChangeNotifier {
         x.since = null;
       }
     } on CoreError catch (e) {
+      // It may be the session that is lost: the next time has another. One of
+      // [_ask] is closed already.
       x._conn = null;
-      if (x._gone) return;
+      _drop(x);
+      if (x._gone || _rests) return;
       // What does not watch any more is worth telling too, once.
       if (x.error == null) _ring(x, tr('It cannot be watched: {0}', [e.message]), failed: true);
       x.error = e.message;
+    } finally {
+      x._busy = false;
+    }
+    if (x.place.locked) {
+      x._waits = true;
+      return notifyListeners();
     }
     x.asked = DateTime.now();
     if (!x._gone) notifyListeners();
@@ -208,7 +267,7 @@ class Watches extends ChangeNotifier {
     _app.record(
       LogEntry(
         at: DateTime.now(),
-        connection: x.w.title,
+        connection: x.place.title,
         outcome: failed ? 'failed' : 'done',
         sql: x.sql,
         message: '${x.name}: $text',
@@ -218,13 +277,13 @@ class Watches extends ChangeNotifier {
       Rang(
         at: DateTime.now(),
         name: x.name,
-        connection: x.w.title,
+        connection: x.place.title,
         text: text,
         failed: failed,
         personal: x.private && !failed,
       ),
     );
-    if (tellsSystem) unawaited(_tellSystem('${x.name} · ${x.w.title}', text));
+    if (tellsSystem) unawaited(_tellSystem('${x.name} · ${x.place.title}', text));
   }
 
   /// In the system's own way, for when another window is in front. The texts
@@ -326,7 +385,7 @@ class WatchesPage extends StatelessWidget {
             children: [
               Hint(
                 tr(
-                  'A query asked again and again, that tells when a value crosses a limit. It watches while the workbench runs and its page is open.',
+                  'A query asked again and again, that tells when a value crosses a limit. It watches while the workbench runs, also when its page is closed.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -343,7 +402,7 @@ class WatchesPage extends StatelessWidget {
                         : Icons.notifications_none,
                     color: x.error != null || x.since != null ? c.error : c.primary,
                   ),
-                  title: Text('${x.name} · ${x.w.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text('${x.name} · ${x.place.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     [
                       x.what,
@@ -358,7 +417,7 @@ class WatchesPage extends StatelessWidget {
                   ),
                   onTap: () {
                     app.watches.seen(x);
-                    app.show(x.w);
+                    app.turnTo(x.place);
                     Navigator.pop(context);
                   },
                   trailing: IconButton(

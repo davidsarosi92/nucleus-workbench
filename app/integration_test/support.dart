@@ -24,7 +24,11 @@ void useOwnFolder() {
 }
 
 /// So that a test does not begin with the pages of the one before.
-void forgetPages() => Core.ask({'op': 'set_setting', 'name': 'pages', 'value': null});
+void forgetPages() {
+  for (final name in ['pages', 'tasks']) {
+    Core.ask({'op': 'set_setting', 'name': name, 'value': null});
+  }
+}
 
 extension Driving on WidgetTester {
   AppState get app => state<HomeState>(find.byType(Home, skipOffstage: false)).app;

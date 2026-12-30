@@ -101,7 +101,7 @@ void main() {
     expect(x.error, isNull);
     expect(x.files.single, endsWith('.pdf'));
     expect(File(x.files.single).lengthSync(), greaterThan(5000));
-    final again = Timed.from(w, x.json);
+    final again = Timed.from(w.asPlace, x.json);
     expect((again.report, again.letter, again.backup), ('', true, false));
 
     // One that fails leaves no file.

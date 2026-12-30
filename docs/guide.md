@@ -297,9 +297,12 @@ over.  A query that cannot be asked any more is told as well.
 
 **Alerts…** (the View menu, or the bell beside the tabs) lists them.  Each
 works over a session of its own, on any database, only with statements that
-read — a value about people is not told while such are hidden — and **only while the workbench runs and its page is open**: for what has
-to be watched at night use a server's own monitoring.  They come back with
-their pages at the next start, and watch once the page is turned to.
+read — a value about people is not told while such are hidden — and **only while the workbench runs**: for what has
+to be watched at night use a server's own monitoring.  Closing the page does
+not end an alert; only its × in the list does, or removing its connection.
+They go on at the next start by themselves.  One whose password was typed and
+not saved waits until you connect to its database again.  An alert on a
+database in memory ends with its page.
 
 ### A dashboard
 
@@ -1090,8 +1093,10 @@ it made itself it can keep the last few and delete the older ones, and it
 never deletes any other file.  Each is told in the log, and a failure on the
 screen too.
 
-They are made **while the workbench runs** and their page is open.  What was
-due while it was closed is made up for once at the next start.  For backups
+They are made **while the workbench runs**, whether their page is open or not,
+until you remove them from the list or remove their connection.  What was due
+while it did not run is made up for once at the next start; where the password
+was typed and not saved, once you connect there again.  For backups
 that must not depend on that, use the server's own.  A backup is plain text:
 choose a folder that only those may read who may read the data.
 

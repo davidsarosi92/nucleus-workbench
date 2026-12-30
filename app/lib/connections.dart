@@ -63,7 +63,12 @@ class ConnectionsPage extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('Remove “{0}”?', [c.name])),
-        content: Text(tr('Its password is removed from the keychain too. The database is not touched.')),
+        content: Text(
+          [
+            tr('Its password is removed from the keychain too. The database is not touched.'),
+            if (app.tasksOf(c.id) case final n when n > 0) tr('Its alerts and scheduled jobs end too: {0}.', [n]),
+          ].join('\n\n'),
+        ),
         actions: [cancelButton(context), MainButton(tr('Remove'), () => Navigator.pop(context, true), loses: true)],
       ),
     );

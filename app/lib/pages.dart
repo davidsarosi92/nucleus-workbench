@@ -53,6 +53,8 @@ extension KeptPages on AppState {
   Future<bool> keepPages() async {
     _keeping?.cancel();
     _keeping = null;
+    // First: up to 0.7 the pages had them.
+    await keepTasks();
     if (!keeps || !_restored || trouble != null || _disposed) return false;
     final text = jsonEncode({
       'pages': [for (final w in open) ?w._kept(), ...held],
@@ -111,6 +113,13 @@ extension KeptPages on AppState {
         }
       }
       if (_disposed) return;
+      try {
+        await _readTasks(all);
+      } on Object catch (e) {
+        // What is written down stays as it is.
+        fail?.call(tr('The alerts and scheduled jobs could not be read: {0}', [e is CoreError ? e.message : e]));
+      }
+      if (_disposed) return;
       final before = active;
       for (final (i, p) in all.indexed) {
         if (p['locked'] == true) {
@@ -147,6 +156,13 @@ extension KeptPages on AppState {
   /// Its address is connected again, now with its password: so its pages
   /// come back, the first of them on [w].
   void _give(Workspace w) {
+    if (_places.any((p) => p.locked)) {
+      if (w.linkState == 'ready' || w.linkState == 'busy') {
+        _unlock(w);
+      } else {
+        w.whenReady(() => _unlock(w));
+      }
+    }
     if (held.isEmpty) return;
     final place = _placeOf(w.target);
     final own = held.where((p) => _placeOf((p['target'] as Map).cast()) == place).toList();
@@ -187,6 +203,7 @@ extension KeptPages on AppState {
     while (copies.isNotEmpty && DateTime.now().difference(from).inSeconds < 3) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+    watches.rest();
     final pages = [...open];
     open.clear();
     active = null;
@@ -229,7 +246,7 @@ extension KeptPage on Workspace {
   Map<String, Object?>? _kept() {
     final passing = _inMemory(target);
     if (tour != null || passing && sql.text.trim().isEmpty) return null;
-    final (bare, enough) = _target == null ? (null, true) : _withoutSecrets(_target);
+    final (bare, enough) = _target == null ? (null, true) : _withoutSecrets(_target!);
     final s = sql.selection;
     final f = file;
     return {
@@ -244,8 +261,10 @@ extension KeptPage on Workspace {
       if (s.isValid) 'at': [s.baseOffset, s.extentOffset],
       if (f != null) ...{'file': f.path, 'crlf': f.crlf, if (edited) 'was': f.text},
       'query': ?query?.id,
-      'watches': [for (final x in _app.watches.of(this)) x.json],
-      'timed': [for (final x in _app.timed.of(this)) x.json],
+      if (passing) ...{
+        'watches': [for (final x in _app.watches.of(this)) x.json],
+        'timed': [for (final x in _app.timed.of(this)) x.json],
+      },
       'params': [
         for (final p in _given.values)
           if (p.said) p.json,
@@ -272,11 +291,11 @@ extension KeptPage on Workspace {
       query = _app.queries.where((q) => q.id == id).firstOrNull;
     }
     if (p['schema'] case final String s) chooseSchema(s);
-    for (final x in p['watches'] as List? ?? const []) {
-      _app.watches.add(Watch.from(this, (x as Map).cast()));
+    for (final x in passing ? p['watches'] as List? ?? const [] : const []) {
+      _app.watches.add(Watch.from(asPlace, (x as Map).cast()));
     }
-    for (final x in p['timed'] as List? ?? const []) {
-      _app.timed.add(Timed.from(this, (x as Map).cast()));
+    for (final x in passing ? p['timed'] as List? ?? const [] : const []) {
+      _app.timed.add(Timed.from(asPlace, (x as Map).cast()));
     }
   }
 

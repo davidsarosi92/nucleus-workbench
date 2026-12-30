@@ -35,7 +35,7 @@ enum Every {
 
 class Timed {
   Timed({
-    required this.w,
+    required Workspace w,
     required this.name,
     required this.folder,
     this.sql,
@@ -51,9 +51,10 @@ class Timed {
     this.weekday = DateTime.monday,
     this.keep = 0,
     DateTime? last,
-  }) : last = last ?? DateTime.now();
+  }) : place = w.asPlace,
+       last = last ?? DateTime.now();
 
-  Timed.from(this.w, Map<String, Object?> j)
+  Timed.from(this.place, Map<String, Object?> j)
     : name = j['name']! as String,
       folder = j['folder']! as String,
       sql = j['sql'] as String?,
@@ -72,7 +73,7 @@ class Timed {
       files = [...(j['files'] as List? ?? const []).cast<String>()],
       error = j['error'] as String?;
 
-  final Workspace w;
+  final Place place;
   final String name, folder;
 
   /// What is exported.
@@ -178,7 +179,7 @@ class Timetable extends ChangeNotifier {
   Timer? _timer;
   bool _gone = false;
 
-  Iterable<Timed> of(Workspace w) => all.where((x) => x.w == w);
+  Iterable<Timed> of(Workspace w) => all.where((x) => x.place.page == w);
 
   void add(Timed x) {
     all = [...all, x];
@@ -197,15 +198,24 @@ class Timetable extends ChangeNotifier {
     if (of(w).isEmpty) return;
     all = [
       for (final x in all)
-        if (x.w != w) x,
+        if (x.place.page != w) x,
     ];
     notifyListeners();
+  }
+
+  void forgotten(String id) => [...all.where((x) => x.place.isOf(id))].forEach(remove);
+
+  /// Some that waited for a password have it now: what is due is made.
+  void goOn() {
+    notifyListeners();
+    look();
   }
 
   /// Does what is due.
   void look([DateTime? now]) {
     for (final x in all) {
-      if (!x.busy && !x.next().isAfter(now ?? DateTime.now())) unawaited(run(x));
+      // Without its password it is made up for once that is known.
+      if (!x.busy && !x.place.locked && !x.next().isAfter(now ?? DateTime.now())) unawaited(run(x));
     }
   }
 
@@ -213,18 +223,14 @@ class Timetable extends ChangeNotifier {
     if (x.busy) return;
     x.busy = true;
     notifyListeners();
-    final w = x.w, now = DateTime.now(), path = x.fileAt(now);
+    final now = DateTime.now(), path = x.fileAt(now);
     final job = Job(tr('Making {0}', [x.name]));
     _app.copying(job, true);
     String? error;
     var said = '';
+    Workspace? own;
     try {
-      // A page of the last time is not connected before it is turned to.
-      w.wake();
-      for (var i = 0; w.linkState == 'connecting' && i < 600 && !_gone; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      if (w.linkState != 'ready' && w.linkState != 'busy') throw CoreError(tr('It is not connected.'));
+      final w = own = await x.place.connect(stopping: () => _gone || job.stopping);
       await Directory(x.folder).create(recursive: true);
       final schema = w.schemas.isEmpty ? '' : w.schema;
       if (x.report case final from?) {
@@ -281,6 +287,7 @@ class Timetable extends ChangeNotifier {
       // Whatever it is: else it would be at work for ever.
       error = '$e';
     } finally {
+      if (own != null) x.place.release(own);
       _app.copying(job, false);
     }
     if (_gone) return;
@@ -292,7 +299,7 @@ class Timetable extends ChangeNotifier {
       ..record(
         LogEntry(
           at: now,
-          connection: w.title,
+          connection: x.place.title,
           outcome: error == null ? 'done' : 'failed',
           message: '${x.name}: ${error ?? said}',
         ),
@@ -302,7 +309,7 @@ class Timetable extends ChangeNotifier {
       Made(
         at: now,
         name: x.name,
-        connection: w.title,
+        connection: x.place.title,
         text: error ?? said,
         failed: error != null,
         file: error == null ? path : null,
@@ -371,7 +378,7 @@ class TimedPage extends StatelessWidget {
             children: [
               Hint(
                 tr(
-                  'They are made while the workbench runs and their page is open. What was due while it was closed is made up for at the next start.',
+                  'They are made while the workbench runs, also when their page is closed. What was due while it did not run is made up for at the next start.',
                 ),
               ),
               const SizedBox(height: 12),
@@ -387,12 +394,12 @@ class TimedPage extends StatelessWidget {
                               : (x.report != null ? Icons.picture_as_pdf_outlined : Icons.table_view_outlined)),
                     color: x.error != null ? c.error : c.primary,
                   ),
-                  title: Text('${x.name} · ${x.w.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text('${x.name} · ${x.place.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text(
                     [
                       x.when,
                       if (x.busy) tr('being made now') else tr('next {0}', [at(x.next())]),
-                      x.error ?? (x.files.isEmpty ? x.folder : x.files.last),
+                      if (x.place.locked) Place.waits else x.error ?? (x.files.isEmpty ? x.folder : x.files.last),
                     ].join(' · '),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,

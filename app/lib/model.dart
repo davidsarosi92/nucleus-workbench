@@ -29,6 +29,7 @@ import 'tour.dart';
 import 'words.dart';
 
 part 'pages.dart';
+part 'place.dart';
 
 /// Memory a result may take before its rows go to a file.
 final int resultMemory = (Platform.isAndroid || Platform.isIOS) ? 24 << 20 : 96 << 20;
@@ -416,6 +417,11 @@ class AppState extends ChangeNotifier {
   String? _keptAs;
   Future<bool> _writing = Future.value(true);
 
+  /// Alerts and scheduled jobs: read, and as they were last written.
+  bool _tasksRead = false;
+  String? _tasksAs;
+  Future<void> _tasksWriting = Future.value();
+
   /// The app is asked to end: what was written down stays as it was then.
   bool _leaving = false;
   set leaving(bool on) {
@@ -543,6 +549,7 @@ class AppState extends ChangeNotifier {
       'password': password,
     }) as Map<String, dynamic>;
     await _reload();
+    watches.renew(id);
     return (id: a['id'] as String, warning: a['warning'] as String?);
   }
 
@@ -553,6 +560,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> forget(SavedConnection c) async {
     await Core.slow({'op': 'unsave', 'id': c.id});
+    watches.forgotten(c.id);
+    timed.forgotten(c.id);
     await _reload();
   }
 
@@ -725,10 +734,13 @@ class AppState extends ChangeNotifier {
     String? branch,
     String? database,
     bool asleep = false,
+
+    /// Its title, where it is no page's.
+    String? apart,
   }) {
-    final base = [name, ?database, ?branch].join(' · ');
+    final base = apart ?? [name, ?database, ?branch].join(' · ');
     var title = base;
-    for (var n = 2; open.followedBy(coming.keys).any((w) => w.title == title); n++) {
+    for (var n = 2; apart == null && open.followedBy(coming.keys).any((w) => w.title == title); n++) {
       title = '$base ($n)';
     }
     return Workspace(
@@ -740,6 +752,7 @@ class AppState extends ChangeNotifier {
       branch: branch,
       database: database,
       asleep: asleep,
+      apart: apart != null,
     );
   }
 
@@ -791,6 +804,7 @@ class Workspace extends ChangeNotifier {
     String? branch,
     String? database,
     bool asleep = false,
+    this.apart = false,
   }) : _openedBranch = branch,
        _openedDatabase = database,
        readOnly = _setting(_app, _target, _saved, 'read_only') == true,
@@ -814,6 +828,10 @@ class Workspace extends ChangeNotifier {
   final Map<String, Object?>? _target;
   final String? _saved;
   final String? _openedBranch;
+
+  /// No page's: an alert's or a scheduled job's. Its coming and going is not
+  /// in the log.
+  final bool apart;
 
   /// Another database of the server than the connection's own.
   final String? _openedDatabase;
@@ -2102,7 +2120,7 @@ class Workspace extends ChangeNotifier {
   void _record() {
     final now = DateTime.now();
     final state = linkState == 'busy' ? 'ready' : linkState;
-    if (state != _linked && state != 'connecting' && state != 'asleep') {
+    if (!apart && state != _linked && state != 'connecting' && state != 'asleep') {
       _linked = state;
       final e = (link!['error'] as Map?)?['message'] as String?;
       _app.record(

@@ -11,6 +11,10 @@ The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
   commands, settings and texts to it, and may keep it running when its window is
   closed; they are told when an alert rings and when a scheduled job is done or
   fails.
+- **Alerts and scheduled backups, exports and reports go on when their page is
+  closed**, and at the next start without it, until you remove them.  Before,
+  closing the page ended them.  Those you have are taken over.  Each connects by
+  itself; one whose password was typed and not saved waits until you connect.
 - A query run three times in quick succession with other values was sometimes not
   offered to be kept.
 - A scheduled report that failed in an unforeseen way was "being made now" for

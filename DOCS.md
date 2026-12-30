@@ -127,7 +127,8 @@ the buttons, messages and empty states all pages share (the rules are in
 panel or a dialog each.  `chart.dart` draws every chart, on the screen, as SVG
 and as PNG by the same code; `palette.dart` takes its commands from the menus,
 so a new menu item is found there by itself; `watch.dart` asks the alerts'
-queries, each over a session beside its page's; `dashboard.dart` does so for
+queries, each over a session of its own: an alert or a scheduled job knows its
+`Place` (`place.dart`), not its page, and is written down apart from the pages; `dashboard.dart` does so for
 its tiles, and `timed.dart` makes the backups and exports that are due (the
 core's `backup` and `export_sql`), deleting only files it made; `report.dart` writes a notebook or a dashboard as
 PDF, in an isolate, from the same strokes as the charts' (`chartStrokes`);
