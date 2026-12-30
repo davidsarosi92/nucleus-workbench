@@ -129,6 +129,14 @@ void main() {
     /// Looks at the window as it is, in every size.
     Future<void> look(String what) async {
       if (!what.contains(only)) return;
+      // What it is about may be ready before its page has slid in.
+      await t.until('$what in its place', () {
+        for (final e in find.byWidgetPredicate((x) => x is ButtonStyleButton || x is IconButton).evaluate()) {
+          final route = ModalRoute.of(e);
+          if (route != null && route.isCurrent && !(route.animation?.isCompleted ?? true)) return false;
+        }
+        return true;
+      });
       for (final scale in [1.0, 1.5]) {
         t.platformDispatcher.textScaleFactorTestValue = scale;
         for (final size in sizes) {
