@@ -75,6 +75,28 @@ Outside that environment, a secret of the repository: `WEB_DISPATCH_TOKEN`, a
 fine-grained token of `davidsarosi92/nucleus-web` alone, *Actions: write*.  It
 starts the website's workflow and cannot push.
 
+## Before a release for production
+
+GitHub never shows a secret again, so it is no copy of one.  Before the
+first release that is not a preview, and once a year after it:
+
+- [ ] The private key of the updates is kept in two places outside GitHub,
+      one of them not on the computer in daily use, and the maintainer
+      knows where.
+- [ ] That copy was tried: with OpenSSL 3 its public half is what the app has
+      built in.
+
+      ```sh
+      openssl pkey -in <the copy> -pubout -outform DER | tail -c 32 | xxd -p -c 64
+      cat crates/wb-core/src/update.pub
+      ```
+
+- [ ] An installed app of the version before was updated to a new one.
+- [ ] No secret's value lies in a plain file on a computer: neither the key
+      nor the storage's.
+- [ ] The storage's key reaches that storage alone, and the download server's
+      certificate is valid.
+
 ## Not signed by Apple or Microsoft
 
 The packages carry no Developer ID and no Authenticode signature yet, so
