@@ -1622,8 +1622,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-client"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-crypto",
  "nucleus-wire",
@@ -1631,13 +1631,13 @@ dependencies = [
 
 [[package]]
 name = "nucleus-crypto"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 
 [[package]]
 name = "nucleus-embedded"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-kv",
  "nucleus-platform",
@@ -1647,13 +1647,13 @@ dependencies = [
 
 [[package]]
 name = "nucleus-kernels"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 
 [[package]]
 name = "nucleus-kv"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-platform",
  "nucleus-storage",
@@ -1662,16 +1662,16 @@ dependencies = [
 
 [[package]]
 name = "nucleus-platform"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "getrandom 0.4.4",
 ]
 
 [[package]]
 name = "nucleus-raft"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-kernels",
  "nucleus-kv",
@@ -1682,8 +1682,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-range"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-kv",
  "nucleus-platform",
@@ -1691,8 +1691,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-server"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-client",
  "nucleus-crypto",
@@ -1707,8 +1707,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-sql"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-crypto",
  "nucleus-kernels",
@@ -1719,8 +1719,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-storage"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-crypto",
  "nucleus-kernels",
@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "nucleus-tls-client"
 version = "0.2.0"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "aws-lc-rs",
  "nucleus-client",
@@ -1740,8 +1740,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-txn"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 dependencies = [
  "nucleus-platform",
  "nucleus-storage",
@@ -1749,8 +1749,8 @@ dependencies = [
 
 [[package]]
 name = "nucleus-wire"
-version = "0.5.7"
-source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.7#935c7380232f6a7c8769d4194742afcbf6a65430"
+version = "0.5.8"
+source = "git+https://github.com/davidsarosi92/nucleus?tag=v0.5.8#daf73a13e753aa1341f6c927304b7b0f39c2ae7f"
 
 [[package]]
 name = "num"

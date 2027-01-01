@@ -9,9 +9,9 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 # A release, not the neighbouring checkout: that one is worked on.
-nucleus-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.7" }
-nucleus-embedded = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.7", default-features = false }
-nucleus-tls-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.7" }
+nucleus-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.8" }
+nucleus-embedded = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.8", default-features = false }
+nucleus-tls-client = { git = "https://github.com/davidsarosi92/nucleus", tag = "v0.5.8" }
 
 [profile.dev.package."*"]
 # The engine and Arrow, unoptimised, dominate the tests.

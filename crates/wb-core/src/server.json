@@ -1,30 +1,30 @@
 {
-  "version": "0.5.7",
+  "version": "0.5.8",
   "files": {
     "macos-aarch64": {
-      "name": "nucleus-0.5.7-macos-aarch64.tar.gz",
-      "size": 30114883,
-      "sha256": "dc00664ab38b7c2c8584af13d3af12309dcf4a97e2ea2ec88edb254c61e2c589"
+      "name": "nucleus-0.5.8-macos-aarch64.tar.gz",
+      "size": 30122364,
+      "sha256": "409fd27a37c015602c38998fd401e6a6116828a0aae41e9257f43713bb271bd5"
     },
     "macos-x86_64": {
-      "name": "nucleus-0.5.7-macos-x86_64.tar.gz",
-      "size": 32370128,
-      "sha256": "9fd2c62aeb20605fa538df395b3572f5fd71a81b466b52a8aec5cf8517f9683e"
+      "name": "nucleus-0.5.8-macos-x86_64.tar.gz",
+      "size": 32379161,
+      "sha256": "95268fad66d2b2d47e83981e8d76d9c271965b0e0172c98b80c85efb6d37fe50"
     },
     "linux-x86_64": {
-      "name": "nucleus-0.5.7-linux-x86_64.tar.gz",
-      "size": 33609626,
-      "sha256": "285e71cdd93151f54c56d7af6573a10af88721790e8d134293840991e8872391"
+      "name": "nucleus-0.5.8-linux-x86_64.tar.gz",
+      "size": 33610613,
+      "sha256": "94e14b9e82f647dc7dd51f62bd7800cf50d28d854f7a9f3a26e64606a358e597"
     },
     "linux-aarch64": {
-      "name": "nucleus-0.5.7-linux-aarch64.tar.gz",
-      "size": 32260947,
-      "sha256": "8dad07a986325f9e924f98fa3bff10e7cbcd0b8f5825285dfb669a3cabcf96a5"
+      "name": "nucleus-0.5.8-linux-aarch64.tar.gz",
+      "size": 32267204,
+      "sha256": "5a91c4b5be3b7215d8ddbd220bf184abddde8b1f7c1cd0399e886602b47af9bc"
     },
     "windows-x86_64": {
-      "name": "nucleus-0.5.7-windows-x86_64.zip",
-      "size": 30385712,
-      "sha256": "9ce3d4589ec95235c240063de9ac548bcaa9e12de02fec204ee0ed1cdcc7f4fd"
+      "name": "nucleus-0.5.8-windows-x86_64.zip",
+      "size": 30379796,
+      "sha256": "0c46f25e319ff0b0f59d19d974b4842f52fd39c648aa374cc3263746a162a10f"
     }
   }
 }

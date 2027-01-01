@@ -133,12 +133,28 @@ fn cluster(data: &Path, program: &Path) {
 
     // A node is let go: another takes what it had.
     let look = |i: usize| network::look(&mut *session(&s, i).unwrap(), Some(wb_core::design::Kind::Nucleus));
-    let nodes = look(0).nodes;
-    assert_eq!(nodes.len(), 4);
     let at = |n: &network::Node| s.members.iter().position(|m| m.addresses.contains(&n.address)).unwrap();
-    let driver = at(nodes.iter().find(|n| n.driver).expect("a driver"));
-    let goes = nodes.iter().find(|n| at(n) == 3).unwrap();
-    network::take_out(&mut *session(&s, driver).unwrap(), &goes.id).unwrap();
+    let since = Instant::now();
+    let goes = loop {
+        let nodes = look(0).nodes;
+        assert_eq!(nodes.len(), 4);
+        let goes = nodes.iter().find(|n| at(n) == 3).unwrap().clone();
+        let Some(driver) = nodes.iter().find(|n| n.driver).map(at) else {
+            assert!(since.elapsed() < Duration::from_secs(30), "no driver: {nodes:?}");
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        // The driver may move after it was looked up, soon after faults most
+        // of all: it is refused then, nothing written, and is asked again.
+        match network::take_out(&mut *session(&s, driver).unwrap(), &goes.id) {
+            Ok(()) => break goes,
+            Err(e) => assert!(
+                e.contains("does not run the driver") && since.elapsed() < Duration::from_secs(30),
+                "{e}"
+            ),
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
     let since = Instant::now();
     loop {
         let n = look(0).nodes.into_iter().find(|n| n.id == goes.id).unwrap();
