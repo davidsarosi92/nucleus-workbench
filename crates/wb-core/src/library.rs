@@ -43,7 +43,7 @@ pub(crate) fn private_dir(p: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn hash(p: &Path) -> io::Result<String> {
+pub(crate) fn hash(p: &Path) -> io::Result<String> {
     let mut h = Sha256::new();
     let (mut f, mut b) = (std::fs::File::open(p)?, vec![0; 1 << 16]);
     while let n @ 1.. = io::Read::read(&mut f, &mut b)? {

@@ -870,7 +870,8 @@ administrator.
 
 **Server › Network…**, or **Network** on the page of connections: the servers
 you have connections to, with their databases, and what is between them.  As a
-graph or as a list; both show the same and do the same.
+graph or as a list; both show the same and do the same.  The graph can be saved
+as SVG or PNG.
 
 ![The network: one nucleus that reads the tables of six other servers](screenshots/desktop-network.png)
 
@@ -1008,6 +1009,69 @@ good for a server and a client, and comes from one authority.  The copies log
 in as `replicator`, a user that is no administrator but can read everything:
 keep its password as you would an administrator's.  While a copy is being
 filled, the panel of the server it is made from tells how much was sent.
+
+### Check that servers work together
+
+**Check them…** in the panel of a server of a cluster, or of one with copies,
+asks all of them you have a connection to: whether each answers and hears the
+others, and whether every range of a cluster has its leader and its copies.
+With **Write a row and read it elsewhere** a row is written through one and read
+through each of the others, in a table made for it that is dropped afterwards;
+in servers of your own it is done only when you tick it.
+
+**Take out of the cluster…** has a node hand what it keeps to the others and
+leave.  Its panel tells how many ranges it is still needed for; once it is gone,
+its server can be stopped.  What is kept on three nodes moves only where there
+is another to take it: with three, add one first.
+
+### A simulated network
+
+**Simulated network…** in the page's menu starts real nucleus servers on your
+own machine, to try what a cluster or a copy does before you need one:
+
+![A simulated cluster whose third server is stopped](screenshots/desktop-simulated.png)
+
+| | |
+|---|---|
+| **A cluster** | one database over three to seven servers |
+| **One server and its copies** | one is written, the others follow; one of them takes over when it is lost |
+| **Servers by themselves** | two to seven, with small tables to link and join |
+
+They stand in the graph and in the list beside your own, marked **simulated**,
+and are linked, checked and opened like any other.  They have folders of their
+own in the workbench's, are reached from your machine only, and are removed with
+all that is in them when you end them or the workbench ends; after a crash, when
+it starts next.  A page open in one is not kept for the next time unless there
+is something in its editor.
+
+**The server program** is not in the workbench's package.  If there is a
+nucleus on your machine, it is used; you can choose another.  Otherwise nucleus
+is downloaded when you first start a network (about 30 MB, from
+`download.nucleusdb.org`), and is used only if it is exactly the one this
+version of the workbench knows.
+
+**Break it** stops a server as a power cut would, pauses it, cuts it off the
+network or slows it down; **Put right** takes that back.  These are there for
+simulated servers only.  A node of a cluster that is cut off hears nobody, but
+what it says still goes out.
+
+**The trial** moves money between a hundred accounts through all servers and
+reads the total, which may never change, while the servers are broken one after
+another.  It tells:
+
+![What a trial came to](screenshots/desktop-simulated-trial.png)
+
+- whether anything was lost that had been answered as done, and whether the
+  total was right each time;
+- for each fault, how long nothing could be written;
+- how many transfers were refused, and how many were broken off without an
+  answer: of those the program that asked does not know whether they were done.
+
+Choose no fault, and it goes on until you stop it, while you break the servers
+by hand.  Copies follow a moment later: what the lost server had not handed on
+yet is lost with it, and the trial tells so.
+
+On phones there is none: they start no servers.
 
 **Drop the link…** in its panel takes the link and what was seen through it; the
 other server's tables stay.

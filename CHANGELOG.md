@@ -1,9 +1,22 @@
 # Changelog — nucleus workbench
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
+0.8.1 was not released: what it had is in 0.8.2.
 
-## 0.8.1 — 2027-01-01
+## 0.8.2 — 2027-01-01
 
+- **A simulated network** (Network › Simulated network…): three to seven real
+  nucleus servers on your own machine, as a cluster or as one and its copies, or
+  two and more by themselves to be linked.  They stand in the graph and the list
+  like any other.  Stop one, pause it, cut it off or slow it down, by hand or in
+  a trial that moves money meanwhile and tells how long writes stood still and
+  whether anything was lost.  The server is downloaded when it is first needed,
+  or is your own.
+- **Check them…**: whether the servers of a cluster, or a server and its copies,
+  answer and hear each other, and whether a row written through one is read
+  through the others.
+- **Take out of the cluster…** has a node hand over what it keeps, and leave.
+- The network's graph can be saved as SVG too.
 - **nucleus 0.5.7 is the engine inside.**  A long list in `IN`, `= ANY` and
   `<> ALL` is looked up rather than compared one by one: 16,000 `uuid`s among
   200,000 rows took 5 s, and take 40 ms.  A column's type change with

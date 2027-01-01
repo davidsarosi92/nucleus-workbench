@@ -32,6 +32,7 @@ jobs:
           key: lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
       - run: python3 scripts/cla.py selftest
       - run: python3 tools/third_party.py check
+      - run: python3 tools/server.py check
       - run: python3 tools/words.py check
       - run: python3 tools/ui.py
       - run: cargo fmt --all --check
@@ -97,6 +98,7 @@ jobs:
           timeout 60 sh -c 'until nc -z 127.0.0.1 20136; do sleep 1; done'
           {
             echo "WORKBENCH_TEST_NUCLEUS=$nucleus"
+            echo "WORKBENCH_TEST_SIMULATED=$nucleus"
             echo "WORKBENCH_TEST_NEWER=127.0.0.1:20136"
             echo "WORKBENCH_TEST_JAR=$RUNNER_TEMP/postgresql.jar"
             echo "WORKBENCH_TEST_JDBC=jdbc:postgresql://127.0.0.1:5432/postgres"
@@ -150,6 +152,7 @@ jobs:
           xvfb-run -a flutter test integration_test/stepping_test.dart -d linux
           xvfb-run -a flutter test integration_test/fits_test.dart -d linux
           xvfb-run -a flutter test integration_test/looks_test.dart -d linux
+          xvfb-run -a flutter test integration_test/simulate_test.dart -d linux --dart-define=SIMULATED=fetch
           # The app as a package of another one.
           cd example
           flutter create --platforms=linux .
@@ -167,6 +170,8 @@ jobs:
           flutter test integration_test/stepping_test.dart -d ${{ matrix.device }}
           flutter test integration_test/fits_test.dart -d ${{ matrix.device }}
           flutter test integration_test/looks_test.dart -d ${{ matrix.device }}
+          # With the server downloaded as a user would.
+          flutter test integration_test/simulate_test.dart -d ${{ matrix.device }} --dart-define=SIMULATED=fetch
           # The app as a package of another one.
           cd example
           flutter create --platforms=${{ matrix.device }} .

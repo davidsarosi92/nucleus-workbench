@@ -158,6 +158,7 @@ class HomeState extends State<Home> {
     }
     if (mounted) await app.restore();
     if (mounted) unawaited(app.updates.start());
+    unawaited(app.simulation.sweep());
     // For development: WORKBENCH_URL=nucleus://user:password@host:port/database
     final url = Uri.tryParse(Platform.environment['WORKBENCH_URL'] ?? '');
     if (!mounted || url == null || url.scheme != 'nucleus' || url.host.isEmpty) return;

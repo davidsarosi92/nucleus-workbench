@@ -37,7 +37,9 @@ String? _bareUrl(String? url) {
   return (bare, !given(t['password']) && !given(ssh?['secret']) && bare['url'] == t['url']);
 }
 
-bool _inMemory(Map<String, Object?>? t) => t?['driver'] == 'local' && '${t!['path']}'.startsWith(':memory:');
+/// What is in it is gone with the app.
+bool _inMemory(Map<String, Object?>? t) =>
+    t?['simulated'] == true || t?['driver'] == 'local' && '${t!['path']}'.startsWith(':memory:');
 
 /// The pages as they were left, there again at the next start: what is in
 /// their editors, not their results. Nothing is run again.
@@ -141,7 +143,9 @@ extension KeptPages on AppState {
 
   Workspace _openKept(Map<String, Object?> p, Map? target) {
     var t = target?.cast<String, Object?>();
-    if (_inMemory(t)) t = {...t!, 'path': ':memory:${DateTime.now().microsecondsSinceEpoch}'};
+    if (_inMemory(t) && t!['simulated'] != true) {
+      t = {...t, 'path': ':memory:${DateTime.now().microsecondsSinceEpoch}'};
+    }
     final w = _add(
       p['name'] as String,
       target: t,

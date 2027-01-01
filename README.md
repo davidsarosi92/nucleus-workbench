@@ -95,6 +95,9 @@ Each update is checked against a key built into the app.
   a copy of which, as a graph or a list.  Pull one onto another to **link
   them**, whoever made them, encrypted and with the SQL shown first; nucleus
   servers near you appear by themselves.
+- **A network to break**: a cluster of real nucleus servers on your own machine,
+  stopped, cut off and slowed down while it is at work, and a report of what
+  that did.
 - **Vectors**: the rows most alike, and how many of the truly nearest an index
   finds at each setting — nucleus and pgvector.
 - **Notebooks**: words, statements, rows and charts on one page, kept as

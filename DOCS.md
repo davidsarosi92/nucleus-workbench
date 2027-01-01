@@ -155,6 +155,12 @@ answers, as it cuts a long text short without a word over the other;
 `ollama.dart` offers models and has them downloaded; what it may tell of a
 database is written by `known::told` in the core, and what comes back is
 planned by the database (`understands`) before it is shown.  `similar.dart` searches vectors, where `Caps::vectors` says so.
+`simulate.dart` shows a simulated network, which `wb-core`'s `simulate.rs`
+makes: nucleus's servers as processes of their own, every way into one through a
+proxy that can cut or slow it.  Their folders are under `simulated` in the app's;
+a lock in each tells whether its app still lives, and `sweep` removes those of
+one that does not.  Which package of nucleus is downloaded, and its SHA-256, is
+in `server.json`: run `tools/server.py` when nucleus is raised.
 `notebook.dart` reads and writes Markdown;
 its statements and the alerts' go by the core's `cell`, which runs only what
 reads.  `core.dart` is the only one that talks to the core.
@@ -167,6 +173,7 @@ cd app
 flutter test integration_test/app_test.dart -d macos        # the app over the real core
 flutter test integration_test/features_test.dart -d macos
 flutter test integration_test/fits_test.dart -d macos       # everything fits, in each size
+flutter test integration_test/simulate_test.dart -d macos --dart-define=SIMULATED=fetch   # or nucleus's program
 ```
 
 Tests against servers run when a variable names one; `ci.yml` shows them
@@ -175,6 +182,7 @@ all in use:
 | Variable | |
 |---|---|
 | `WORKBENCH_TEST_NUCLEUS` | nucleus's program: the tests start servers of it |
+| `WORKBENCH_TEST_SIMULATED` | the same, for simulated networks |
 | `WORKBENCH_TEST_JAR`, `WORKBENCH_TEST_JDBC` | PostgreSQL's driver and address |
 | `WORKBENCH_TEST_MYSQL` | `jar\|address`, several with spaces between |
 | `WORKBENCH_TEST_DESIGN` | `jar\|address\|user\|password`: designing, backups, parameters |

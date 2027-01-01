@@ -46,6 +46,7 @@ pub mod schedules;
 pub mod script;
 pub mod seed;
 pub mod session;
+pub mod simulate;
 pub mod sort;
 pub mod sql;
 pub mod stats;

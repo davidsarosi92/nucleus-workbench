@@ -1,7 +1,7 @@
 name: workbench
 description: "A database workbench for nucleus and, through drivers, for other databases."
 publish_to: 'none'
-version: 0.8.1+8
+version: 0.8.2+9
 
 environment:
   sdk: ^3.14.0

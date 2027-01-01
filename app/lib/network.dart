@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -23,10 +24,12 @@ import 'files.dart' show savePicture;
 import 'marks.dart';
 import 'model.dart';
 import 'reaching.dart';
+import 'simulate.dart';
 import 'status_bar.dart' show size;
 import 'ui.dart';
 import 'words.dart';
 
+part 'checking.dart';
 part 'linking.dart';
 part 'suggest.dart';
 
@@ -123,6 +126,10 @@ class NetServer {
   /// Put here by hand or found.
   bool added = false;
 
+  /// What the simulated network says of it, if it is one of its servers.
+  Json? sim;
+  Map<String, Object?>? _simTarget;
+
   /// It announces itself on this network.
   bool near = false;
   int? ms;
@@ -137,9 +144,13 @@ class NetServer {
   bool byHand = false;
   bool folded = false;
 
-  bool get known => saved.isNotEmpty || open.isNotEmpty;
+  bool get known => saved.isNotEmpty || open.isNotEmpty || sim != null;
   String get address => port == 0 ? host : '${host.contains(':') ? '[$host]' : host}:$port';
-  String get name => saved.firstOrNull?.name ?? open.firstOrNull?.title ?? address;
+  String get name =>
+      saved.firstOrNull?.name ??
+      (sim == null ? null : serverName(sim!['name'] as String)) ??
+      open.firstOrNull?.title ??
+      address;
   Json? get told => seen.values.firstOrNull;
   String? get version => told?['server'] as String? ?? (release.isEmpty ? null : 'nucleus $release');
   List<Json> get nodes => (told?['nodes'] as List? ?? const []).cast();
@@ -179,7 +190,8 @@ class NetServer {
     // What a DuckDB attaches is seen only in the page that did it.
     if (kind == 'duckdb') return null;
     final c = saved.where((c) => placeOf(c.target)?.database == base).firstOrNull;
-    return c == null ? null : {'saved': c.id};
+    if (c != null) return {'saved': c.id};
+    return sim != null && base == 'nucleus' ? {'target': _simTarget} : null;
   }
 
   /// What the core is to ask to link [base]; where links are the whole
@@ -192,6 +204,8 @@ class NetServer {
 
   String get state => asking
       ? tr('Being asked')
+      : sim?['fault'] != null
+      ? faultName(sim!['fault'] as String)
       : error != null
       ? tr('Does not answer')
       : seen.isNotEmpty
@@ -217,8 +231,26 @@ class NetLink {
 class Network extends ChangeNotifier {
   Network(this.app) {
     app.addListener(refresh);
+    app.simulation.addListener(_simulated);
     unawaited(_begin());
+    // What is done to a simulated server is seen without asking.
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _watch());
   }
+  late final Timer _timer;
+  final _quietly = <String>{};
+
+  void _simulated() {
+    refresh();
+    _watch();
+  }
+
+  void _watch() {
+    if (!ready || app.simulation.state == null) return;
+    for (final s in [...servers.values]) {
+      if (s.sim != null) unawaited(ask(s, quietly: true));
+    }
+  }
+
   final AppState app;
   final servers = <String, NetServer>{};
   List<NetLink> links = [];
@@ -236,7 +268,10 @@ class Network extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
-    app.removeListener(refresh);
+    _timer.cancel();
+    app
+      ..removeListener(refresh)
+      ..simulation.removeListener(_simulated);
     super.dispose();
   }
 
@@ -335,6 +370,17 @@ class Network extends ChangeNotifier {
     for (final a in _added) {
       _at(all, a.host, a.port, 'nucleus').added = true;
     }
+    // Each is known to the others by other addresses than its own.
+    final simulated = <String, NetServer>{};
+    for (final m in app.simulation.members) {
+      final s = _at(all, '127.0.0.1', m['port'] as int, 'nucleus')
+        ..sim = m
+        .._simTarget = app.simulation.target(m)
+        ..reached.add('nucleus');
+      for (final a in (m['addresses'] as List).cast<String>()) {
+        simulated[a] = s;
+      }
+    }
     for (final f in _near) {
       _at(all, f['host'] as String, f['port'] as int, 'nucleus').near = true;
     }
@@ -385,7 +431,7 @@ class Network extends ChangeNotifier {
       }
       if (s.told?['follows'] case final String at) {
         if (readAddress(at) case final a?) {
-          final to = _at(all, _own(a.host) ? s.host : a.host, a.port, s.kind);
+          final to = simulated[at] ?? _at(all, _own(a.host) ? s.host : a.host, a.port, s.kind);
           links.add(NetLink('follows', (server: s.key, base: null), (server: to.key, base: null), s.told!));
         }
       }
@@ -393,6 +439,7 @@ class Network extends ChangeNotifier {
     // A node is known to the others by an address that may not be the one
     // it takes logins at.
     final nodes = {
+      ...simulated,
       for (final s in all.values)
         if (s.node case final n?) n['address'] as String: s,
     };
@@ -441,6 +488,7 @@ class Network extends ChangeNotifier {
   NetServer? _ofNode(String address) {
     for (final s in servers.values) {
       if (s.node?['address'] == address) return s;
+      if ((s.sim?['addresses'] as List?)?.contains(address) ?? false) return s;
     }
     final a = readAddress(address);
     return a == null ? null : servers[keyOf(a.host, a.port)];
@@ -455,13 +503,39 @@ class Network extends ChangeNotifier {
             if (_ofNode(n['address'] as String)?.key == s.key) n,
       ].firstOrNull;
 
+  /// All nodes of its cluster, as one that answers tells.
+  List<Json> nodesOf(NetServer s) => s.nodes.isNotEmpty
+      ? s.nodes
+      : [
+              for (final o in servers.values)
+                if (o.nodes.any((n) => _ofNode(n['address'] as String)?.key == s.key)) o,
+            ].firstOrNull?.nodes ??
+            const [];
+
+  /// Those that are to have the same as [s]: its cluster's, or its copies
+  /// and what it is a copy of.
+  List<NetServer> fellows(NetServer s) {
+    final keys = {s.key, ...?clusters.where((c) => c.contains(s.key)).firstOrNull};
+    for (var had = 0; had < keys.length;) {
+      had = keys.length;
+      for (final l in links) {
+        if (l.kind != 'follows') continue;
+        if (keys.contains(l.from.server) || keys.contains(l.to.server)) keys.addAll([l.from.server, l.to.server]);
+      }
+    }
+    return [for (final k in keys) ?servers[k]];
+  }
+
   /// Asks each database there is a connection to; one after another.
-  Future<void> ask(NetServer s) async {
-    if (s.asking || !s.known) return;
-    s
-      ..asking = true
-      ..error = null;
-    notifyListeners();
+  /// [quietly]: what was told before stays until there is an answer.
+  Future<void> ask(NetServer s, {bool quietly = false}) async {
+    if (s.asking || !s.known || quietly && !_quietly.add(s.key)) return;
+    if (!quietly) {
+      s
+        ..asking = true
+        ..error = null;
+      notifyListeners();
+    }
     final seen = <String, Json>{};
     String? why;
     for (final base in [...s.reached]) {
@@ -474,11 +548,12 @@ class Network extends ChangeNotifier {
       }
       if (_gone) return;
     }
+    if (quietly) _quietly.remove(s.key);
     // It may be another object by now.
     final now = servers[s.key];
     if (now == null) return;
     now
-      ..asking = false
+      ..asking = quietly && now.asking
       ..seen = seen
       ..error = seen.isEmpty ? why ?? tr('There is no connection to it yet') : null;
     refresh();
@@ -824,7 +899,22 @@ class NetDrawing {
     if (s.name != s.address) {
       _say(canvas, s.address, c + const Offset(0, _ball + 24), size: 10.5, color: scheme.onSurfaceVariant);
     }
+    if (s.sim != null) {
+      canvas.drawPath(
+        _dashed(Path()..addOval(ball.inflate(5))),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = here,
+      );
+      _say(canvas, _simulatedAs(s), c + const Offset(0, _ball + 38), size: 10.5, color: here, bold: true);
+    }
   }
+
+  String _simulatedAs(NetServer s) => switch (s.sim!['fault']) {
+    final String f => '${tr('simulated')} · ${faultName(f).toLowerCase()}',
+    _ => tr('simulated'),
+  };
 
   void _cylinder(Canvas canvas, Offset c, String name, {required bool live, required bool current}) {
     final color = _hue(195, live ? 0.75 : 0.2, dark ? 0.5 : 0.48);
@@ -936,29 +1026,31 @@ class NetDrawing {
     );
   }
 
+  /// Around each cluster: its frame, colour and number of nodes.
+  List<(Rect, Color, int)> _frames() => [
+    for (final (i, c) in net.clusters.indexed)
+      (
+        [
+          for (final k in c)
+            if (net.servers[k] case final s?) Rect.fromCircle(center: s.place!, radius: net.orbit(s) + 44),
+        ].reduce((a, b) => a.expandToInclude(b)),
+        _hue([265.0, 45.0, 170.0, 330.0][i % 4]),
+        c.length,
+      ),
+  ];
+
   void paint(Canvas canvas, {List<Pick> chosen = const [], NetLink? link, Pick? over, (Pick, Offset)? pulled}) {
-    for (final (i, c) in net.clusters.indexed) {
-      final hue = [265.0, 45.0, 170.0, 330.0][i % 4];
-      final box = [
-        for (final k in c)
-          if (net.servers[k] case final s?) Rect.fromCircle(center: s.place!, radius: net.orbit(s) + 44),
-      ].reduce((a, b) => a.expandToInclude(b));
+    for (final (box, color, count) in _frames()) {
       final frame = RRect.fromRectAndRadius(box, const Radius.circular(28));
       canvas
-        ..drawRRect(frame, Paint()..color = _hue(hue).withValues(alpha: 0.07))
+        ..drawRRect(frame, Paint()..color = color.withValues(alpha: 0.07))
         ..drawRRect(
           frame,
           Paint()
             ..style = PaintingStyle.stroke
-            ..color = _hue(hue),
+            ..color = color,
         );
-      _say(
-        canvas,
-        tr('Cluster of {0} nodes', [c.length]),
-        box.topCenter + const Offset(0, 8),
-        color: _hue(hue),
-        bold: true,
-      );
+      _say(canvas, tr('Cluster of {0} nodes', [count]), box.topCenter + const Offset(0, 8), color: color, bold: true);
     }
     final spoke = Paint()
       ..color = scheme.outline
@@ -1007,6 +1099,126 @@ class NetDrawing {
         )
         ..drawCircle(to, 6, Paint()..color = linked);
     }
+  }
+
+  /// The same for a file that is drawn at any size: plainer, as it has no
+  /// light on its spheres but a gradient, and a name for a mark.
+  String svg() {
+    String hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    String plain(String s) =>
+        s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    String n(double v) => v.toStringAsFixed(1);
+    final b = net.bounds, out = StringBuffer();
+    void say(String text, Offset at, {double size = 12, Color? color, bool bold = false}) => out.writeln(
+      '<text x="${n(at.dx)}" y="${n(at.dy + size)}" font-size="$size" text-anchor="middle" '
+      '${bold ? 'font-weight="600" ' : ''}fill="${hex(color ?? scheme.onSurface)}" '
+      'stroke="${hex(scheme.surface)}" stroke-width="3" paint-order="stroke">${plain(text)}</text>',
+    );
+    String along(Path p) => [
+      for (final m in p.computeMetrics())
+        for (var i = 0; i <= 24; i++)
+          if (m.getTangentForOffset(m.length * i / 24)?.position case final at?)
+            '${i == 0 ? 'M' : 'L'}${n(at.dx)} ${n(at.dy)}',
+    ].join();
+    final live = _hue(226, 0.75, dark ? 0.6 : 0.55), rest = _hue(226, 0.3, dark ? 0.45 : 0.62);
+    final drum = _hue(195, 0.75, dark ? 0.5 : 0.48), drumAtRest = _hue(195, 0.2, dark ? 0.5 : 0.48);
+    out
+      ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+      ..writeln(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="${n(b.width)}" height="${n(b.height)}" '
+        'viewBox="${n(b.left)} ${n(b.top)} ${n(b.width)} ${n(b.height)}" '
+        'font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">',
+      )
+      ..writeln('<defs>');
+    for (final (id, color) in [('live', live), ('rest', rest)]) {
+      out.writeln(
+        '<radialGradient id="$id" cx="0.33" cy="0.3" r="0.72"><stop offset="0" stop-color="${hex(Color.lerp(color, Colors.white, 0.6)!)}"/>'
+        '<stop offset="0.45" stop-color="${hex(color)}"/><stop offset="1" stop-color="${hex(Color.lerp(color, Colors.black, 0.45)!)}"/></radialGradient>',
+      );
+    }
+    out
+      ..writeln('</defs>')
+      ..writeln('<rect x="${n(b.left)}" y="${n(b.top)}" width="100%" height="100%" fill="${hex(scheme.surface)}"/>');
+    for (final (box, color, count) in _frames()) {
+      out.writeln(
+        '<rect x="${n(box.left)}" y="${n(box.top)}" width="${n(box.width)}" height="${n(box.height)}" rx="28" '
+        'fill="${hex(color)}" fill-opacity="0.07" stroke="${hex(color)}"/>',
+      );
+      say(tr('Cluster of {0} nodes', [count]), box.topCenter + const Offset(0, 8), color: color, bold: true);
+    }
+    for (final s in net.servers.values) {
+      for (final base in net.shown(s)) {
+        final a = s.place!, z = net.at((server: s.key, base: base));
+        out.writeln(
+          '<line x1="${n(a.dx)}" y1="${n(a.dy)}" x2="${n(z.dx)}" y2="${n(z.dy)}" stroke="${hex(scheme.outline)}" stroke-width="1.4"/>',
+        );
+      }
+    }
+    for (final l in net.links) {
+      final path = pathOf(l), m = path.computeMetrics().firstOrNull;
+      if (m == null) continue;
+      final color = l.kind == 'reads' ? linked : _hue(280);
+      final tip = m.getTangentForOffset(0)!.position, way = m.getTangentForOffset(min(2, m.length))!.vector;
+      final side = Offset(-way.dy, way.dx), p = tip + way * 12 + side * 6, q = tip + way * 12 - side * 6;
+      out
+        ..writeln(
+          '<path d="${along(path)}" fill="none" stroke="${hex(color)}" stroke-width="2.2"${l.kind == 'reads' ? ' stroke-dasharray="7 5"' : ''}/>',
+        )
+        ..writeln(
+          '<path d="M${n(tip.dx)} ${n(tip.dy)}L${n(p.dx)} ${n(p.dy)}L${n(q.dx)} ${n(q.dy)}Z" fill="${hex(color)}"/>',
+        );
+      say(
+        l.label,
+        m.getTangentForOffset(m.length / 2)!.position - const Offset(0, 7),
+        size: 11,
+        color: color,
+        bold: true,
+      );
+    }
+    for (final s in net.servers.values) {
+      final c = s.place!;
+      out.writeln(
+        '<circle cx="${n(c.dx)}" cy="${n(c.dy)}" r="$_ball" fill="url(#${s.seen.isNotEmpty ? 'live' : 'rest'})"/>',
+      );
+      if (s.sim != null || !s.known) {
+        out.writeln(
+          '<circle cx="${n(c.dx)}" cy="${n(c.dy)}" r="${_ball + 5}" fill="none" stroke-dasharray="7 5" '
+          'stroke="${hex(s.sim != null ? here : scheme.outline)}"/>',
+        );
+      }
+      out.writeln(
+        '<text x="${n(c.dx)}" y="${n(c.dy + 4)}" font-size="12" font-weight="700" text-anchor="middle" fill="#ffffff">${plain(s.kindName)}</text>',
+      );
+      if (s.error != null) {
+        final at = c + const Offset(_ball * 0.72, -_ball * 0.72);
+        out
+          ..writeln('<circle cx="${n(at.dx)}" cy="${n(at.dy)}" r="11" fill="${hex(scheme.error)}"/>')
+          ..writeln(
+            '<text x="${n(at.dx)}" y="${n(at.dy + 5)}" font-size="14" font-weight="700" text-anchor="middle" fill="${hex(scheme.onError)}">!</text>',
+          );
+      }
+      say(s.name, c + const Offset(0, _ball + 8), bold: true);
+      if (s.name != s.address) {
+        say(s.address, c + const Offset(0, _ball + 24), size: 10.5, color: scheme.onSurfaceVariant);
+      }
+      if (s.sim != null) {
+        say(_simulatedAs(s), c + const Offset(0, _ball + 38), size: 10.5, color: here, bold: true);
+      }
+      for (final base in net.shown(s)) {
+        final at = net.at((server: s.key, base: base)), color = s.seen.isNotEmpty ? drum : drumAtRest;
+        final (x, y, w, h) = (at.dx - _drum.width / 2, at.dy - _drum.height / 2, _drum.width, _drum.height);
+        out
+          ..writeln(
+            '<path d="M${n(x)} ${n(y + 4.5)}V${n(y + h - 4.5)}A${n(w / 2)} 4.5 0 0 0 ${n(x + w)} ${n(y + h - 4.5)}V${n(y + 4.5)}Z" fill="${hex(color)}"/>',
+          )
+          ..writeln(
+            '<ellipse cx="${n(at.dx)}" cy="${n(y + 4.5)}" rx="${n(w / 2)}" ry="4.5" fill="${hex(Color.lerp(color, Colors.white, 0.5)!)}"/>',
+          );
+        say(base, at + Offset(0, h / 2 + 4), size: 11);
+      }
+    }
+    out.writeln('</svg>');
+    return out.toString();
   }
 
   Future<List<int>> png() async {
@@ -1296,6 +1508,9 @@ class NetworkPageState extends State<NetworkPage> {
     } else if (c != null) {
       await openPage(context, app, c.name, saved: c);
       if (app.active == before) return;
+    } else if (s._simTarget case final target?) {
+      await openPage(context, app, s.name, target: {...target, 'database': ?base});
+      if (app.active == before) return;
     } else {
       return _connect(s, base);
     }
@@ -1483,6 +1698,8 @@ class NetworkPageState extends State<NetworkPage> {
                     child: Text(tr('Ask all servers')),
                   ),
                   PopupMenuItem(value: () => SuggestPage.show(context, net), child: Text(tr('Suggest links…'))),
+                  if (canSimulate)
+                    PopupMenuItem(value: () => SimulatePage.show(context, app), child: Text(tr('Simulated network…'))),
                   if (!list) ...[
                     PopupMenuItem(
                       value: () => setState(() {
@@ -1493,7 +1710,17 @@ class NetworkPageState extends State<NetworkPage> {
                       }),
                       child: Text(tr('Arrange again')),
                     ),
-                    if (hasFiles && !empty)
+                    if (hasFiles && !empty) ...[
+                      PopupMenuItem(
+                        value: () => savePicture(
+                          context,
+                          app,
+                          tr('Network'),
+                          'svg',
+                          () async => utf8.encode(NetDrawing(net, Theme.of(this.context).colorScheme, _current).svg()),
+                        ),
+                        child: Text(tr('Save as SVG…')),
+                      ),
                       PopupMenuItem(
                         value: () => savePicture(
                           context,
@@ -1504,6 +1731,7 @@ class NetworkPageState extends State<NetworkPage> {
                         ),
                         child: Text(tr('Save as PNG…')),
                       ),
+                    ],
                   ],
                 ],
               ),
@@ -1569,6 +1797,12 @@ class NetworkPageState extends State<NetworkPage> {
                   icon: const Icon(Icons.add, size: 18),
                   label: Text(tr('Add a server…')),
                 ),
+                if (canSimulate)
+                  OutlinedButton.icon(
+                    onPressed: () => SimulatePage.show(context, app),
+                    icon: const Icon(Icons.science_outlined, size: 18),
+                    label: Text(tr('Simulated network…')),
+                  ),
               ],
             ),
           ],
@@ -1730,6 +1964,7 @@ class NetworkPageState extends State<NetworkPage> {
     return [
       (tr('Address'), s.address),
       (tr('State'), s.state),
+      if (s.sim != null) (tr('Simulated'), tr('on this machine, to be tried')),
       (tr('Database system'), s.version ?? s.kindName),
       if (s.via.isNotEmpty) (tr('Through SSH'), s.via),
       if (s.near) (tr('Found'), tr('announces itself on this network')),
@@ -1740,6 +1975,7 @@ class NetworkPageState extends State<NetworkPage> {
         (tr('Node'), _nodeState('${node['state']}')),
         if ('${node['locality']}'.isNotEmpty) (tr('Place'), '${node['locality']}'),
         if (node['leaders'] case final int n) (tr('Leads ranges'), '$n'),
+        if (node['voters'] case final int n when node['state'] == 'decommissioning') (tr('Still needed for'), '$n'),
         if (node['silent_ms'] case final int n when n > 5000) (tr('Silent for'), '${n ~/ 1000} s'),
       ],
       if (told?['followers'] case final int n when n > 0) (tr('Copies of it'), '$n'),
@@ -1927,6 +2163,20 @@ class NetworkPageState extends State<NetworkPage> {
         ] else
           OutlinedButton(onPressed: () => _connect(s, null), child: Text(tr('Connect…'))),
         linkTo,
+        if (s.sim != null)
+          OutlinedButton(onPressed: () => SimulatePage.show(context, app), child: Text(tr('Break it…'))),
+        if (net.fellows(s) case final all when all.length > 1)
+          OutlinedButton(
+            onPressed: () => showDialog<void>(context: context, builder: (_) => CheckDialog(net, all)),
+            child: Text(tr('Check them…')),
+          ),
+        if (net.nodeOf(s)?['state'] == 'active' && net.nodesOf(s).length > 1)
+          OutlinedButton(
+            onPressed: () async {
+              if (await takeOut(context, net, s)) await net.askAll();
+            },
+            child: Text(tr('Take out of the cluster…')),
+          ),
         if (s.bases.isNotEmpty && _asList != true)
           OutlinedButton(
             onPressed: () => net.fold(s),
@@ -1971,6 +2221,7 @@ class NetworkPageState extends State<NetworkPage> {
                     [
                       if (s.name != s.address) s.address,
                       s.state,
+                      if (s.sim != null) tr('simulated'),
                       if (net.nodeOf(s) != null) tr('in a cluster'),
                       for (final l in net.links)
                         if (l.kind == 'follows' && l.from.server == s.key) tr('copy of {0}', [_nameOf(l.to)]),

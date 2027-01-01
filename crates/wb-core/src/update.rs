@@ -233,6 +233,15 @@ fn prepare_at(place: Place, archive: &Path, package: &Package) -> Result<Ready, 
     let new = work.join("new");
     std::fs::create_dir_all(&new).map_err(|e| format!("{}: {e}", new.display()))?;
     let ready = Ready { place, work, msi: None };
+    if let Err(e) = unpack(archive, &new).and_then(|()| ready.arrange(&new)) {
+        let _ = clear(&ready.work);
+        return Err(e);
+    }
+    Ok(ready)
+}
+
+/// Unpacks a `.tar.gz`, or on Windows a `.zip`, into a folder that is there.
+pub(crate) fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     // Every system the app runs on has it; it opens .zip on Windows too.
     let tar = if cfg!(windows) {
         PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
@@ -244,20 +253,14 @@ fn prepare_at(place: Place, archive: &Path, package: &Package) -> Result<Ready, 
         .arg("-xf")
         .arg(archive)
         .arg("-C")
-        .arg(&new)
+        .arg(into)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("tar: {e}"))?;
-    let checked = if out.status.success() {
-        ready.arrange(&new)
-    } else {
-        Err(format!("tar: {}", String::from_utf8_lossy(&out.stderr).trim()))
-    };
-    if let Err(e) = checked {
-        let _ = clear(&ready.work);
-        return Err(e);
+    if out.status.success() {
+        return Ok(());
     }
-    Ok(ready)
+    Err(format!("tar: {}", String::from_utf8_lossy(&out.stderr).trim()))
 }
 
 impl Ready {

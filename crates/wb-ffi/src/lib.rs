@@ -25,7 +25,7 @@ use wb_core::store::{ColumnInfo, ResultSet};
 use wb_core::{
     admin, building, colour, compare, complete, databases, design, diagram, drawing, edit, filter, find,
     guard, import, known, links, network, objects, params, places, pretty, quality, renaming, routines, rows,
-    schedules, script, seed, sql, stats, stepping, tunnel, types, update,
+    schedules, script, seed, simulate, sql, stats, stepping, tunnel, types, update,
 };
 use wb_core::{migrate, migrations};
 
@@ -248,6 +248,32 @@ impl gate::Host for ForAgents {
 /// same login.
 fn open_in(t: Target, branch: Option<&str>, to: Option<&str>) -> Result<Box<dyn Session>, Failure> {
     wb_core::connect_in(t, branch, to, &data().map_err(Failure::lost)?.0)
+}
+
+/// A session of its own where a question about a network says: a page's
+/// connection, a saved one, or a server of a simulated network.
+fn reach(q: &Value, changes: bool) -> Result<Box<dyn Session>, String> {
+    if let Some(id) = q["conn"].as_u64() {
+        if changes {
+            may_write(id)?;
+        }
+        let opener = app().openers.get(&id).cloned().ok_or("no such connection")?;
+        return opener().map_err(|e| e.message);
+    }
+    if q["target"].is_object() {
+        let target: Target = serde_json::from_value(q["target"].clone()).map_err(|e| e.to_string())?;
+        return open(&target).map_err(|e| e.message);
+    }
+    let id = q["saved"].as_str().ok_or("no `saved`")?;
+    let reads = home()?.connections()?.iter().any(|c| c.id == id && c.target["read_only"] == true);
+    if reads && changes {
+        return Err("This connection only reads: that is set where it is saved.".into());
+    }
+    let mut s = open(&home()?.target(id).map_err(|e| e.message)?).map_err(|e| e.message)?;
+    if reads {
+        guard::protect(&mut *s).map_err(|e| e.message)?;
+    }
+    Ok(s)
 }
 
 /// The statements of a change of a role, or of a database.
@@ -1223,25 +1249,7 @@ fn answer(q: &Value) -> Result<Value, String> {
                     };
                 }
             }
-            let mut s = match from_page {
-                Some(id) => {
-                    let opener = app().openers.get(&id).cloned().ok_or("no such connection")?;
-                    opener().map_err(|e| e.message)?
-                }
-                None => {
-                    let id = text("saved")?;
-                    let reads =
-                        home()?.connections()?.iter().any(|c| c.id == id && c.target["read_only"] == true);
-                    if reads && changes {
-                        return Err("This connection only reads: that is set where it is saved.".into());
-                    }
-                    let mut s = open(&home()?.target(id).map_err(|e| e.message)?).map_err(|e| e.message)?;
-                    if reads {
-                        guard::protect(&mut *s).map_err(|e| e.message)?;
-                    }
-                    s
-                }
-            };
+            let mut s = reach(q, changes)?;
             let caps = s.caps();
             let kind = caps.admin.as_ref().map(|a| a.kind).or(caps.design.as_ref().map(|d| d.kind));
             let out = if op == "network_look" {
@@ -1254,6 +1262,54 @@ fn answer(q: &Value) -> Result<Value, String> {
             };
             s.leave();
             out?
+        }
+        "network_take_out" => {
+            let mut s = reach(q, true)?;
+            let done = network::take_out(&mut *s, text("node")?);
+            s.leave();
+            done?.into()
+        }
+        // Each is reached first, all at once: one that is silent takes long.
+        "network_check" => {
+            let all = q["servers"].as_array().ok_or("no `servers`")?;
+            let reached = std::thread::scope(|scope| {
+                let each: Vec<_> = all.iter().map(|q| scope.spawn(move || reach(q, false))).collect();
+                let each = each.into_iter().map(|t| t.join().unwrap_or_else(|_| Err("it failed".into())));
+                each.collect::<Vec<_>>()
+            });
+            let names = all.iter().map(|q| q["name"].as_str().unwrap_or_default().to_string());
+            json(&network::check(names.zip(reached).collect(), q["write"] == true))
+        }
+        // A network to try things on, on this machine.
+        "simulate_program" => {
+            json(&simulate::program(&data()?.0, q["chosen"].as_str().map(std::path::Path::new)))
+        }
+        "simulate_release" => simulate::release(text("path")?.as_ref())?.into(),
+        "simulate_install" => json(&simulate::install(&data()?.0, text("path")?.as_ref())?),
+        "simulate_sweep" => {
+            simulate::sweep(&data()?.0);
+            Value::Null
+        }
+        "simulate_start" => {
+            let (kind, servers) = (given!("kind"), number("servers")? as usize);
+            let (data, program) = (data()?.0, text("program")?);
+            json(&job(number("job")?, |p| simulate::start(&data, program.as_ref(), kind, servers, p))?)
+        }
+        "simulate_state" => json(&simulate::now().map(|s| s.state())),
+        "simulate_fault" => {
+            let s = simulate::now().ok_or("there is no simulated network")?;
+            s.fault(number("server")? as usize, given!("fault"))?;
+            json(&s.state())
+        }
+        "simulate_trial" => {
+            let s = simulate::now().ok_or("there is no simulated network")?;
+            let faults: Vec<simulate::Fault> = given!("faults");
+            let each = Duration::from_millis(number("each_ms")?);
+            json(&job(number("job")?, |p| s.trial(&faults, each, p))?)
+        }
+        "simulate_stop" => {
+            simulate::stop();
+            Value::Null
         }
         "admin_script" => {
             let steps = steps(kind_of(&*conn()?)?, &q["change"])?;

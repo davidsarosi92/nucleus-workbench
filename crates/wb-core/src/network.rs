@@ -234,11 +234,17 @@ pub struct Base {
 /// A node of the cluster this server is in.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Node {
+    /// As text: it is longer than a number of JSON's may be.
+    pub id: String,
     pub address: String,
     pub locality: String,
     pub state: String,
     /// The server asked.
     pub own: bool,
+    /// It is the one that is asked to let a node go.
+    pub driver: bool,
+    /// The ranges it is needed for.
+    pub voters: Option<u64>,
     pub leaders: Option<u64>,
     pub silent_ms: Option<u64>,
     pub release: String,
@@ -311,9 +317,13 @@ fn nucleus(s: &mut dyn Session, out: &mut Seen) {
         out.databases =
             Some(all.into_iter().map(|r| Base { current: yes(&r[1]), name: r[0].clone() }).collect());
     }
-    let nodes = "SELECT address, locality, state, self, leaders, silent_ms, release FROM nc_catalog.nodes";
+    let nodes = "SELECT address, locality, state, self, leaders, silent_ms, release, \
+                 node_id, driver, voters FROM nc_catalog.nodes";
     for r in texts(s, nodes).unwrap_or_default() {
         out.nodes.push(Node {
+            id: r[7].clone(),
+            driver: yes(&r[8]),
+            voters: r[9].parse().ok(),
             address: r[0].clone(),
             locality: r[1].clone(),
             state: r[2].clone(),
@@ -385,6 +395,138 @@ pub fn reaches(ask: &mut links::Ask, address: &str) -> Result<Tried, String> {
         message: format!("{}\n{}", r[2], r[3]).trim().into(),
         ms: r[4].parse().ok(),
     })
+}
+
+/// Has a node hand over what it keeps and leave the cluster. Asked of the
+/// server whose node is the driver; any other refuses, naming it.
+pub fn take_out(s: &mut dyn Session, id: &str) -> Result<(), String> {
+    let id: u64 = id.parse().map_err(|_| "no such node")?;
+    texts(s, &format!("SELECT nc_decommission({id})")).map(|_| ()).map_err(|e| e.message)
+}
+
+/// One thing looked at, in servers that are to have the same.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Checked {
+    /// `answers`, `nodes`, `ranges`, `written`, `read`, `removed`.
+    pub what: &'static str,
+    pub server: String,
+    pub ok: bool,
+    pub ms: Option<u64>,
+    /// How many, where it is a number that tells; or what was wrong.
+    pub count: Option<u64>,
+    pub message: String,
+}
+
+impl Checked {
+    fn new(what: &'static str, server: &str, ok: bool) -> Self {
+        Self { what, server: server.into(), ok, ms: None, count: None, message: String::new() }
+    }
+
+    fn bad(what: &'static str, server: &str, message: String) -> Self {
+        Self { message, ..Self::new(what, server, false) }
+    }
+}
+
+/// A server's name, and a session at it, or why there is none.
+pub type Reached = (String, Result<Box<dyn Session>, String>);
+
+/// How long a row may take to be seen in the others.
+const SEEN: Duration = Duration::from_secs(10);
+
+/// Whether servers of one cluster, or a server and its copies, work
+/// together. With `write`, a row written through one is read through each of
+/// the others, in a table of its own, dropped afterwards.
+pub fn check(servers: Vec<Reached>, write: bool) -> Vec<Checked> {
+    let mut out = Vec::new();
+    let mut live: Vec<(String, Box<dyn Session>)> = Vec::new();
+    for (name, s) in servers {
+        let since = Instant::now();
+        match s.and_then(|mut s| texts(&mut *s, "SELECT 1").map(|_| s).map_err(|e| e.message)) {
+            Ok(s) => {
+                let ms = Some(since.elapsed().as_millis() as u64);
+                out.push(Checked { ms, ..Checked::new("answers", &name, true) });
+                live.push((name, s));
+            }
+            Err(e) => out.push(Checked::bad("answers", &name, e)),
+        }
+    }
+    let count =
+        |s: &mut dyn Session, sql: &str| -> Option<u64> { texts(s, sql).ok()?.first()?[0].parse().ok() };
+    for (name, s) in &mut live {
+        let silent = "SELECT count(*) FROM nc_catalog.nodes WHERE state <> 'gone' AND NOT self \
+                      AND silent_ms > 5000";
+        let all = count(&mut **s, "SELECT count(*) FROM nc_catalog.nodes WHERE state <> 'gone'");
+        let Some(all) = all.filter(|n| *n > 1) else { continue };
+        let quiet = count(&mut **s, silent).unwrap_or(0);
+        out.push(Checked { count: Some(quiet), ..Checked::new("nodes", name, quiet == 0) });
+        // One is enough to tell of the ranges, which are the whole cluster's.
+        if out.iter().any(|c| c.what == "ranges") {
+            continue;
+        }
+        let ranges = texts(&mut **s, "SELECT voters, leader::text FROM nc_catalog.cluster_ranges");
+        let Ok(ranges) = ranges else { continue };
+        let wanted = all.min(3) as usize;
+        let short = ranges.iter().filter(|r| r[1].is_empty() || r[0].split(',').count() < wanted).count();
+        out.push(Checked { count: Some(short as u64), ..Checked::new("ranges", name, short == 0) });
+    }
+    if write && live.len() > 1 {
+        written(&mut live, &mut out);
+    }
+    for (_, s) in live {
+        s.leave();
+    }
+    out
+}
+
+fn written(live: &mut [(String, Box<dyn Session>)], out: &mut Vec<Checked>) {
+    let mut n = [0; 6];
+    getrandom::fill(&mut n).expect("random numbers");
+    let table = format!("workbench_check_{}", n.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let (mut by, mut why) = (None, String::new());
+    for (i, (_, s)) in live.iter_mut().enumerate() {
+        match texts(&mut **s, &format!("CREATE TABLE {table} (id bigint PRIMARY KEY)")) {
+            Ok(_) => {
+                by = Some(i);
+                break;
+            }
+            // A copy takes none: the next is asked.
+            Err(e) => why = e.message,
+        }
+    }
+    let Some(by) = by else {
+        return out.push(Checked::bad("written", "", why));
+    };
+    let since = Instant::now();
+    let name = live[by].0.clone();
+    match texts(&mut *live[by].1, &format!("INSERT INTO {table} VALUES (1)")) {
+        Ok(_) => {
+            let ms = Some(since.elapsed().as_millis() as u64);
+            out.push(Checked { ms, ..Checked::new("written", &name, true) });
+            for (i, (name, s)) in live.iter_mut().enumerate() {
+                if i == by {
+                    continue;
+                }
+                let since = Instant::now();
+                let seen = loop {
+                    match texts(&mut **s, &format!("SELECT id FROM {table}")) {
+                        Ok(r) if r.len() == 1 => break Ok(()),
+                        _ if since.elapsed() < SEEN => std::thread::sleep(Duration::from_millis(50)),
+                        Ok(_) => break Err(String::new()),
+                        Err(e) => break Err(e.message),
+                    }
+                };
+                let ms = Some(since.elapsed().as_millis() as u64);
+                out.push(match seen {
+                    Ok(()) => Checked { ms, ..Checked::new("read", name, true) },
+                    Err(e) => Checked { ms, ..Checked::bad("read", name, e) },
+                });
+            }
+        }
+        Err(e) => out.push(Checked::bad("written", &name, e.message)),
+    }
+    if let Err(e) = texts(&mut *live[by].1, &format!("DROP TABLE {table}")) {
+        out.push(Checked::bad("removed", &name, format!("{table}: {}", e.message)));
+    }
 }
 
 fn postgres(s: &mut dyn Session, out: &mut Seen) {

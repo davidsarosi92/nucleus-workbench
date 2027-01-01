@@ -123,6 +123,7 @@ Future<bool> closePage(BuildContext context, AppState app, Workspace w, {bool ke
 /// What is at work and would be stopped, a line each.
 List<String> _atWork(AppState app) => [
   for (final j in app.copies) j.what,
+  if (app.simulation.trying != null) tr('The trial of the simulated network'),
   for (final w in app.open)
     if (_atStake(w) == null && (w.running && !w.live || w.job != null))
       '${w.title}: ${w.running ? short(w.statement) : w.job!.what}',
@@ -164,6 +165,7 @@ Future<bool> closeAll(BuildContext context, AppState app) async {
   });
   await Future.wait([for (final w in busy) _over(w, const Duration(milliseconds: 1500))]);
   await app.closeSessions();
+  await app.simulation.end();
   slow.cancel();
   return true;
 }

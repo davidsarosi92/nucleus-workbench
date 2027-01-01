@@ -3119,7 +3119,7 @@ dependencies = [
 
 [[package]]
 name = "wb-cli"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3128,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "wb-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -3158,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "wb-ffi"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "ring",
  "serde",
@@ -3168,14 +3168,14 @@ dependencies = [
 
 [[package]]
 name = "wb-mcp"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wb-update"
-version = "0.8.1"
+version = "0.8.2"
 
 [[package]]
 name = "web-time"

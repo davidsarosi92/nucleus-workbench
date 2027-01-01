@@ -22,6 +22,7 @@ import 'extension.dart';
 import 'cells.dart';
 import 'edits.dart';
 import 'ollama.dart';
+import 'simulate.dart';
 import 'status_bar.dart' show count;
 import 'timed.dart';
 import 'updates.dart';
@@ -338,6 +339,9 @@ class AppState extends ChangeNotifier {
 
   /// A model on its way through Ollama.
   final pull = Pull();
+
+  /// The network to try things on, if there is one.
+  final simulation = Simulation();
 
   Future<void> setAssistant(Assistant a) async {
     assistant = a;
@@ -784,6 +788,7 @@ class AppState extends ChangeNotifier {
     watches.dispose();
     timed.dispose();
     updates.dispose();
+    simulation.dispose();
     for (final w in [...open, ...coming.keys]) {
       w.dispose();
     }

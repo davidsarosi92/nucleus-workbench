@@ -1136,6 +1136,7 @@ void main() {
     await t.run('BEGIN');
     await t.run('INSERT INTO t VALUES (10)');
     var gone = home.leave();
+    await t.until('it asks', () => find.byType(AlertDialog).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     await t.tap(find.text('Cancel'));
     await t.pumpUntilSettled();
@@ -1155,6 +1156,7 @@ void main() {
     await t.run('BEGIN');
     await t.run('INSERT INTO t VALUES (11)');
     gone = home.leave();
+    await t.until('it asks', () => find.byType(AlertDialog).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     await t.tap(find.text('Roll back'));
     await t.until('it is closed', () => !app.open.contains(three));
@@ -1170,6 +1172,7 @@ void main() {
     four.execute('SELECT count(*) FROM generate_series(1, 100000000000)');
     await t.pump();
     gone = home.leave();
+    await t.until('it asks', () => find.byType(AlertDialog).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     expect(find.textContaining('Four: SELECT count(*)'), findsOneWidget);
     await t.tap(find.text('Cancel'));
@@ -1391,6 +1394,7 @@ void main() {
     await app.setKeeps(false);
     expect(Core.ask({'op': 'setting', 'name': 'pages'}), isNull);
     final gone = home.leave();
+    await t.until('it asks', () => find.byType(AlertDialog).evaluate().isNotEmpty);
     await t.pumpUntilSettled();
     expect(find.text('Save a.sql?'), findsOneWidget);
     await t.tap(find.text('Cancel'));
