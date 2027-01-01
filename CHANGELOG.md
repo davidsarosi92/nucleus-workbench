@@ -2,6 +2,17 @@
 
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 
+## 0.8.1 — 2027-01-01
+
+- **nucleus 0.5.7 is the engine inside.**  A long list in `IN`, `= ANY` and
+  `<> ALL` is looked up rather than compared one by one: 16,000 `uuid`s among
+  200,000 rows took 5 s, and take 40 ms.  A column's type change with
+  `CONCURRENTLY` whose function fails leaves the table as it was.
+- nucleus 0.5.7 also puts right a missing check of rights in servers
+  (GHSA-32v3-m4qv-h6hg).  The engine inside has one user and is not concerned;
+  **a nucleus server that more than one role logs in to should be upgraded**,
+  which a new workbench does not do.
+
 ## 0.8.0 — 2026-12-30
 
 - **nucleus 0.5.4 is the engine inside.**  `GET DIAGNOSTICS … = PG_CONTEXT` tells
