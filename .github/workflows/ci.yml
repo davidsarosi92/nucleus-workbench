@@ -175,11 +175,20 @@ jobs:
           New-ItemProperty -Path $exit -Name ReportingMode -PropertyType DWord -Value 2 | Out-Null
           New-ItemProperty -Path $exit -Name LocalDumpFolder -PropertyType String -Value "$env:RUNNER_TEMP\dumps" | Out-Null
           New-ItemProperty -Path $exit -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          foreach ($p in 'dart.exe', 'dartvm.exe', 'dartaotruntime.exe') {
+            New-Item -Path "$at\Image File Execution Options\$p", "$at\SilentProcessExit\$p" -Force | Out-Null
+            New-ItemProperty -Path "$at\Image File Execution Options\$p" -Name GlobalFlag -PropertyType DWord -Value 0x200 | Out-Null
+          }
       - if: runner.os != 'Linux'
         shell: bash
         run: |
           flutter test integration_test/app_test.dart -d ${{ matrix.device }}
-          flutter test integration_test/features_test.dart -d ${{ matrix.device }}
+          # What the tool itself saw is told when it gives up.
+          flutter test -v integration_test/features_test.dart -d ${{ matrix.device }} > "$RUNNER_TEMP/features.log" 2>&1 || {
+            grep -vE "✅|⏭|^$" "$RUNNER_TEMP/features.log" | tail -n 150 | cut -c1-600
+            exit 1
+          }
+          tail -n 3 "$RUNNER_TEMP/features.log"
           flutter test integration_test/rows_test.dart -d ${{ matrix.device }}
           flutter test integration_test/builder_test.dart -d ${{ matrix.device }}
           flutter test integration_test/report_test.dart -d ${{ matrix.device }}
@@ -200,7 +209,7 @@ jobs:
         run: |
           function told($log, $ids) {
             Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $ids; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
-              Select-Object -First 8 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id): $($_.Message)" }
+              Select-Object -First 30 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id): $($_.Message)" }
           }
           told Application 1000, 1001, 3000, 3001
           told System 2004, 26
