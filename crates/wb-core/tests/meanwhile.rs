@@ -142,7 +142,7 @@ fn others_change_it() {
                 std::fs::create_dir_all(&data).unwrap();
                 let one = one.replace("{tmp}", &data.to_string_lossy());
                 // One program at a time has these files.
-                if one.contains("jdbc:h2:") || one.contains("jdbc:duckdb:") {
+                if ["jdbc:h2:", "jdbc:duckdb:", "jdbc:hsqldb:"].iter().any(|u| one.contains(u)) {
                     return (String::new(), BTreeMap::new());
                 }
                 let mut p: Vec<&str> = one.split('|').collect();
