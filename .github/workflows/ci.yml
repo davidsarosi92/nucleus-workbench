@@ -166,10 +166,15 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\workbench.exe'
-          New-Item -Path $k -Force | Out-Null
-          New-ItemProperty -Path $k -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\dumps" | Out-Null
-          New-ItemProperty -Path $k -Name DumpType -PropertyType DWord -Value 2 | Out-Null
+          # Each end of it is written down: who or what ended it, its code, and its threads.
+          $at = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          $options = "$at\Image File Execution Options\workbench.exe"
+          $exit = "$at\SilentProcessExit\workbench.exe"
+          New-Item -Path $options, $exit -Force | Out-Null
+          New-ItemProperty -Path $options -Name GlobalFlag -PropertyType DWord -Value 0x200 | Out-Null
+          New-ItemProperty -Path $exit -Name ReportingMode -PropertyType DWord -Value 2 | Out-Null
+          New-ItemProperty -Path $exit -Name LocalDumpFolder -PropertyType String -Value "$env:RUNNER_TEMP\dumps" | Out-Null
+          New-ItemProperty -Path $exit -Name DumpType -PropertyType DWord -Value 1 | Out-Null
       - if: runner.os != 'Linux'
         shell: bash
         run: |
@@ -193,10 +198,14 @@ jobs:
       - if: failure() && runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 5 -ErrorAction SilentlyContinue |
-            Where-Object Message -match 'workbench' | ForEach-Object { $_.TimeCreated; $_.Message }
+          function told($log, $ids) {
+            Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $ids; StartTime = (Get-Date).AddHours(-1) } -ErrorAction SilentlyContinue |
+              Select-Object -First 8 | ForEach-Object { "$($_.TimeCreated) $($_.ProviderName) $($_.Id): $($_.Message)" }
+          }
+          told Application 1000, 1001, 3000, 3001
+          told System 2004, 26
+          told 'Microsoft-Windows-Windows Defender/Operational' 1116, 1117, 1121
           $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
           $at = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\..\target\x86_64-pc-windows-msvc\release"
-          foreach ($d in Get-ChildItem "$env:RUNNER_TEMP\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 2) {
-            if (Test-Path $cdb) { & $cdb -z $d.FullName -y $at -c '.ecxr; kn 60; !analyze; ~*kn 25; q' } else { "no debugger for $d" }
-          }
+          $d = Get-ChildItem "$env:RUNNER_TEMP\dumps" -Recurse -Filter workbench*.dmp -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($d -and (Test-Path $cdb)) { & $cdb -z $d.FullName -y $at -c '.ecxr; kn 60; ~*kn 25; q' } else { "dump: $d, debugger: $(Test-Path $cdb)" }
