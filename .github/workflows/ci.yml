@@ -162,6 +162,14 @@ jobs:
           flutter create --platforms=linux .
           xvfb-run -a flutter test integration_test/inside_test.dart -d linux
           xvfb-run -a flutter test integration_test/extension_test.dart -d linux
+      # An app that dies leaves its tests ticked and no word of why.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\workbench.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\dumps" | Out-Null
+          New-ItemProperty -Path $k -Name DumpType -PropertyType DWord -Value 2 | Out-Null
       - if: runner.os != 'Linux'
         shell: bash
         run: |
@@ -182,3 +190,13 @@ jobs:
           flutter create --platforms=${{ matrix.device }} .
           flutter test integration_test/inside_test.dart -d ${{ matrix.device }}
           flutter test integration_test/extension_test.dart -d ${{ matrix.device }}
+      - if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 5 -ErrorAction SilentlyContinue |
+            Where-Object Message -match 'workbench' | ForEach-Object { $_.TimeCreated; $_.Message }
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          $at = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols;$pwd\..\target\x86_64-pc-windows-msvc\release"
+          foreach ($d in Get-ChildItem "$env:RUNNER_TEMP\dumps" -Filter *.dmp -ErrorAction SilentlyContinue | Select-Object -First 2) {
+            if (Test-Path $cdb) { & $cdb -z $d.FullName -y $at -c '.ecxr; kn 60; !analyze; ~*kn 25; q' } else { "no debugger for $d" }
+          }
