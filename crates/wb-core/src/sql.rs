@@ -243,6 +243,26 @@ impl Syntax {
         if plain { name.into() } else { self.quoted(name) }
     }
 
+    /// Takes over what a JDBC driver tells of how names are written: what goes
+    /// around them, and whether plain ones are kept in small letters (1), in
+    /// capitals (2) or as they are (3).
+    pub(crate) fn as_told(&mut self, quote: &str, case: u8) {
+        let quote = quote.trim();
+        match quote {
+            "`" | "\"" => self.quotes = quote.repeat(2),
+            "[" | "[]" => self.quotes = "[]".into(),
+            _ => {} // a space: it has none; the standard's then
+        }
+        // Those that quote as MySQL does escape as it does, too.
+        self.backslash |= quote == "`";
+        match case {
+            1 => self.plain = Plain::Lower,
+            2 => self.plain = Plain::Upper,
+            3 => self.plain = Plain::Any,
+            _ => {}
+        }
+    }
+
     pub fn path(&self, schema: &str, name: &str) -> String {
         if schema.is_empty() { self.name(name) } else { format!("{}.{}", self.name(schema), self.name(name)) }
     }

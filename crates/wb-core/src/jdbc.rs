@@ -18,7 +18,7 @@ use arrow_schema::{ArrowError, DataType, Field, Schema};
 use serde::{Deserialize, Serialize};
 
 use crate::driver::*;
-use crate::library::{Library, java};
+use crate::library::Library;
 use crate::sql::Syntax;
 use crate::store::{ColumnInfo, lock};
 use crate::tunnel::{self, Ssh, Tunnel};
@@ -166,7 +166,7 @@ impl Jdbc {
     ) -> Result<Self, Failure> {
         let (driver, jars) = library.files(id).map_err(Failure::lost)?;
         let host = library.host().map_err(Failure::lost)?;
-        let mut child = Command::new(java().map_err(Failure::lost)?)
+        let mut child = Command::new(library.java().map_err(Failure::lost)?)
             .args(["-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=4", "-Dfile.encoding=UTF-8", "-cp"])
             .arg(host)
             .arg("wb.Host")
@@ -240,7 +240,13 @@ impl Jdbc {
         }
         s.send(&b)?;
         let (_, body) = s.expect(b'W')?;
-        s.server = Body(&body).text()?;
+        let mut b = Body(&body);
+        s.server = b.text()?.trim().to_string();
+        let (quote, case) = (b.text()?, b.byte()?);
+        // No profile: names are written as its driver says.
+        if profile.url.is_empty() {
+            s.syntax.as_told(&quote, case);
+        }
         Ok(s)
     }
 

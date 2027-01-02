@@ -15,6 +15,7 @@ import 'agents.dart';
 import 'assets.dart';
 import 'core.dart';
 import 'databases.dart';
+import 'drivers.dart';
 import 'marks.dart';
 import 'export.dart';
 import 'here.dart';
@@ -285,36 +286,6 @@ String? localTrouble(String path) {
   return tr('This folder has other files in it. Choose an empty one, or one with a nucleus database.');
 }
 
-/// Asks for a driver's files and adds them; its id, or null.
-Future<String?> addDriver(BuildContext context) async {
-  final files = await openFiles(
-    acceptedTypeGroups: [
-      XTypeGroup(label: tr('JDBC driver'), extensions: ['jar']),
-    ],
-  );
-  if (files.isEmpty || !context.mounted) return null;
-  final yes = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      scrollable: true,
-      title: Text(tr('Add this driver?')),
-      content: Text(
-        tr(
-          '{0}\n\nA driver is a program: it runs with your rights on this computer. Add only one from the database’s maker or another source you trust.',
-          [files.map((f) => f.name).join('\n')],
-        ),
-      ),
-      actions: [cancelButton(context), MainButton(tr('Add'), () => Navigator.pop(context, true))],
-    ),
-  );
-  if (yes != true) return null;
-  final d = await Core.slow({
-    'op': 'driver_add',
-    'files': [for (final f in files) f.path],
-  }) as Map<String, dynamic>;
-  return d['id'] as String;
-}
-
 Future<void> showConnectionForm(
   BuildContext context,
   AppState app, {
@@ -376,7 +347,9 @@ class _ConnectionFormState extends State<ConnectionForm> {
   late String? _mark = _t['mark'] as String?;
   late bool _readOnly = _t['read_only'] == true;
   List<Map<String, dynamic>> _drivers = [];
-  List<Map<String, dynamic>> _profiles = [];
+
+  /// How an address looks, by what follows `jdbc:` in it.
+  Map<String, String> _examples = {};
   String? _error;
   bool _busy = false;
 
@@ -430,10 +403,13 @@ class _ConnectionFormState extends State<ConnectionForm> {
   Future<void> _loadDrivers() async {
     try {
       final a = await Core.slow({'op': 'drivers'}) as Map<String, dynamic>;
+      final known = (await Core.slow({'op': 'driver_sources'}) as Map<String, dynamic>)['known'] as List;
       if (!mounted) return;
       setState(() {
         _drivers = (a['installed'] as List).cast();
-        _profiles = (a['profiles'] as List).cast();
+        _examples = {
+          for (final k in known.cast<Map<String, dynamic>>()) '${k['address']}'.split(':')[1]: '${k['example']}',
+        };
         if (!_drivers.any((d) => d['id'] == _driver)) _driver = _drivers.firstOrNull?['id'] as String?;
       });
     } on CoreError catch (e) {
@@ -746,8 +722,8 @@ class _ConnectionFormState extends State<ConnectionForm> {
       ),
     );
     final chosen = _drivers.where((d) => d['id'] == _driver).firstOrNull;
-    final word = '${chosen?['class'] ?? ''}'.toLowerCase();
-    final example = _profiles.where((p) => word.contains((p['url'] as String).split(':')[1])).firstOrNull;
+    final word = '${chosen?['class'] ?? ''} ${chosen?['maven'] ?? ''}'.toLowerCase();
+    final example = _examples.entries.where((e) => word.contains(e.key)).firstOrNull?.value;
     // Only the fields scroll: the buttons are in sight in any window.
     final fields = SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -795,10 +771,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
               children: [
                 Expanded(
                   child: _drivers.isEmpty
-                      ? Text(
-                          tr('No driver yet: add the .jar the database’s maker gives.'),
-                          style: TextStyle(color: c.outline),
-                        )
+                      ? Text(tr('No driver yet: add the one for your database.'), style: TextStyle(color: c.outline))
                       : DropdownButtonFormField<String>(
                           key: ValueKey(_driver),
                           initialValue: _driver,
@@ -819,7 +792,7 @@ class _ConnectionFormState extends State<ConnectionForm> {
               ],
             ),
             const SizedBox(height: 10),
-            field(_url, tr('Address'), hint: example?['example'] as String? ?? 'jdbc:…'),
+            field(_url, tr('Address'), hint: example ?? 'jdbc:…'),
           ] else ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

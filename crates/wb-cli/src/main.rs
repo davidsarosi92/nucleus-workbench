@@ -18,7 +18,7 @@ use wb_core::library::{Library, data_dir};
 use wb_core::session::{Conn, Limits, Link};
 use wb_core::sort::Progress;
 use wb_core::sql::{Syntax, statements_in};
-use wb_core::{compare, guard, known, migrations, params, rows, script};
+use wb_core::{compare, fetch, guard, known, migrations, params, rows, script};
 
 const HELP: &str = include_str!("help.txt");
 /// Those that are followed by a value, and those that are not.
@@ -190,9 +190,50 @@ fn address(text: &str, second: bool) -> Result<Target, String> {
 fn driver(url: &str, library: &Library) -> Result<String, String> {
     let of = url.split(':').nth(1).unwrap_or_default().to_lowercase();
     let found = library.list().into_iter().rfind(|d| d.class.to_lowercase().split('.').any(|p| p == of));
-    found
-        .map(|d| d.id)
-        .ok_or_else(|| format!("there is no driver for jdbc:{of}: give its --driver <file.jar>"))
+    found.map(|d| d.id).ok_or_else(|| {
+        format!(
+            "there is no driver for jdbc:{of}: give its --driver <file.jar>, or: workbench-cli driver <name>"
+        )
+    })
+}
+
+/// Lists the drivers, or adds one: from files, or fetched by its name.
+fn drivers(args: &Args) -> Done {
+    args.only(&[])?;
+    let data = data_dir()?;
+    let library = Library::open(&data)?;
+    let told = |all: &[wb_core::library::Installed]| {
+        if args.has("--json") {
+            say(&format!("{}\n", serde_json::to_string_pretty(all).expect("plain data")));
+        } else {
+            for d in all {
+                say(format!("{} {}\t{}\n", d.name, d.version, d.class).trim_start());
+            }
+        }
+    };
+    if args.plain.is_empty() {
+        told(&library.list());
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.plain.iter().all(|a| a.to_lowercase().ends_with(".jar")) {
+        let jars: Vec<PathBuf> = args.plain.iter().map(PathBuf::from).collect();
+        told(&library.add_all(&jars)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let progress = Default::default();
+    let mut added = Vec::new();
+    for what in &args.plain {
+        let plan = fetch::plan(&data, what, &progress)?;
+        for f in &plan.files {
+            eprintln!("{}", f.urls.first().map_or(&*f.name, |u| u));
+        }
+        for m in &plan.missing {
+            eprintln!("not found, and it may be needed: {m}");
+        }
+        added.push(fetch::driver(&library, &plan, &progress)?);
+    }
+    told(&added);
+    Ok(ExitCode::SUCCESS)
 }
 
 fn place(text: &str, second: bool, args: &Args) -> Result<Place, String> {
@@ -210,8 +251,9 @@ fn place(text: &str, second: bool, args: &Args) -> Result<Place, String> {
     }
     if text.starts_with("jdbc:") {
         let library = Library::open(&data_dir()?)?;
-        for jar in args.all("--driver") {
-            library.add(&[PathBuf::from(jar)], None)?;
+        let jars: Vec<PathBuf> = args.all("--driver").into_iter().map(PathBuf::from).collect();
+        if !jars.is_empty() {
+            library.add_all(&jars)?;
         }
         return Ok(new(Target::Jdbc {
             id: driver(text, &library)?,
@@ -691,6 +733,7 @@ fn main() -> ExitCode {
         "compare" => structure(&args),
         "rows" => content(&args),
         "migrate" => migrate(&args),
+        "driver" => drivers(&args),
         c => Err(format!("{c} is not a command: workbench-cli --help")),
     });
     done.unwrap_or_else(|e| {

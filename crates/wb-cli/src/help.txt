@@ -30,11 +30,17 @@ workbench-cli: the nucleus workbench for scripts and CI
   migrate <db> <folder>             which files of the folder are not applied yet
             --apply                 applies them, in the order of their names
             --schema <name>
+  driver                            the JDBC drivers added so far
+  driver  <name>                    fetches one: PostgreSQL, "SQL Server"…, or as
+                                    Maven names it: group:artifact[:version];
+                                    with Java, if there is none
+  driver  <file.jar>…               adds one with the files it needs
 
 <db> is one of
   a name                            of a connection saved in the workbench
   nucleus://user@host:port/database   with ?tls=true|false, ?ca=<file.pem>
-  jdbc:…                            with --driver <file.jar>, or one added before
+  jdbc:…                            with --driver <file.jar>, or one added before;
+                                    repeated for the files a driver needs
   a folder                          of a nucleus without a server
   env:NAME                          any of these, in the variable NAME
 

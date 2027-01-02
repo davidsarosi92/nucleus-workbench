@@ -3,6 +3,24 @@
 The app and its crates share one version (`Cargo.toml`, `app/pubspec.yaml`).
 0.8.1 was not released: what it had is in 0.8.2.
 
+## 0.9.0 — 2027-01-02
+
+- **Drivers without looking for files**: **Add driver…** knows twenty databases by
+  name, and searches Maven Central for any other, with its versions and what it
+  needs.  Each file, its size, where it is from and the licence are shown before
+  anything is downloaded.  Your own `.jar` files go as before.
+- **Java is downloaded too, if the computer has none**, into the app's own folder
+  (Eclipse Temurin 21).  The settings show which Java is used.
+- Java and the known drivers are of exact versions whose SHA-256 the app knows.
+  Where they come from can be set in a `sources.json` in the app's folder, for a
+  company's mirror ([how](docs/databases.md#where-downloads-come-from)).
+- **Databases the workbench does not know** do better: names are quoted as their
+  driver says (in H2 a name in small letters was not found before), drivers that
+  lack much of JDBC are got along with, those that declare themselves nowhere are
+  found, and a missing `.jar` is told by the class that lacks.
+- `workbench-cli driver` lists the drivers and adds one, by name, from Maven or from
+  files.  `--driver` can be repeated for the files one driver needs.
+
 ## 0.8.2 — 2027-01-01
 
 - **A simulated network** (Network › Simulated network…): three to seven real

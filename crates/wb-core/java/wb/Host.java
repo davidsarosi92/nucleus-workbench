@@ -66,10 +66,13 @@ public final class Host {
     /** The driver classes the jars declare, and their title and version; runs none of their code. */
     private static void inspect(String[] args) throws IOException {
         PrintStream out = new PrintStream(System.out, true, "UTF-8");
+        boolean declared = false;
         for (int i = 1; i < args.length; i++) {
             try (JarFile jar = new JarFile(args[i])) {
                 JarEntry e = jar.getJarEntry("META-INF/services/java.sql.Driver");
                 if (e == null) continue;
+                declared = true;
+                out.println("declares\t" + i);
                 BufferedReader r = new BufferedReader(
                     new InputStreamReader(jar.getInputStream(e), StandardCharsets.UTF_8));
                 for (String line; (line = r.readLine()) != null; ) {
@@ -93,6 +96,36 @@ public final class Host {
                     }
                 }
             }
+        }
+        if (!declared) undeclared(args, out);
+    }
+
+    /** Old drivers declare nothing: the classes that are one, loaded but never begun. */
+    private static void undeclared(String[] args, PrintStream out) throws IOException {
+        URL[] urls = new URL[args.length - 1];
+        for (int i = 1; i < args.length; i++) urls[i - 1] = new File(args[i]).toURI().toURL();
+        ClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
+        for (int i = 1; i < args.length; i++) {
+            boolean found = false;
+            try (JarFile jar = new JarFile(args[i])) {
+                for (JarEntry e : Collections.list(jar.entries())) {
+                    String name = e.getName();
+                    if (!name.endsWith("Driver.class") || name.startsWith("META-INF/")) continue;
+                    name = name.substring(0, name.length() - 6).replace('/', '.');
+                    try {
+                        Class<?> c = Class.forName(name, false, loader);
+                        int m = c.getModifiers();
+                        if (!Driver.class.isAssignableFrom(c) || java.lang.reflect.Modifier.isAbstract(m)
+                            || !java.lang.reflect.Modifier.isPublic(m)) continue;
+                        c.getConstructor();
+                        out.println("class\t" + name);
+                        found = true;
+                    } catch (ReflectiveOperationException | LinkageError x) {
+                        // not one that could be used
+                    }
+                }
+            }
+            if (found) out.println("declares\t" + i);
         }
     }
 
@@ -261,9 +294,26 @@ public final class Host {
         Driver d = (Driver) Class.forName(name, true, loader).getDeclaredConstructor().newInstance();
         connection = d.connect(url, p);
         if (connection == null) {
+            // One maker's files may hold several drivers, each for its own addresses.
+            Iterator<Driver> others = ServiceLoader.load(Driver.class, loader).iterator();
+            while (connection == null) {
+                Driver other;
+                try {
+                    if (!others.hasNext()) break;
+                    other = others.next();
+                } catch (ServiceConfigurationError e) {
+                    continue;
+                }
+                if (other.getClass() == d.getClass() || other.getClass().getClassLoader() != loader) continue;
+                connection = other.connect(url, p);
+                d = other;
+            }
+        }
+        if (connection == null) {
             throw new SQLException("The driver does not take this address: " + url.replaceFirst("[?;].*", ""));
         }
-        another = () -> d.connect(url, p);
+        Driver its = d;
+        another = () -> its.connect(url, p);
         if (!session.isEmpty()) {
             try (Statement s = connection.createStatement(); ResultSet r = s.executeQuery(session)) {
                 r.next();
@@ -272,8 +322,36 @@ public final class Host {
         }
         DatabaseMetaData m = connection.getMetaData();
         Frame f = new Frame();
-        f.text(m.getDatabaseProductName() + " " + m.getDatabaseProductVersion());
+        f.text(or("", m::getDatabaseProductName) + " " + or("", m::getDatabaseProductVersion));
+        // How it writes names, for a database without a profile.
+        f.text(or("", m::getIdentifierQuoteString));
+        f.write(or(false, m::storesLowerCaseIdentifiers) ? 1
+            : or(false, m::storesUpperCaseIdentifiers) ? 2
+            : or(false, m::storesMixedCaseIdentifiers) || or(false, m::supportsMixedCaseIdentifiers) ? 3 : 0);
         f.send('W');
+    }
+
+    private interface Told<T> {
+        T ask() throws SQLException;
+    }
+
+    /** What the driver tells, or `other` where it cannot. */
+    private static <T> T or(T other, Told<T> q) {
+        try {
+            T t = q.ask();
+            return t == null ? other : t;
+        } catch (SQLException | RuntimeException | LinkageError e) {
+            return other;
+        }
+    }
+
+    /** Some drivers have only the plain kind. */
+    private Statement statement() throws SQLException {
+        try {
+            return connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError e) {
+            return connection.createStatement();
+        }
     }
 
     private static String firstWord(String sql) {
@@ -327,8 +405,14 @@ public final class Host {
         boolean own = !inBlock && reads && readsInTransaction;
         if (own) connection.setAutoCommit(false);
         boolean good = false;
-        try (Statement s = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
-            if (reads) s.setFetchSize(fetch);
+        try (Statement s = statement()) {
+            if (reads) {
+                try {
+                    s.setFetchSize(fetch);
+                } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError e) {
+                    // then as many at once as it likes
+                }
+            }
             synchronized (running) {
                 statement = s;
                 number = n;
@@ -509,9 +593,9 @@ public final class Host {
                 case LONG -> data.putLong(r.getLong(c));
                 case FLOAT -> data.putFloat(r.getFloat(c));
                 case DOUBLE -> data.putDouble(r.getDouble(c));
-                case BYTES -> bytes = r.getBytes(c);
+                case BYTES -> bytes = bytes(r, c);
                 default -> {
-                    String s = r.getString(c);
+                    String s = string(r, c);
                     if (s != null) bytes = s.getBytes(StandardCharsets.UTF_8);
                 }
             }
@@ -523,6 +607,36 @@ public final class Host {
             }
             offsets.putInt(data.position());
             return bytes == null ? 4 : bytes.length + 4;
+        }
+
+        /** Large values are read another way by some drivers. */
+        private static byte[] bytes(ResultSet r, int c) throws SQLException {
+            try {
+                return r.getBytes(c);
+            } catch (SQLException | UnsupportedOperationException e) {
+                try {
+                    Blob b = r.getBlob(c);
+                    return b == null ? null : b.getBytes(1, (int) Math.min(b.length(), 1 << 29));
+                } catch (SQLException | RuntimeException | LinkageError x) {
+                    throw e;
+                }
+            }
+        }
+
+        private static String string(ResultSet r, int c) throws SQLException {
+            try {
+                return r.getString(c);
+            } catch (SQLException | UnsupportedOperationException e) {
+                try {
+                    Object o = r.getObject(c);
+                    return o == null ? null
+                        : o instanceof Clob t ? t.getSubString(1, (int) Math.min(t.length(), 1 << 29))
+                        : o instanceof java.sql.Array a ? Arrays.deepToString(new Object[] {a.getArray()})
+                        : o.toString();
+                } catch (SQLException | RuntimeException | LinkageError x) {
+                    throw e;
+                }
+            }
         }
 
         private void room(int n) {
@@ -643,12 +757,8 @@ public final class Host {
 
     private void catalog() throws Exception {
         DatabaseMetaData m = connection.getMetaData();
-        String here = connection.getCatalog(), home = null;
-        try {
-            home = connection.getSchema();
-        } catch (SQLException | AbstractMethodError e) {
-            // an old driver
-        }
+        // An old driver may know of neither.
+        String here = or(null, connection::getCatalog), home = or(null, connection::getSchema);
         List<String> schemas = new ArrayList<>();
         told(() -> schemas.addAll(schemas()));
         boolean databases = schemas.isEmpty();
@@ -788,6 +898,19 @@ public final class Host {
             lost |= code.startsWith("08");
         } else {
             message = t.getClass().getSimpleName() + (message == null ? "" : ": " + message);
+        }
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            if (c instanceof UnsupportedClassVersionError) {
+                message = "This driver needs a newer Java than " + Runtime.version().feature()
+                    + ": download Java in the settings, under Drivers. " + c.getMessage();
+                break;
+            }
+            if (c instanceof NoClassDefFoundError || c instanceof ClassNotFoundException) {
+                message = "The driver needs more than the files it was added with: " + c.getMessage().replace('/', '.')
+                    + " is in none of them. Add it again together with the .jar files it needs, or look for it in"
+                    + " Maven Central, which names them.";
+                break;
+            }
         }
         if (!lost) {
             try {

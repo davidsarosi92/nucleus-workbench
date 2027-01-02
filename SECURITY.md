@@ -45,7 +45,7 @@ address it was given for, or anything sent that the app does not say; an
 update taken that was not signed with the project's key; a
 statement that changes something run by a notebook or an alert, or a page saved
 of one that runs a script; and the store of drivers, which must not load a file that was
-changed after it was added.
+changed after it was added, nor download one, or Java, that is not the one named.
 
 Out of scope: what an agent does with what it was let to read; what a driver the user added does by itself — it is its
 maker's program and runs with the user's rights, as the app says when one

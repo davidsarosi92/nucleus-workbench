@@ -8,8 +8,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'assistant.dart';
-import 'connections.dart';
 import 'core.dart';
+import 'drivers.dart';
 import 'export.dart';
 import 'model.dart';
 import 'updates.dart';
@@ -285,6 +285,7 @@ class _Drivers extends StatefulWidget {
 class _DriversState extends State<_Drivers> {
   List<Map<String, dynamic>>? _all;
   String? _error;
+  final _java = GlobalKey<JavaLineState>();
 
   @override
   void initState() {
@@ -307,6 +308,8 @@ class _DriversState extends State<_Drivers> {
       error ??= e.message;
     }
     if (mounted) setState(() => _error = error);
+    // It may have come with the driver.
+    await _java.currentState?.look();
   }
 
   Future<void> _remove(Map<String, dynamic> d) async {
@@ -336,6 +339,7 @@ class _DriversState extends State<_Drivers> {
     children: [
       Text(tr('Databases other than nucleus are reached through their makers’ JDBC drivers (.jar files).')),
       const SizedBox(height: 8),
+      JavaLine(key: _java),
       for (final d in _all ?? const <Map<String, dynamic>>[])
         ListTile(
           contentPadding: EdgeInsets.zero,

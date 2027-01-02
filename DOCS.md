@@ -59,7 +59,9 @@
 | `driver` | what a driver is: `Session` (connect, run, stop, catalog) and `Caps` |
 | `nucleus` | nucleus, over the network or inside the app |
 | `jdbc`, `profiles.json` | other databases through the Java host, rows as Arrow; what is particular to each |
-| `library` | the drivers the user added, by their hashes |
+| `library` | the drivers the user added, by their hashes; which Java runs them |
+| `fetch`, `sources.json` | Java and drivers downloaded when asked for: from where, and their sums |
+| `maven` | Maven Central searched, versions in order, and what a driver needs by its POMs |
 | `session` | a thread for each connection, its queue, and the state that is read: phase, last sign of life, transaction |
 | `store` | a result under its budget; batches used least go to a spill file |
 | `sort` | a result in another order, runs merged from disk |
@@ -161,6 +163,11 @@ proxy that can cut or slow it.  Their folders are under `simulated` in the app's
 a lock in each tells whether its app still lives, and `sweep` removes those of
 one that does not.  Which package of nucleus is downloaded, and its SHA-256, is
 in `server.json`: run `tools/server.py` when nucleus is raised.
+`drivers.dart` offers drivers and Java; the core downloads them (`fetch.rs`), for
+the command line too.  `cargo run --example sources` writes `sources.json` anew,
+with the newest Java 21 and drivers: each is downloaded, loaded, and not written if
+it lacks a class.  Run it before a release, for Java's security fixes, and look at
+what changed: a new version of a driver wants the tests with its server.
 `notebook.dart` reads and writes Markdown;
 its statements and the alerts' go by the core's `cell`, which runs only what
 reads.  `core.dart` is the only one that talks to the core.
@@ -174,6 +181,7 @@ flutter test integration_test/app_test.dart -d macos        # the app over the r
 flutter test integration_test/features_test.dart -d macos
 flutter test integration_test/fits_test.dart -d macos       # everything fits, in each size
 flutter test integration_test/simulate_test.dart -d macos --dart-define=SIMULATED=fetch   # or nucleus's program
+flutter test integration_test/drivers_test.dart -d macos --dart-define=DRIVERS=fetch
 ```
 
 Tests against servers run when a variable names one; `ci.yml` shows them
@@ -187,6 +195,8 @@ all in use:
 | `WORKBENCH_TEST_MYSQL` | `jar\|address`, several with spaces between |
 | `WORKBENCH_TEST_DESIGN` | `jar\|address\|user\|password`: designing, backups, parameters |
 | `WORKBENCH_TEST_OTHERS` | the same, for SQL Server and Oracle |
+| `WORKBENCH_TEST_UNKNOWN` | `jar\|address` of databases without a profile |
+| `WORKBENCH_TEST_FETCH` | set: Java and drivers are downloaded from where users have them |
 
 `cargo run --release --example large` measures 10 million rows.  Starting the
 app with `WORKBENCH_URL=nucleus://user:password@host:port/database` connects

@@ -21,6 +21,9 @@ pub struct Installed {
     pub version: String,
     pub class: String,
     pub files: Vec<StoredFile>,
+    /// Where it was fetched from, as Maven names it; none: the user's files.
+    #[serde(default)]
+    pub maven: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -52,10 +55,35 @@ pub(crate) fn hash(p: &Path) -> io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// A Java to run drivers with: 17 or newer.
-pub fn java() -> Result<PathBuf, String> {
+/// The release of the Java at `p`: 17.
+fn java_release(p: &Path) -> Option<u32> {
+    java_version(p)?.split(['.', '-', '+']).next()?.parse().ok()
+}
+
+/// As it tells it: 17.0.15.
+pub(crate) fn java_version(p: &Path) -> Option<String> {
+    let mut c = Command::new(p);
+    c.arg("-version").stdin(std::process::Stdio::null());
+    windowless(&mut c);
+    let text = String::from_utf8_lossy(&c.output().ok()?.stderr).into_owned();
+    Some(text.split('"').nth(1)?.to_string())
+}
+
+/// On Windows a program of the console would open one.
+pub(crate) fn windowless(_c: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(_c, 0x0800_0000);
+}
+
+/// A Java to run drivers with, 17 or newer: the one the app fetched, for that
+/// was asked for; else the computer's.
+fn java(data: &Path) -> Result<PathBuf, String> {
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
     let mut all: Vec<PathBuf> = Vec::new();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    all.extend(crate::fetch::own_java(data));
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = data;
     all.extend(std::env::var_os("JAVA_HOME").map(|h| PathBuf::from(h).join("bin").join(exe)));
     if cfg!(target_os = "macos") {
         // An app started from the Finder has no shell's PATH.
@@ -71,14 +99,11 @@ pub fn java() -> Result<PathBuf, String> {
         }
     }
     all.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|p| p.join(exe)));
-    let version = |p: &Path| -> Option<u32> {
-        let o = Command::new(p).arg("-version").output().ok()?;
-        let text = String::from_utf8_lossy(&o.stderr).into_owned();
-        text.split('"').nth(1)?.split(['.', '-', '+']).next()?.parse().ok()
-    };
-    all.into_iter()
-        .find(|p| p.is_file() && version(p).is_some_and(|v| v >= 17))
-        .ok_or_else(|| "JDBC drivers need Java 17 or newer, and none was found on this computer".into())
+    all.into_iter().find(|p| p.is_file() && java_release(p).is_some_and(|v| v >= 17)).ok_or_else(|| {
+        "JDBC drivers need Java 17 or newer, and none was found on this computer: download it in the \
+             settings, under Drivers"
+            .into()
+    })
 }
 
 impl Library {
@@ -88,6 +113,15 @@ impl Library {
             .and_then(|()| private_dir(&root))
             .map_err(|e| format!("{}: {e}", root.display()))?;
         Ok(Self { root })
+    }
+
+    /// The app's folder, which the drivers' is in.
+    pub(crate) fn data(&self) -> &Path {
+        self.root.parent().expect("it is in one")
+    }
+
+    pub fn java(&self) -> Result<PathBuf, String> {
+        java(self.data())
     }
 
     /// The host's jar, written anew when it is not this build's.
@@ -118,29 +152,64 @@ impl Library {
 
     /// Takes the jars in; `class` when they declare none themselves.
     pub fn add(&self, jars: &[PathBuf], class: Option<&str>) -> Result<Installed, String> {
+        self.add_from(jars, class, None)
+    }
+
+    /// What the host tells of files: `class`, `title`, `version`, and by its
+    /// number which one `declares` a driver.
+    fn inspect(&self, jars: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
+        let mut c = Command::new(self.java()?);
+        c.arg("-cp").arg(self.host()?).args(["wb.Host", "--inspect"]).args(jars);
+        windowless(&mut c);
+        let o = c.output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            let why = String::from_utf8_lossy(&o.stderr);
+            let why = why.lines().next().unwrap_or("unreadable");
+            return Err(format!("not a driver's jar: {why}"));
+        }
+        let text = String::from_utf8_lossy(&o.stdout);
+        Ok(text
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(k, v)| (k.into(), v.trim().into()))
+            .collect())
+    }
+
+    /// Adds files given together: each that is a driver as one, with those
+    /// that are none beside it, as what it needs.
+    pub fn add_all(&self, jars: &[PathBuf]) -> Result<Vec<Installed>, String> {
+        let told = self.inspect(jars)?;
+        let drivers: Vec<usize> = (told.iter().filter(|(k, _)| k == "declares"))
+            .filter_map(|(_, n)| n.parse::<usize>().ok()?.checked_sub(1))
+            .collect();
+        if drivers.len() < 2 {
+            return Ok(vec![self.add(jars, None)?]);
+        }
+        let others = || (0..jars.len()).filter(|i| !drivers.contains(i));
+        let each = drivers.iter().map(|d| {
+            let its: Vec<PathBuf> = std::iter::once(*d).chain(others()).map(|i| jars[i].clone()).collect();
+            self.add(&its, None)
+        });
+        each.collect()
+    }
+
+    pub(crate) fn add_from(
+        &self,
+        jars: &[PathBuf],
+        class: Option<&str>,
+        // Its name here and its `group:artifact:version`.
+        from: Option<(&str, &str)>,
+    ) -> Result<Installed, String> {
         if jars.is_empty() {
             return Err("no file given".into());
         }
         let at = |p: &Path, e: io::Error| format!("{}: {e}", p.display());
-        let o = Command::new(java()?)
-            .arg("-cp")
-            .arg(self.host()?)
-            .args(["wb.Host", "--inspect"])
-            .args(jars)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !o.status.success() {
-            let why = String::from_utf8_lossy(&o.stderr);
-            return Err(format!("not a driver's jar: {}", why.lines().next().unwrap_or("unreadable")));
-        }
-        let text = String::from_utf8_lossy(&o.stdout);
-        let first = |k: &str| {
-            text.lines().filter_map(|l| l.split_once('\t')).find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
-        };
+        let told = self.inspect(jars)?;
+        let first = |k: &str| told.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         let class = class
             .map(str::to_string)
             .or_else(|| first("class"))
-            .ok_or("these files declare no JDBC driver; add the driver's own jar, or give its class")?;
+            .ok_or("there is no JDBC driver in these files: add the driver's own .jar too")?;
         let mut files = Vec::new();
         for j in jars {
             let name = j.file_name().ok_or("a file is needed")?.to_string_lossy().into_owned();
@@ -155,10 +224,17 @@ impl Library {
             Sha256::digest(sums.concat() + &class)[..8].iter().map(|b| format!("{b:02x}")).collect();
         let d = Installed {
             id: id.clone(),
-            name: first("title").unwrap_or_else(|| class.clone()),
-            version: first("version").unwrap_or_default(),
+            name: match from {
+                Some((name, _)) => name.into(),
+                None => first("title").unwrap_or_else(|| class.clone()),
+            },
+            version: match from.and_then(|(_, maven)| maven.split(':').nth(2)) {
+                Some(v) => v.into(),
+                None => first("version").unwrap_or_default(),
+            },
             class,
             files,
+            maven: from.map(|(_, maven)| maven.into()),
         };
         // There already, whole: written over, it would break what runs from it.
         if self.files(&id).is_ok() {

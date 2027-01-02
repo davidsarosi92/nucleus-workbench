@@ -820,7 +820,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 500));
       await t.pump(const Duration(milliseconds: 500));
       app.updates
-        ..version = '0.9.0'
+        ..version = '0.10.0'
         ..step = UpdateStep.offered;
       await app.updates.setOn(true);
       await t.pump(const Duration(milliseconds: 500));

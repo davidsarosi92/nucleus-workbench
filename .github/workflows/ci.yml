@@ -82,6 +82,7 @@ jobs:
           get h2.jar https://repo1.maven.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar 8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3
           get sqlite.jar https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.50.3.0/sqlite-jdbc-3.50.3.0.jar a3f53a2aa15ae9425a9e793bbe9c8e5288febeb4b65ef5c1a4e80d4c2045cf08
           get duckdb.jar https://repo1.maven.org/maven2/org/duckdb/duckdb_jdbc/1.3.2.0/duckdb_jdbc-1.3.2.0.jar f327f63e15e49b827966756d8ccc504f615e6abc382b131dcade415b4a920421
+          get hsqldb.jar https://repo1.maven.org/maven2/org/hsqldb/hsqldb/2.7.4/hsqldb-2.7.4.jar 5fab2bb4384ac06b762638c8fa2740c944b8d080e4796c0c6c2af8b90dd4e5ad
           curl -fsSL --retry 8 --retry-all-errors https://github.com/davidsarosi92/nucleus/releases/download/v0.5.8/nucleus-0.5.8-linux-x86_64.tar.gz | tar xz -C "$RUNNER_TEMP"
           timeout 60 sh -c 'until pg_isready -h 127.0.0.1; do sleep 1; done'
           docker exec pg sh -c 'apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 install -y -qq postgresql-18-cron'
@@ -104,7 +105,9 @@ jobs:
             echo "WORKBENCH_TEST_JDBC=jdbc:postgresql://127.0.0.1:5432/postgres"
             echo "WORKBENCH_TEST_MYSQL=$RUNNER_TEMP/mysql.jar|jdbc:mysql://127.0.0.1:3306/shop $RUNNER_TEMP/mariadb.jar|jdbc:mariadb://127.0.0.1:3307/shop"
             echo "WORKBENCH_TEST_DESIGN=$RUNNER_TEMP/postgresql.jar|jdbc:postgresql://127.0.0.1:5432/postgres|postgres|test $RUNNER_TEMP/mysql.jar|jdbc:mysql://127.0.0.1:3306/shop|root|wb $RUNNER_TEMP/mariadb.jar|jdbc:mariadb://127.0.0.1:3307/shop|root|wb"
-            echo "WORKBENCH_TEST_UNKNOWN=$RUNNER_TEMP/h2.jar|jdbc:h2:{tmp}/h2 $RUNNER_TEMP/sqlite.jar|jdbc:sqlite:{tmp}/s.db $RUNNER_TEMP/duckdb.jar|jdbc:duckdb:{tmp}/d.duckdb"
+            echo "WORKBENCH_TEST_UNKNOWN=$RUNNER_TEMP/h2.jar|jdbc:h2:{tmp}/h2 $RUNNER_TEMP/sqlite.jar|jdbc:sqlite:{tmp}/s.db $RUNNER_TEMP/duckdb.jar|jdbc:duckdb:{tmp}/d.duckdb $RUNNER_TEMP/hsqldb.jar|jdbc:hsqldb:file:{tmp}/hsql"
+            # Java, a known driver and one of Maven Central's, from where users have them.
+            echo "WORKBENCH_TEST_FETCH=1"
             echo "WORKBENCH_TEST_USER=postgres"
             echo "WORKBENCH_TEST_PASSWORD=test"
           } >> "$GITHUB_ENV"
@@ -153,6 +156,7 @@ jobs:
           xvfb-run -a flutter test integration_test/fits_test.dart -d linux
           xvfb-run -a flutter test integration_test/looks_test.dart -d linux
           xvfb-run -a flutter test integration_test/simulate_test.dart -d linux --dart-define=SIMULATED=fetch
+          xvfb-run -a flutter test integration_test/drivers_test.dart -d linux --dart-define=DRIVERS=fetch
           # The app as a package of another one.
           cd example
           flutter create --platforms=linux .
@@ -172,6 +176,7 @@ jobs:
           flutter test integration_test/looks_test.dart -d ${{ matrix.device }}
           # With the server downloaded as a user would.
           flutter test integration_test/simulate_test.dart -d ${{ matrix.device }} --dart-define=SIMULATED=fetch
+          flutter test integration_test/drivers_test.dart -d ${{ matrix.device }} --dart-define=DRIVERS=fetch
           # The app as a package of another one.
           cd example
           flutter create --platforms=${{ matrix.device }} .

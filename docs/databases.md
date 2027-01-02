@@ -18,11 +18,68 @@ sessions only who is connected is shown, not what they run.  Tables as they were
 
 ## Others, through JDBC
 
-Under **Settings › Databases › Drivers** add the `.jar` its maker gives
-(with the jars it needs, if any).  It is copied into the app's folder under
-its SHA-256, and a file changed since is not run.  A driver is a program: it
-runs with your rights, in a process of its own, so that its failure is not
-the app's.  Java 17 or newer has to be on the computer.
+**Add driver…**, in the form of a connection or under **Settings › Databases ›
+Drivers**, has three ways:
+
+- **Known**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, DuckDB, H2,
+  ClickHouse, Redshift, Snowflake, Databricks, Trino, Firebird, Db2, SAP HANA,
+  SingleStore, Vertica, HSQLDB and Derby.  Each was downloaded with what it needs
+  and loaded before it was put on the list; which of them were tried with a
+  server is in the table below.
+- **Search Maven Central** for any other, and choose its version.  What it needs
+  is found out and comes with it; what cannot be found is told.  Anyone can
+  publish there: look at the group's name before you take one.
+- **From files…**: the `.jar` its maker gives, with the jars it needs, all chosen
+  at once.
+
+![Choosing a driver](screenshots/desktop-drivers.png)
+
+Before anything is downloaded you see each file, where it is from, its size and
+the driver's licence.  A driver is copied into the app's folder under its
+SHA-256, and a file changed since is not run.  It is a program: it runs with
+your rights, in a process of its own, so that its failure is not the app's.
+
+Drivers run in Java 17 or newer.  Where there is none, it is downloaded with the
+first driver, into the app's own folder; the settings show which one is used,
+and download or remove the app's.
+
+### Where downloads come from
+
+Nothing is downloaded before you say so, and only from these:
+
+| | From | How it is known to be the right one |
+|---|---|---|
+| Java | a release of Eclipse Temurin on GitHub, of one exact version | its SHA-256 is in the app |
+| known drivers | Maven Central, of one exact version | the SHA-256 of every file is in the app |
+| others | Maven Central, where a version once published is not changed | the sum Maven Central itself gives |
+
+The addresses are in
+[`sources.json`](../crates/wb-core/src/sources.json).  A file of the same name in
+the app's folder goes before it, for a mirror of your company or a repository of
+its own (`~/Library/Application Support/nucleus-workbench`,
+`~/.local/share/nucleus-workbench`, `%LOCALAPPDATA%\nucleus-workbench`).  It needs
+only what is to be different:
+
+```json
+{
+  "maven": ["https://maven.example.com/central", "https://maven.example.com/own"],
+  "drivers": [
+    { "name": "Ours", "address": "jdbc:ours:", "example": "jdbc:ours://host/db", "maven": "com.example:ours-jdbc" }
+  ]
+}
+```
+
+- `maven`: the repositories, asked one after another; known drivers are taken
+  from them too, and still have to be the files the app knows.
+- `search`: the indexes that are searched.
+- `java`: `version`, and under `files` for each system (`macos-aarch64`,
+  `linux-x86_64`, `windows-x86_64`…) its `urls`, `size` and `sha256`.
+- `drivers`: beside the known ones; one of the same name takes its place.
+
+A company's proxy is taken from `HTTPS_PROXY`, and the certificates the system
+trusts are trusted.
+
+### Databases tried
 
 | Database | Driver tried | Notes |
 |---|---|---|
@@ -104,11 +161,12 @@ Any two can be used, tested as the list above says.  What differs:
 
 ## A database it does not know
 
-Any database with a JDBC driver can be opened: add its `.jar` and give the
-address its documentation names.  What is particular to one database is kept
+Any database with a JDBC driver can be opened: find it in Maven Central or add
+its `.jar`, and give the address its documentation names.  What is particular to one database is kept
 in that database's profile and never applied to another, so an unknown one
-is not asked for things it may not have.  Every change is tested on **H2 and
-DuckDB**, which have no profile at all, and on **SQLite**, whose profile is
+is not asked for things it may not have.  Every change is tested on **H2, DuckDB
+and HSQLDB**, which have no profile at all, on a driver made for the test that
+can do next to nothing, and on **SQLite**, whose profile is
 four lines: it adds plans, and that SQLite writes a day as a text.
 
 | Works by the driver alone | Not offered |
@@ -133,12 +191,16 @@ What to know about it:
 - Days and times given for parameters are written as `DATE '2024-02-29'` and
   `TIMESTAMP '…'`, `true` as `TRUE`: standard SQL again.  Where one is not
   understood, give the value as a text.
-- Names are taken to be quoted as `"this"`, and to need it unless they are in
-  small letters: standard SQL.  A database that quotes otherwise wants a
-  profile before its odd names can be completed for you.
+- How names are quoted, and which need it, is asked of the driver.  Where it
+  does not say, they are quoted as `"this"` unless in small letters: standard
+  SQL.
+- A driver that lacks a file says which class is missing when it is needed: add it
+  again with that `.jar`, or through Maven Central, which names what it needs.
 - Some drivers hand over a whole result at once.  Then a large one takes the
   driver's process memory (at most 512 MB); the app itself goes on.  Such a
   driver often has a setting for it, which a profile can hold.
+- **Stop** asks the driver, and a few do not listen (HSQLDB's).  Then leave the
+  connection: that ends its process, whatever it does.
 - On a phone no driver can be added.
 
 A few lines make it better known: see *Teaching it another* below.  Without

@@ -27,6 +27,8 @@ use wb_core::{
     guard, import, known, links, network, objects, params, places, pretty, quality, renaming, routines, rows,
     schedules, script, seed, simulate, sql, stats, stepping, tunnel, types, update,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use wb_core::{fetch, maven};
 use wb_core::{migrate, migrations};
 
 type SharedOpener = Arc<dyn Fn() -> Result<Box<dyn Session>, Failure> + Send + Sync>;
@@ -1515,6 +1517,38 @@ fn answer(q: &Value) -> Result<Value, String> {
             let files: Vec<PathBuf> =
                 serde_json::from_value(q["files"].clone()).map_err(|e| e.to_string())?;
             json(&library()?.add(&files, q["class"].as_str())?)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "driver_sources" => {
+            let library = library()?;
+            let s = fetch::sources(&data()?.0)?;
+            json!({ "known": json(&s.drivers), "maven": s.maven, "java": json(&fetch::java_state(&library)?) })
+        }
+        // These ask servers on the internet: only when the user said so.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "driver_search" => json(&maven::search(&fetch::sources(&data()?.0)?, text("text")?)?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "driver_versions" => json(&maven::versions(&fetch::sources(&data()?.0)?, text("maven")?)?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "driver_plan" => {
+            let (data, what) = (data()?.0, text("what")?);
+            json(&job(number("job")?, |p| fetch::plan(&data, what, p))?)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "driver_fetch" => {
+            let plan: fetch::Plan = given!("plan");
+            let library = library()?;
+            json(&job(number("job")?, |p| fetch::driver(&library, &plan, p))?)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "java_fetch" => {
+            let library = library()?;
+            json(&job(number("job")?, |p| fetch::java(&library, p))?)
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "java_remove" => {
+            fetch::remove_java(&data()?.0)?;
+            Value::Null
         }
         "driver_remove" => {
             library()?.remove(text("id")?)?;

@@ -16,6 +16,8 @@ pub mod drawing;
 pub mod driver;
 pub mod edit;
 pub mod export;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod fetch;
 pub mod filter;
 pub mod find;
 pub mod format;
@@ -28,6 +30,8 @@ pub mod jdbc;
 pub mod known;
 pub mod library;
 pub mod links;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod maven;
 pub mod migrate;
 pub mod migrations;
 pub mod nearby;

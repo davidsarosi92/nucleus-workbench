@@ -31,6 +31,10 @@ unicode-normalization = "0.1.26"
 # The system's keychain; phones' ones come with their apps.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 keyring = "4.2.0"
+# Java and drivers, fetched when asked for; phones run none. Trusts what the
+# system trusts: a company's proxy too.
+quick-xml = "0.42"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 
 [dev-dependencies]
 rand = "0.10"

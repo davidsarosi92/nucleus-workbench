@@ -1,0 +1,486 @@
+{
+  "drivers": [
+    {
+      "address": "jdbc:postgresql:",
+      "example": "jdbc:postgresql://host:5432/database",
+      "files": [
+        {
+          "maven": "org.postgresql:postgresql:42.7.15",
+          "sha256": "9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881",
+          "size": 1223422
+        },
+        {
+          "maven": "org.checkerframework:checker-qual:3.55.1",
+          "sha256": "857658c8bdcbff794949a8d9922f88d63ee3751c203c7cd7d21ea97f9e745288",
+          "size": 241885
+        }
+      ],
+      "licence": "BSD-2-Clause",
+      "maven": "org.postgresql:postgresql:42.7.15",
+      "name": "PostgreSQL"
+    },
+    {
+      "address": "jdbc:mysql:",
+      "example": "jdbc:mysql://host:3306/database",
+      "files": [
+        {
+          "maven": "com.mysql:mysql-connector-j:26.10.0",
+          "sha256": "cef70caf532833c9ab8f41f74773ce22c08bf503fad215c9c2ee1e9db87e759e",
+          "size": 2618793
+        },
+        {
+          "maven": "com.google.protobuf:protobuf-java:4.36.1",
+          "sha256": "26434a93561a1a44bf7157b2630fa73a5b4d8df20e94df167bc03fcd14abd7e4",
+          "size": 1795060
+        }
+      ],
+      "licence": "The GNU General Public License, v2 with Universal FOSS Exception, v1.0",
+      "maven": "com.mysql:mysql-connector-j:26.10.0",
+      "name": "MySQL"
+    },
+    {
+      "address": "jdbc:mariadb:",
+      "example": "jdbc:mariadb://host:3306/database",
+      "files": [
+        {
+          "maven": "org.mariadb.jdbc:mariadb-java-client:4.0.0",
+          "sha256": "bb1211dac59ef4c54b7a8ad4755a913d36d2e81b34ca1d4cb9ffa9d5633df01f",
+          "size": 817345
+        }
+      ],
+      "licence": "LGPL-2.1-or-later",
+      "maven": "org.mariadb.jdbc:mariadb-java-client:4.0.0",
+      "name": "MariaDB"
+    },
+    {
+      "address": "jdbc:sqlserver:",
+      "example": "jdbc:sqlserver://host:1433;databaseName=database",
+      "files": [
+        {
+          "maven": "com.microsoft.sqlserver:mssql-jdbc:13.6.3.jre11",
+          "sha256": "68d62bf746aebd53379d85d98dcf52f71c1ea959341f3e649bd15eedd43964a6",
+          "size": 1585245
+        }
+      ],
+      "licence": "MIT License",
+      "maven": "com.microsoft.sqlserver:mssql-jdbc:13.6.3.jre11",
+      "name": "SQL Server"
+    },
+    {
+      "address": "jdbc:oracle:",
+      "example": "jdbc:oracle:thin:@//host:1521/service",
+      "files": [
+        {
+          "maven": "com.oracle.database.jdbc:ojdbc11:23.26.4.0.0",
+          "sha256": "df977e9291499cd4ceee7d577462c285987dd2ad0216637c0865eb98956a9e6e",
+          "size": 8828929
+        }
+      ],
+      "licence": "Oracle Free Use Terms and Conditions (FUTC)",
+      "maven": "com.oracle.database.jdbc:ojdbc11:23.26.4.0.0",
+      "name": "Oracle"
+    },
+    {
+      "address": "jdbc:sqlite:",
+      "example": "jdbc:sqlite:/path/to/file.db",
+      "files": [
+        {
+          "maven": "org.xerial:sqlite-jdbc:3.55.0.0",
+          "sha256": "e3c658125a6faf6399baa84bb4418c739f4eab8266be9648c0c1a0df97ec2c0f",
+          "size": 12391510
+        }
+      ],
+      "licence": "The Apache Software License, Version 2.0",
+      "maven": "org.xerial:sqlite-jdbc:3.55.0.0",
+      "name": "SQLite"
+    },
+    {
+      "address": "jdbc:duckdb:",
+      "example": "jdbc:duckdb:/path/to/file.duckdb",
+      "files": [
+        {
+          "maven": "org.duckdb:duckdb_jdbc:2.0.1.0",
+          "sha256": "3f55cea5cac918c8b4f0519be019f2323fffbdc482dfcd5f73f54189ba9ad5ce",
+          "size": 81315067
+        }
+      ],
+      "licence": "MIT License",
+      "maven": "org.duckdb:duckdb_jdbc:2.0.1.0",
+      "name": "DuckDB"
+    },
+    {
+      "address": "jdbc:h2:",
+      "example": "jdbc:h2:/path/to/file",
+      "files": [
+        {
+          "maven": "com.h2database:h2:2.6.260",
+          "sha256": "f56d88d44918981255857ae400f0df7f81cc4b085dd93b0aedccd76f76b9dbc7",
+          "size": 2717208
+        }
+      ],
+      "licence": "MPL 2.0, EPL 1.0",
+      "maven": "com.h2database:h2:2.6.260",
+      "name": "H2"
+    },
+    {
+      "address": "jdbc:clickhouse:",
+      "example": "jdbc:clickhouse://host:8123/database",
+      "files": [
+        {
+          "maven": "com.clickhouse:clickhouse-jdbc:0.11.3",
+          "sha256": "085b0c23fc1f927c3259bcd3ebe9e345e27ef2a1e32a4c8162d49b75d7fd2ea1",
+          "size": 284514
+        },
+        {
+          "maven": "com.clickhouse:clickhouse-client:0.11.3",
+          "sha256": "674d769c3a6b554692a62eae2bfce4bd80476e669041c68a31242be69dfd5490",
+          "size": 196942
+        },
+        {
+          "maven": "com.clickhouse:clickhouse-data:0.11.3",
+          "sha256": "07855d030d04b6609767c044aab94ae3beb6ee34d152af780e1739c435626784",
+          "size": 589943
+        },
+        {
+          "maven": "com.clickhouse:clickhouse-http-client:0.11.3",
+          "sha256": "2189a2946daae68f5c076c0b470a7f8c52858bdfa03742591fdd8d268898943c",
+          "size": 70578
+        },
+        {
+          "maven": "org.apache.httpcomponents.client5:httpclient5:5.6.4",
+          "sha256": "bdef5f8841145cd76c4c605ff301bc840eea0d5292332b7b892a93316c0d8ee1",
+          "size": 1057058
+        },
+        {
+          "maven": "org.apache.httpcomponents.core5:httpcore5:5.4.3",
+          "sha256": "18bfbbabb478dfb67f31aeaf428c387f3c3df654582e1309f708ee1f3086830a",
+          "size": 955121
+        },
+        {
+          "maven": "org.apache.httpcomponents.core5:httpcore5-h2:5.4.3",
+          "sha256": "c7db7026b8e2dea39132b04a6069f6671e2858309b20a146ec5c7dd6ed73a0b6",
+          "size": 263675
+        },
+        {
+          "maven": "org.apache.commons:commons-compress:1.28.0",
+          "sha256": "e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca",
+          "size": 1117221
+        },
+        {
+          "maven": "commons-codec:commons-codec:1.19.0",
+          "sha256": "5c3881e4f556855e9c532927ee0c9dfde94cc66760d5805c031a59887070af5f",
+          "size": 374716
+        },
+        {
+          "maven": "commons-io:commons-io:2.20.0",
+          "sha256": "df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72",
+          "size": 563971
+        },
+        {
+          "maven": "org.apache.commons:commons-lang3:3.20.0",
+          "sha256": "69e5c9fa35da7a51a5fd2099dfe56a2d8d32cf233e2f6d770e796146440263f4",
+          "size": 713862
+        },
+        {
+          "maven": "com.clickhouse:jdbc-v2:0.11.3",
+          "sha256": "438cf6d40d2fc3f6958b2f212c7a3df18aa3dd17308bcc1128188beaea9e17c4",
+          "size": 857663
+        },
+        {
+          "maven": "com.clickhouse:client-v2:0.11.3",
+          "sha256": "583d9c01598e9cd54517708e7f81b8d473ed1f2dbdf7fd60907c5e5c6ce1538d",
+          "size": 355222
+        },
+        {
+          "maven": "com.github.luben:zstd-jni:1.5.7-23:cloud",
+          "sha256": "37589ad51ad534e4fcee7cd5a3e006d73fac9d98dc3f06c07f35eadab432e7b3",
+          "size": 1001382
+        },
+        {
+          "maven": "org.ow2.asm:asm:9.7",
+          "sha256": "adf46d5e34940bdf148ecdd26a9ee8eea94496a72034ff7141066b3eea5c4e9d",
+          "size": 125428
+        },
+        {
+          "maven": "org.antlr:antlr4-runtime:4.13.2",
+          "sha256": "dd3e8a13a2d669bf84fb8d834de35ce4875f27157698d206241ec8488aadcaf7",
+          "size": 326307
+        },
+        {
+          "maven": "com.google.guava:guava:33.7.2-jre",
+          "sha256": "b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c",
+          "size": 3057659
+        },
+        {
+          "maven": "com.google.guava:failureaccess:1.0.3",
+          "sha256": "cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb",
+          "size": 10763
+        },
+        {
+          "maven": "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava",
+          "sha256": "b372a037d4230aa57fbeffdef30fd6123f9c0c2db85d0aced00c91b974f33f99",
+          "size": 2199
+        },
+        {
+          "maven": "org.jspecify:jspecify:1.0.1",
+          "sha256": "070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66",
+          "size": 3064
+        },
+        {
+          "maven": "com.google.errorprone:error_prone_annotations:2.50.0",
+          "sha256": "4667724877f1d37a689202da191e23efa7657c62eef93ccdac406eccfe5cdd0a",
+          "size": 20252
+        },
+        {
+          "maven": "com.google.j2objc:j2objc-annotations:3.1",
+          "sha256": "84d3a150518485f8140ea99b8a985656749629f6433c92b80c75b36aba3b099b",
+          "size": 16762
+        },
+        {
+          "maven": "at.yawk.lz4:lz4-java:1.11.4",
+          "sha256": "58c8e0b813960d2a248e050c353baea73139b48a2ffc55382d42c69707e17325",
+          "size": 899910
+        },
+        {
+          "maven": "org.slf4j:slf4j-api:2.0.7",
+          "sha256": "5d6298b93a1905c32cda6478808ac14c2d4a47e91535e53c41f7feeb85d946f4",
+          "size": 63635
+        },
+        {
+          "maven": "org.roaringbitmap:RoaringBitmap:1.0.6",
+          "sha256": "3f20bd5582463253d6651b03564179c522023e348cf6a1bef02349067e2827b8",
+          "size": 450051
+        }
+      ],
+      "licence": "The Apache Software License, Version 2.0",
+      "maven": "com.clickhouse:clickhouse-jdbc:0.11.3",
+      "name": "ClickHouse"
+    },
+    {
+      "address": "jdbc:redshift:",
+      "example": "jdbc:redshift://host:5439/database",
+      "files": [
+        {
+          "maven": "com.amazon.redshift:redshift-jdbc42:2.3.1",
+          "sha256": "ca66f3656ff1960a6fb6dc58cddaa92822c857d5ad499f541b8d42049342d85b",
+          "size": 1159026
+        },
+        {
+          "maven": "com.fasterxml.jackson.core:jackson-core:2.21.4",
+          "sha256": "4b40a06396f239f8de2da57419adde6e94e5edc18a2171d471ea05eeed4e5c2d",
+          "size": 594183
+        },
+        {
+          "maven": "com.fasterxml.jackson.core:jackson-databind:2.21.4",
+          "sha256": "3888e9e69ab66fbacaacc9aea0e9ffbf15368288e4aca468b024dba11c09fbf9",
+          "size": 1702879
+        },
+        {
+          "maven": "com.fasterxml.jackson.core:jackson-annotations:2.21",
+          "sha256": "53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b",
+          "size": 82104
+        }
+      ],
+      "licence": "Apache License, Version 2.0",
+      "maven": "com.amazon.redshift:redshift-jdbc42:2.3.1",
+      "name": "Amazon Redshift"
+    },
+    {
+      "address": "jdbc:snowflake:",
+      "example": "jdbc:snowflake://account.snowflakecomputing.com/?db=database&warehouse=warehouse",
+      "files": [
+        {
+          "maven": "net.snowflake:snowflake-jdbc:4.4.2",
+          "sha256": "8dcc192a7d5452f29c49a21d2f4e347ec3591fb138345ce9a00f15cafb67d2f8",
+          "size": 99370512
+        }
+      ],
+      "licence": "The Apache Software License, Version 2.0",
+      "maven": "net.snowflake:snowflake-jdbc:4.4.2",
+      "name": "Snowflake"
+    },
+    {
+      "address": "jdbc:databricks:",
+      "example": "jdbc:databricks://host:443;httpPath=/sql/1.0/warehouses/id",
+      "files": [
+        {
+          "maven": "com.databricks:databricks-jdbc:3.5.0",
+          "sha256": "b64a1e33d7089c83bae3201ef53fb5315f48e809c63743fa3d2d0a750c7ef6ea",
+          "size": 43284186
+        }
+      ],
+      "licence": "Apache License, Version 2.0",
+      "maven": "com.databricks:databricks-jdbc:3.5.0",
+      "name": "Databricks"
+    },
+    {
+      "address": "jdbc:trino:",
+      "example": "jdbc:trino://host:8080/catalog/schema",
+      "files": [
+        {
+          "maven": "io.trino:trino-jdbc:484",
+          "sha256": "46476af2968e6f3234e8b22d7e29c26e6d7213ce88ab546a29c4c318c921cd34",
+          "size": 10586075
+        }
+      ],
+      "licence": "Apache-2.0",
+      "maven": "io.trino:trino-jdbc:484",
+      "name": "Trino"
+    },
+    {
+      "address": "jdbc:firebird:",
+      "example": "jdbc:firebird://host:3050/database",
+      "files": [
+        {
+          "maven": "org.firebirdsql.jdbc:jaybird:6.0.7",
+          "sha256": "c0186747e4d56c6083095b722a6da2ae513735c9e6f53c17e48a42f4c4a12158",
+          "size": 1603885
+        },
+        {
+          "maven": "org.jspecify:jspecify:1.0.0",
+          "sha256": "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab",
+          "size": 3819
+        }
+      ],
+      "licence": "GNU Lesser General Public License, Modified BSD (3-clause) License",
+      "maven": "org.firebirdsql.jdbc:jaybird:6.0.7",
+      "name": "Firebird"
+    },
+    {
+      "address": "jdbc:db2:",
+      "example": "jdbc:db2://host:50000/database",
+      "files": [
+        {
+          "maven": "com.ibm.db2:jcc:12.1.5.0",
+          "sha256": "04150111a29370247d162c3f05b8e938bf1314f19a63ad9a5302d88dd478e8e8",
+          "size": 6630167
+        }
+      ],
+      "licence": "International Program License Agreement (IPLA)",
+      "maven": "com.ibm.db2:jcc:12.1.5.0",
+      "name": "IBM Db2"
+    },
+    {
+      "address": "jdbc:sap:",
+      "example": "jdbc:sap://host:443/?encrypt=true",
+      "files": [
+        {
+          "maven": "com.sap.cloud.db.jdbc:ngdbc:2.31.8",
+          "sha256": "22ef2b215829852f944069764e12071ce789117213ab2e4a73c98e1a9f3de419",
+          "size": 1588073
+        }
+      ],
+      "licence": "SAP DEVELOPER LICENSE AGREEMENT",
+      "maven": "com.sap.cloud.db.jdbc:ngdbc:2.31.8",
+      "name": "SAP HANA"
+    },
+    {
+      "address": "jdbc:singlestore:",
+      "example": "jdbc:singlestore://host:3306/database",
+      "files": [
+        {
+          "maven": "com.singlestore:singlestore-jdbc-client:1.2.12",
+          "sha256": "1f408fd52a287814f967b3cc8c5d6c702b8e75c254611588a3a1afff9b418452",
+          "size": 716568
+        }
+      ],
+      "licence": "LGPL-2.1-or-later",
+      "maven": "com.singlestore:singlestore-jdbc-client:1.2.12",
+      "name": "SingleStore"
+    },
+    {
+      "address": "jdbc:vertica:",
+      "example": "jdbc:vertica://host:5433/database",
+      "files": [
+        {
+          "maven": "com.vertica.jdbc:vertica-jdbc:25.3.0-0",
+          "sha256": "f43c4ed61a9639d95214e00c888fd21c4ea283d60ca2ce06c6855a774ff5e583",
+          "size": 1850793
+        }
+      ],
+      "licence": "Vertica Client License Agreement",
+      "maven": "com.vertica.jdbc:vertica-jdbc:25.3.0-0",
+      "name": "Vertica"
+    },
+    {
+      "address": "jdbc:hsqldb:",
+      "example": "jdbc:hsqldb:file:/path/to/file",
+      "files": [
+        {
+          "maven": "org.hsqldb:hsqldb:2.7.4",
+          "sha256": "5fab2bb4384ac06b762638c8fa2740c944b8d080e4796c0c6c2af8b90dd4e5ad",
+          "size": 1662185
+        }
+      ],
+      "licence": "HSQLDB License, a BSD open source license",
+      "maven": "org.hsqldb:hsqldb:2.7.4",
+      "name": "HSQLDB"
+    },
+    {
+      "address": "jdbc:derby:",
+      "example": "jdbc:derby://host:1527/database",
+      "files": [
+        {
+          "maven": "org.apache.derby:derbyclient:10.16.1.1",
+          "sha256": "b7243184b1df01b946eaf89eb904ed724d1f7493eb7467e85f4c6ffb4a09142b",
+          "size": 603730
+        },
+        {
+          "maven": "org.apache.derby:derbyshared:10.16.1.1",
+          "sha256": "27d4be683a45f6c15940167277ce39bb7e26b9f6dc0bc05efbcf813cac5d2b8f",
+          "size": 88705
+        }
+      ],
+      "licence": "Apache 2",
+      "maven": "org.apache.derby:derbyclient:10.16.1.1",
+      "name": "Apache Derby"
+    }
+  ],
+  "java": {
+    "files": {
+      "linux-aarch64": {
+        "sha256": "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72",
+        "size": 51283573,
+        "urls": [
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
+        ]
+      },
+      "linux-x86_64": {
+        "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+        "size": 52190567,
+        "urls": [
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+        ]
+      },
+      "macos-aarch64": {
+        "sha256": "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260",
+        "size": 47946379,
+        "urls": [
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.13.1_2.tar.gz"
+        ]
+      },
+      "macos-x86_64": {
+        "sha256": "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0",
+        "size": 41907486,
+        "urls": [
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_mac_hotspot_21.0.13.1_2.tar.gz"
+        ]
+      },
+      "windows-x86_64": {
+        "sha256": "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1",
+        "size": 49108427,
+        "urls": [
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip"
+        ]
+      }
+    },
+    "version": "21.0.13.1+2"
+  },
+  "maven": [
+    "https://repo1.maven.org/maven2"
+  ],
+  "search": [
+    "https://central.sonatype.com/solrsearch/select",
+    "https://search.maven.org/solrsearch/select"
+  ]
+}

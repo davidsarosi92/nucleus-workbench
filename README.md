@@ -156,8 +156,10 @@ Each update is checked against a key built into the app.
 | [others with a JDBC driver](docs/databases.md#a-database-it-does-not-know) | queries, export | – | – | – | – |
 
 nucleus is built in, as a client and as an engine: a scratch database or
-one in a folder needs no server.  For the others you add the maker's
-`.jar` once (Java 17 or newer is needed).  More:
+one in a folder needs no server.  For the others you choose a driver once:
+twenty databases are known by name, any other is looked for in Maven Central,
+or you add the maker's `.jar`.  It is downloaded when you say so, and Java with
+it if the computer has none.  More:
 [docs/databases.md](docs/databases.md).
 
 ## Where it runs

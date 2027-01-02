@@ -3,7 +3,8 @@
 `workbench-cli` is the workbench without its window: exports, scripts,
 backups, comparisons and migrations from a shell, a scheduler or CI.  One
 program, which needs neither the app nor a display; other databases than
-nucleus are reached through their JDBC drivers, which need Java 17.
+nucleus are reached through their JDBC drivers, which need Java 17: `workbench-cli driver
+<name>` downloads both.
 
 It is beside the packages of every release, for
 [Linux](https://download.workbench.nucleusdb.org/latest/workbench-cli-linux-x86_64.tar.gz),
@@ -27,7 +28,10 @@ workbench-cli migrate shop migrations --apply
   workbench has to be closed meanwhile: what it keeps is one program's at a
   time.
 - **An address**: `nucleus://user@host:20035/shop`, or `jdbc:…` with
-  `--driver <file.jar>` the first time.
+  `--driver <file.jar>` the first time; repeated for the files it needs.  Or
+  have the driver downloaded before: `workbench-cli driver PostgreSQL`, or as
+  Maven names it, `workbench-cli driver group:artifact:version`.  Java comes with
+  it where there is none.
 - **A folder** of a nucleus without a server: `./data`.
 - **`env:NAME`**: any of these, in a variable.
 
