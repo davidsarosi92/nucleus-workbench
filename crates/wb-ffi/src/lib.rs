@@ -1520,10 +1520,12 @@ fn answer(q: &Value) -> Result<Value, String> {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "driver_sources" => {
-            let library = library()?;
             let s = fetch::sources(&data()?.0)?;
-            json!({ "known": json(&s.drivers), "maven": s.maven, "java": json(&fetch::java_state(&library)?) })
+            json!({ "known": json(&s.drivers), "maven": s.maven })
         }
+        // Apart: it starts the Javas there are, to ask for their version.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        "java" => json(&fetch::java_state(&library()?)?),
         // These ask servers on the internet: only when the user said so.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         "driver_search" => json(&maven::search(&fetch::sources(&data()?.0)?, text("text")?)?),

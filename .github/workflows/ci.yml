@@ -185,7 +185,7 @@ jobs:
           flutter test integration_test/app_test.dart -d ${{ matrix.device }}
           # What the tool itself saw is told when it gives up.
           flutter test -v integration_test/features_test.dart -d ${{ matrix.device }} > "$RUNNER_TEMP/features.log" 2>&1 || {
-            grep -vE "✅|⏭|^$" "$RUNNER_TEMP/features.log" | tail -n 150 | cut -c1-600
+            grep -iE "^\[.*(socket|service|harness|finished)" "$RUNNER_TEMP/features.log" | cut -c1-400
             exit 1
           }
           tail -n 3 "$RUNNER_TEMP/features.log"
@@ -204,6 +204,15 @@ jobs:
           flutter create --platforms=${{ matrix.device }} .
           flutter test integration_test/inside_test.dart -d ${{ matrix.device }}
           flutter test integration_test/extension_test.dart -d ${{ matrix.device }}
+      # Whatever the others say: something ended connections here.
+      - if: always() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          flutter test -v integration_test/staying_test.dart -d windows --dart-define=STAYS=200 > "$RUNNER_TEMP/staying.log" 2>&1 || {
+            grep -vE "^\[.*(executing|Skipping|Artifact)" "$RUNNER_TEMP/staying.log" | tail -n 60 | cut -c1-600
+            exit 1
+          }
+          tail -n 12 "$RUNNER_TEMP/staying.log" | cut -c1-200
       - if: failure() && runner.os == 'Windows'
         shell: pwsh
         run: |

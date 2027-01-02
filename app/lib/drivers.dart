@@ -44,7 +44,7 @@ String _host(String url) => Uri.tryParse(url)?.host ?? url;
 /// Whether there is a Java to run drivers with, downloaded now if the user
 /// wants it.
 Future<bool> haveJava(BuildContext context) async {
-  final java = (await Core.slow({'op': 'driver_sources'}) as Json)['java'] as Json;
+  final java = await Core.slow({'op': 'java'}) as Json;
   if (java['path'] != null) return true;
   if (!context.mounted) return false;
   return fetchJava(context, java['offer'] as Json?);
@@ -79,10 +79,9 @@ Future<String?> addDriver(BuildContext context) async {
   final chosen = await showDialog<Object>(context: context, builder: (_) => _Picker(sources));
   if (chosen == null || !context.mounted) return null;
   if (chosen == _files) return _fromFiles(context);
-  final plan = await showDialog<Json>(
-    context: context,
-    builder: (_) => _Plan(chosen as _Choice, sources['java'] as Json),
-  );
+  final java = await Core.slow({'op': 'java'}) as Json;
+  if (!context.mounted) return null;
+  final plan = await showDialog<Json>(context: context, builder: (_) => _Plan(chosen as _Choice, java));
   if (plan == null || !context.mounted) return null;
   final d = await _job(context, tr('Downloading the driver'), {'op': 'driver_fetch', 'plan': plan}) as Json?;
   return d?['id'] as String?;
@@ -423,7 +422,7 @@ class JavaLine extends StatefulWidget {
 }
 
 class JavaLineState extends State<JavaLine> {
-  Json? _sources;
+  Json? _java;
   String? _error;
 
   @override
@@ -438,7 +437,7 @@ class JavaLineState extends State<JavaLine> {
     String? error;
     try {
       await f();
-      _sources = await Core.slow({'op': 'driver_sources'}) as Json;
+      _java = await Core.slow({'op': 'java'}) as Json;
     } on CoreError catch (e) {
       error = e.message;
     }
@@ -447,7 +446,7 @@ class JavaLineState extends State<JavaLine> {
 
   @override
   Widget build(BuildContext context) {
-    final java = _sources?['java'] as Json?, offer = java?['offer'] as Json?;
+    final java = _java, offer = java?['offer'] as Json?;
     final own = java?['own'] == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
